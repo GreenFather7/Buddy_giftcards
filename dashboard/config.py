@@ -1,0 +1,56 @@
+"""Настройки дашборда: читаются из переменных окружения и файла .env."""
+import os
+
+
+def load_env_file(path):
+    """Подхватывает KEY=VALUE из .env, не перезаписывая уже заданные переменные."""
+    if not os.path.isfile(path):
+        return
+    with open(path, encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            os.environ.setdefault(key, value)
+
+
+def _int(name, default):
+    try:
+        return int(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
+class Config:
+    def __init__(self, root):
+        load_env_file(os.path.join(root, ".env"))
+        env = os.environ
+        self.root = root
+        self.api_url = env.get("BUDDY_API_URL", "https://stars.buddygpt.ru/api/agent").rstrip("/")
+        self.api_key = env.get("BUDDY_API_KEY", "").strip()
+        self.host = env.get("DASH_HOST", "127.0.0.1").strip()
+        self.port = _int("DASH_PORT", 8080)
+        self.user = env.get("DASH_USER", "admin")
+        self.password = env.get("DASH_PASSWORD", "")
+        self.db_path = env.get("DASH_DB", os.path.join(root, "data", "buddy.db"))
+        # Как часто забирать новые оплаты, секунд.
+        self.poll_seconds = max(10, _int("DASH_POLL_SECONDS", 30))
+        self.static_dir = os.path.join(root, "static")
+
+    def problems(self):
+        """Причины, по которым запускаться нельзя (пустой список — всё в порядке)."""
+        out = []
+        if not self.api_key:
+            out.append("Не задан ключ API: добавьте BUDDY_API_KEY в файл .env")
+        local = self.host in ("127.0.0.1", "localhost", "::1")
+        if not local and not self.password:
+            out.append(
+                "Дашборд открыт наружу (DASH_HOST=%s), но пароль не задан: "
+                "добавьте DASH_PASSWORD в файл .env" % self.host
+            )
+        return out

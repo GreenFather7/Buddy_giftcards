@@ -1,0 +1,91 @@
+"""Клиент API статистики (только чтение).
+
+Ключ передаётся только в заголовке Authorization. Клиент сам держит паузу
+между запросами и останавливается при неверном ключе: API блокирует адрес
+на час после 10 неверных ключей за 10 минут.
+"""
+import json
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+class ApiError(Exception):
+    def __init__(self, status, message):
+        super().__init__("%s: %s" % (status, message))
+        self.status = status
+
+
+class AuthError(ApiError):
+    """Ключ не принят. Повторять запросы нельзя, пока ключ не исправят."""
+
+
+class ApiClient:
+    MIN_INTERVAL = 0.6  # секунд между запросами: не больше ~100 в минуту при лимите 120
+
+    def __init__(self, base_url, api_key, timeout=40):
+        self.base_url = base_url
+        self.api_key = api_key
+        self.timeout = timeout
+        self._lock = threading.Lock()
+        self._last = 0.0
+        self.auth_blocked_until = 0.0
+
+    def get(self, path, params=None):
+        if time.time() < self.auth_blocked_until:
+            raise AuthError(401, "ключ API не принят, запросы приостановлены")
+        url = self.base_url + path
+        if params:
+            clean = {k: v for k, v in params.items() if v is not None}
+            if clean:
+                url += "?" + urllib.parse.urlencode(clean)
+        req = urllib.request.Request(
+            url,
+            headers={
+                "Authorization": "Bearer " + self.api_key,
+                "Accept": "application/json",
+                "User-Agent": "buddy-dashboard/1.0",
+            },
+        )
+        with self._lock:
+            wait = self.MIN_INTERVAL - (time.time() - self._last)
+            if wait > 0:
+                time.sleep(wait)
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    body = resp.read()
+            except urllib.error.HTTPError as exc:
+                detail = exc.read()[:300].decode("utf-8", "replace")
+                if exc.code in (401, 403):
+                    # Не долбим API неверным ключом: пауза 20 минут.
+                    self.auth_blocked_until = time.time() + 20 * 60
+                    raise AuthError(exc.code, detail or "ключ API не принят")
+                raise ApiError(exc.code, detail)
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                raise ApiError(0, "нет связи с API: %s" % exc)
+            finally:
+                self._last = time.time()
+        try:
+            return json.loads(body)
+        except ValueError:
+            raise ApiError(0, "API вернул не JSON")
+
+    def rows(self, table, after=None, limit=20000):
+        """Одна страница таблицы: (колонки, строки, next_after).
+
+        Долгий запрос API обрывает ответом 503 — тогда уменьшаем страницу.
+        """
+        while True:
+            try:
+                data = self.get("/data/" + table, {"after": after, "limit": limit})
+                return data["columns"], data["rows"], data.get("next_after")
+            except ApiError as exc:
+                if exc.status == 503 and limit > 500:
+                    limit = max(500, limit // 2)
+                    continue
+                if exc.status == 429:
+                    time.sleep(20)
+                    continue
+                raise

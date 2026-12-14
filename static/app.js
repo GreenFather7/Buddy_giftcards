@@ -1,0 +1,832 @@
+/* Buddy — статистика. Страница без сторонних библиотек.
+   Все подписи из данных вставляются как текст (textContent), не как HTML. */
+(() => {
+  'use strict';
+
+  // ---------- маленькие помощники ----------
+  const $ = (id) => document.getElementById(id);
+  const SVGNS = 'http://www.w3.org/2000/svg';
+
+  function h(tag, props, ...kids) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props || {})) {
+      if (value == null || value === false) continue;
+      if (key === 'class') node.className = value;
+      else if (key === 'text') node.textContent = value;
+      else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value === true ? '' : value);
+    }
+    for (const kid of kids.flat()) if (kid != null && kid !== false) node.append(kid);
+    return node;
+  }
+
+  function s(tag, attrs, ...kids) {
+    const node = document.createElementNS(SVGNS, tag);
+    for (const [key, value] of Object.entries(attrs || {})) if (value != null) node.setAttribute(key, value);
+    for (const kid of kids) if (kid != null) node.append(kid);
+    return node;
+  }
+
+  // ---------- числа ----------
+  const NF = new Intl.NumberFormat('ru-RU');
+  const NF1 = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
+  const NF2 = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
+  const int = (n) => NF.format(Math.round(n || 0));
+  const rub = (n) => int(n) + ' ₽';
+
+  function short(n) {
+    const a = Math.abs(n || 0);
+    if (a >= 1e9) return NF2.format(n / 1e9) + ' млрд';
+    if (a >= 1e6) return (a >= 1e8 ? NF1 : NF2).format(n / 1e6) + ' млн';
+    if (a >= 1e5) return NF.format(Math.round(n / 1e3)) + ' тыс.';
+    if (a >= 1e4) return NF1.format(n / 1e3) + ' тыс.';
+    return int(n);
+  }
+  // Подписи оси: все полностью (до 10 000) или все сокращённо — один стиль на ось.
+  function axisText(v, max) {
+    if (!v) return '0';
+    if (max < 1e4) return int(v);
+    if (max >= 1e6) return NF2.format(v / 1e6) + ' млн';
+    return NF1.format(v / 1e3) + ' тыс.';
+  }
+  const shortRub = (n) => (Math.abs(n || 0) >= 1e6 ? short(n) : int(n)) + ' ₽';
+  const pct = (x, digits = 1) => (x == null ? '—'
+    : new Intl.NumberFormat('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(x * 100) + '%');
+
+  function plural(n, one, few, many) {
+    const a = Math.abs(n) % 100, b = a % 10;
+    if (a > 10 && a < 20) return many;
+    if (b === 1) return one;
+    if (b >= 2 && b <= 4) return few;
+    return many;
+  }
+
+  // ---------- время (строки времени сервера, считаем как UTC, чтобы не съехали часы) ----------
+  const MON = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+  const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+  const WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+  const ts = (str) => new Date(Date.UTC(+str.slice(0, 4), +str.slice(5, 7) - 1, +(str.slice(8, 10) || 1),
+    +(str.slice(11, 13) || 0), +(str.slice(14, 16) || 0), +(str.slice(17, 19) || 0)));
+  const iso = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
+  const day0 = (d) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const plusDays = (d, n) => new Date(d.getTime() + n * 864e5);
+  const two = (n) => String(n).padStart(2, '0');
+  const hm = (d) => two(d.getUTCHours()) + ':' + two(d.getUTCMinutes());
+  const dm = (d) => d.getUTCDate() + ' ' + MON[d.getUTCMonth()];
+  const dmy = (d) => dm(d) + ' ' + d.getUTCFullYear();
+
+  function rangeText(from, to) {
+    const a = ts(from), b = ts(to), last = new Date(b.getTime() - 1000);
+    const wholeDays = hm(a) === '00:00' && hm(b) === '00:00';
+    if (day0(a).getTime() === day0(last).getTime()) {
+      return wholeDays ? dmy(a) : dmy(a) + ', ' + hm(a) + '–' + hm(b);
+    }
+    if (a.getUTCFullYear() === last.getUTCFullYear()) return dm(a) + ' – ' + dmy(last);
+    return dmy(a) + ' – ' + dmy(last);
+  }
+
+  function whenText(str, withSeconds) {
+    if (!str) return '—';
+    const d = ts(str), today = day0(ts(S.now));
+    const time = hm(d) + (withSeconds ? ':' + two(d.getUTCSeconds()) : '');
+    const diff = Math.round((today - day0(d)) / 864e5);
+    if (diff === 0) return time;
+    if (diff === 1) return 'вчера ' + time;
+    return (d.getUTCFullYear() === today.getUTCFullYear() ? dm(d) : dmy(d)) + ', ' + time;
+  }
+  const dateText = (str) => (str ? dmy(ts(str)) : '—');
+
+  // ---------- состояние ----------
+  const PRESETS = [['today', 'Сегодня'], ['yesterday', 'Вчера'], ['7d', '7 дней'], ['30d', '30 дней'], ['year', 'Год'], ['all', 'Всё время']];
+  const GRAINS = [['hour', 'Часы', 'часам', 'предыдущему часу'], ['day', 'Дни', 'дням', 'предыдущему дню'],
+    ['week', 'Недели', 'неделям', 'предыдущей неделе'], ['month', 'Месяцы', 'месяцам', 'предыдущему месяцу']];
+  const BYS = [['product', 'Товары'], ['channel', 'Где покупают'], ['method', 'Чем платят'], ['label', 'Откуда пришли']];
+  const METRICS = {
+    rub: { label: 'Выручка', full: rub, axis: axisText },
+    profit: { label: 'Прибыль', full: rub, axis: axisText },
+    orders: { label: 'Оплаты', full: int, axis: axisText, whole: true },
+    buyers: { label: 'Покупатели', full: int, axis: axisText, whole: true },
+    new_users: { label: 'Новые пользователи', full: int, axis: axisText, whole: true },
+    conv: { label: 'Конверсия в оплату', full: (v) => pct(v / 100), axis: (v) => NF1.format(v) + '%', percent: true },
+  };
+
+  const S = {
+    meta: { labels: {}, gifts: {} }, now: null, first: null, version: null, live: null,
+    trail: [{ preset: '30d' }], filter: null,
+    metric: 'rub', grain: 'auto', view: 'chart', by: 'product', bsort: 'rub',
+    tab: 'buyers', sort: 'rub', dir: 'desc', q: '', rows: [], total: 0,
+    ov: null, bd: null, seq: 0, feedIds: null, shownRub: null, touch: null,
+  };
+
+  function resolve(p) {
+    if (!p.preset) return p;
+    const d0 = day0(ts(S.now)), d1 = plusDays(d0, 1);
+    let a = d0, b = d1;
+    if (p.preset === 'yesterday') { a = plusDays(d0, -1); b = d0; }
+    if (p.preset === '7d') a = plusDays(d0, -6);
+    if (p.preset === '30d') a = plusDays(d0, -29);
+    if (p.preset === 'year') a = plusDays(d0, -364);
+    if (p.preset === 'all') a = ts(S.first + ' 00:00:00');
+    return { preset: p.preset, from: iso(a), to: iso(b), title: PRESETS.find((x) => x[0] === p.preset)[1] };
+  }
+  const period = () => resolve(S.trail[S.trail.length - 1]);
+
+  const dimLabel = (dim, key) => (key == null ? '—' : ((S.meta.labels[dim] || {})[key] || String(key)));
+
+  function orderTitle(o) {
+    if (o.title) return o.title;
+    const q = o.qty;
+    if (o.product === 'stars') return int(q) + ' ' + plural(q, 'звезда', 'звезды', 'звёзд') + (o.self === 0 ? ' · другу' : '');
+    if (o.product === 'premium') return 'Premium на ' + q + ' мес.' + (o.self === 0 ? ' · другу' : '');
+    if (o.product === 'topup') return 'Gram · ' + q + ' TON';
+    if (o.product === 'gift') return ('Подарок ' + (S.meta.gifts[q] || '')).trim();
+    return dimLabel('product', o.product);
+  }
+
+  // ---------- сеть ----------
+  async function get(path, params) {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params || {})) if (value != null && value !== '') query.set(key, value);
+    const tail = query.toString();
+    const resp = await fetch(path + (tail ? '?' + tail : ''), { headers: { Accept: 'application/json' } });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    return resp.json();
+  }
+  const scope = () => {
+    const p = period();
+    return { from: p.from, to: p.to, dim: S.filter && S.filter.dim, val: S.filter && S.filter.val };
+  };
+
+  // ---------- изменение к прошлому периоду ----------
+  function delta(cur, prev, kind) {
+    if (cur == null || prev == null) return null;
+    if (kind === 'pp') {
+      const d = (cur - prev) * 100;
+      if (Math.abs(d) < 0.05) return { dir: 'flat', text: '≈ как было' };
+      return { dir: d > 0 ? 'up' : 'down', text: (d > 0 ? '▲ +' : '▼ −') + NF1.format(Math.abs(d)) + ' п. п.' };
+    }
+    if (!prev) return cur ? { dir: 'up', text: '▲ было 0' } : null;
+    const r = (cur - prev) / Math.abs(prev) * 100;
+    if (Math.abs(r) < 0.5) return { dir: 'flat', text: '≈ как было' };
+    const size = Math.abs(r) >= 10 ? NF.format(Math.round(Math.abs(r))) : NF1.format(Math.abs(r));
+    return { dir: r > 0 ? 'up' : 'down', text: (r > 0 ? '▲ +' : '▼ −') + size + '%' };
+  }
+  const deltaNode = (d, cls) => (d ? h('span', { class: 'delta ' + d.dir + (cls ? ' ' + cls : ''), text: d.text }) : null);
+
+  // ---------- подсказка ----------
+  const tip = $('tooltip');
+  function showTip(nodes, x, y) {
+    tip.replaceChildren(...nodes);
+    tip.hidden = false;
+    const w = tip.offsetWidth, hgt = tip.offsetHeight;
+    let left = x + 14, top = y + 14;
+    if (left + w > window.innerWidth - 8) left = x - w - 14;
+    if (top + hgt > window.innerHeight - 8) top = y - hgt - 14;
+    tip.style.left = Math.max(8, left) + 'px';
+    tip.style.top = Math.max(8, top) + 'px';
+  }
+  const hideTip = () => { tip.hidden = true; };
+  const ttRow = (name, value) => h('div', { class: 'tt-row' }, h('span', { text: name }), h('span', { text: value }));
+
+  // ---------- столбики ----------
+  function niceScale(maxVal, whole) {
+    if (!(maxVal > 0)) return { max: 1, ticks: [0] };
+    let best = null;
+    for (const parts of [3, 4, 5, 6]) {
+      const raw = maxVal / parts, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+      let step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+      if (whole) step = Math.max(1, Math.round(step));
+      const count = Math.ceil(maxVal / step - 1e-9), top = count * step;
+      if (count > 6) continue;
+      if (!best || top < best.top || (top === best.top && count < best.count)) best = { step, count, top };
+    }
+    const ticks = [];
+    for (let i = 0; i <= best.count; i++) ticks.push(i * best.step);
+    return { max: best.top, ticks };
+  }
+
+  function barPath(x, yEnd, w, yBase) {
+    const dir = yEnd < yBase ? 1 : -1;                       // 1 — столбик вверх
+    const r = Math.min(4, w / 2, Math.abs(yBase - yEnd));
+    return 'M' + x + ',' + yBase + 'V' + (yEnd + dir * r) + 'Q' + x + ',' + yEnd + ' ' + (x + r) + ',' + yEnd +
+      'H' + (x + w - r) + 'Q' + (x + w) + ',' + yEnd + ' ' + (x + w) + ',' + (yEnd + dir * r) + 'V' + yBase + 'Z';
+  }
+
+  /* items: [{value|null, partial, axis}], o: {height, axis(v), cap(v), whole, strip, stripTitle,
+     stripFmt(v), tip(i) -> [nodes], pick(i), label, minLabel} */
+  function drawBars(host, items, o) {
+    const n = items.length;
+    const W = Math.max(300, Math.floor(host.clientWidth || 600));
+    const m = { l: 56, r: 6, t: 22, b: 26 };
+    const mainH = o.height || 230, stripGap = 44, stripH = o.strip ? 76 : 0;
+    const H = m.t + mainH + m.b + (o.strip ? stripGap + stripH + 6 : 0);
+    const root = s('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': o.label || '' });
+    const pw = W - m.l - m.r, band = pw / Math.max(n, 1), bw = Math.max(1, Math.min(24, band - 2));
+    const vals = items.map((it) => (it.value == null ? 0 : it.value));
+    const scale = niceScale(Math.max(0, ...vals), o.whole);
+    const base = m.t + mainH;
+    const y = (v) => base - (scale.max ? (v / scale.max) * mainH : 0);
+
+    for (const t of scale.ticks) {
+      root.append(s('line', { class: t === 0 ? 'baseline' : 'gridline', x1: m.l, x2: W - m.r, y1: y(t), y2: y(t) }));
+      const label = s('text', { x: m.l - 8, y: y(t) + 4, 'text-anchor': 'end' });
+      label.textContent = o.axis(t, scale.max);
+      root.append(label);
+    }
+
+    // изменение к предыдущему столбику
+    let deltas = null, half = 0, mid = 0, dMax = 0;
+    if (o.strip) {
+      deltas = items.map((it, i) => (i === 0 || it.value == null || items[i - 1].value == null
+        || it.partial || items[i - 1].partial ? null : it.value - items[i - 1].value));
+      dMax = Math.max(0, ...deltas.map((d) => Math.abs(d || 0)));
+      const top = base + m.b + stripGap;
+      half = stripH / 2 - 2;
+      mid = top + stripH / 2;
+      const title = s('text', { class: 'strip-title', x: m.l, y: top - 16 });
+      title.textContent = o.stripTitle;
+      root.append(title);
+      root.append(s('line', { class: 'baseline', x1: m.l, x2: W - m.r, y1: mid, y2: mid }));
+      if (dMax > 0) {
+        for (const [yy, text] of [[mid - half + 4, '+' + o.stripFmt(dMax)], [mid + 4, '0'], [mid + half + 4, '−' + o.stripFmt(dMax)]]) {
+          const label = s('text', { x: m.l - 8, y: yy, 'text-anchor': 'end' });
+          label.textContent = text;
+          root.append(label);
+        }
+      }
+    }
+
+    const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(pw / (o.minLabel || 54)))));
+    let best = -1;
+    items.forEach((it, i) => { if (it.value != null && it.value > 0 && (best < 0 || it.value > items[best].value)) best = i; });
+
+    items.forEach((it, i) => {
+      const x0 = m.l + band * i, bx = x0 + (band - bw) / 2;
+      const g = s('g');
+      const hit = s('rect', { class: 'band' + (o.pick ? ' pick' : ''), x: x0, y: m.t - 14, width: band, height: H - m.t + 12 });
+      g.append(hit);
+      if (it.value != null && it.value > 0) {
+        const yTop = Math.min(y(it.value), base - 1.5);
+        g.append(s('path', { class: 'bar' + (it.partial ? ' partial' : ''), d: barPath(bx, yTop, bw, base), 'pointer-events': 'none' }));
+      }
+      if (deltas && deltas[i] != null && deltas[i] !== 0 && dMax > 0) {
+        const len = Math.max(1.5, Math.abs(deltas[i]) / dMax * half);
+        const yEnd = deltas[i] > 0 ? mid - len : mid + len;
+        g.append(s('path', { class: deltas[i] > 0 ? 'up' : 'down', d: barPath(bx, yEnd, bw, mid), 'pointer-events': 'none' }));
+      }
+      if (i % every === 0 && it.axis) {
+        const label = s('text', { x: x0 + band / 2, y: base + 17, 'text-anchor': 'middle', 'pointer-events': 'none' });
+        label.textContent = it.axis;
+        g.append(label);
+      }
+      if (i === best && o.cap) {
+        const capText = o.cap(it.value), halfText = capText.length * 3.7 + 4;
+        const cx = Math.min(W - m.r - halfText, Math.max(m.l + halfText, x0 + band / 2));
+        const cap = s('text', { class: 'cap', x: cx, y: Math.min(y(it.value), base - 1.5) - 6, 'text-anchor': 'middle', 'pointer-events': 'none' });
+        cap.textContent = capText;
+        g.append(cap);
+      }
+      const open = (ev) => {
+        g.classList.add('hot');
+        const box = hit.getBoundingClientRect();
+        const px = ev && ev.clientX != null ? ev.clientX : box.left + box.width / 2;
+        const py = ev && ev.clientY != null ? ev.clientY : box.top + 40;
+        showTip(o.tip(i, deltas ? deltas[i] : null), px, py);
+      };
+      const close = () => { g.classList.remove('hot'); hideTip(); };
+      hit.addEventListener('pointermove', open);
+      hit.addEventListener('pointerleave', close);
+      hit.addEventListener('pointerdown', (ev) => { hit.dataset.touch = ev.pointerType === 'touch' ? '1' : ''; });
+      if (o.pick) {
+        hit.addEventListener('click', (ev) => {
+          // На телефоне первое касание показывает подсказку, второе — открывает период.
+          if (hit.dataset.touch && S.touch !== host.id + ':' + i) { S.touch = host.id + ':' + i; open(ev); return; }
+          S.touch = null;
+          hideTip();
+          o.pick(i);
+        });
+        if (n <= 62) {
+          hit.setAttribute('tabindex', '0');
+          hit.setAttribute('role', 'button');
+          hit.setAttribute('aria-label', o.aria ? o.aria(i) : '');
+          hit.addEventListener('focus', () => open(null));
+          hit.addEventListener('blur', close);
+          hit.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); hideTip(); o.pick(i); }
+          });
+        }
+      }
+      root.append(g);
+    });
+    host.replaceChildren(root);
+  }
+
+  // ---------- счётчик и лента ----------
+  function countUp(node, from, to, fmt) {
+    if (from == null || from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) { node.textContent = fmt(to); return; }
+    const start = performance.now(), dur = 1100;
+    const step = (t) => {
+      const k = Math.min(1, (t - start) / dur), e = 1 - Math.pow(1 - k, 3);
+      node.textContent = fmt(from + (to - from) * e);
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  let plusTimer = 0;
+  function renderHero(live) {
+    const t = live.total;
+    const grew = S.shownRub != null && t.rub > S.shownRub ? t.rub - S.shownRub : 0;
+    countUp($('heroNum'), S.shownRub, t.rub, rub);
+    if (grew) {
+      const plus = $('heroPlus');
+      plus.textContent = '+' + rub(grew);
+      plus.classList.add('show');
+      clearTimeout(plusTimer);
+      plusTimer = setTimeout(() => plus.classList.remove('show'), 7000);
+    }
+    S.shownRub = t.rub;
+    $('totProfit').textContent = shortRub(t.profit);
+    $('totOrders').textContent = int(t.orders);
+    $('totBuyers').textContent = int(t.buyers);
+    $('totUsers').textContent = short(t.users);
+
+    const d = delta(live.today.rub, live.yesterday_same_time.rub);
+    $('today').replaceChildren(
+      h('span', {}, 'Сегодня: ', h('b', { text: rub(live.today.rub) })),
+      h('span', { class: 'muted', text: int(live.today.orders) + ' ' + plural(live.today.orders, 'оплата', 'оплаты', 'оплат')
+        + ' · прибыль ' + rub(live.today.profit) }),
+      d ? h('span', {}, deltaNode(d), h('span', { class: 'muted', text: ' ко вчера на это же время (' + rub(live.yesterday_same_time.rub) + ')' })) : null,
+    );
+  }
+
+  function renderFeed(feed) {
+    const list = $('feed');
+    const seen = S.feedIds;
+    const rows = feed.slice(0, 6);
+    if (!rows.length) { list.replaceChildren(h('li', { class: 'empty', text: 'Оплат пока нет' })); return; }
+    list.replaceChildren(...rows.map((o) => h('li', {},
+      h('button', {
+        class: 'feed-item' + (seen && !seen.has(o.id) ? ' fresh' : ''), type: 'button',
+        onclick: () => openUser(o.user_id),
+        'aria-label': 'Покупатель ' + o.user_id + ', ' + orderTitle(o) + ', ' + rub(o.rub),
+      },
+      h('span', { class: 'feed-time', text: whenText(o.seen || o.ts) }),
+      h('span', { class: 'feed-main' },
+        h('span', { class: 'feed-title', text: orderTitle(o) }),
+        h('span', { class: 'feed-sub', text: 'ID ' + o.user_id + ' · ' + dimLabel('channel', o.channel) })),
+      h('span', { class: 'feed-sum' }, rub(o.rub), h('small', { text: (o.profit >= 0 ? '+' : '−') + rub(Math.abs(o.profit)) }))))));
+    S.feedIds = new Set(feed.map((o) => o.id));
+  }
+
+  // ---------- период, крошки, фильтр ----------
+  function seg(host, options, current, onPick, disabled) {
+    host.replaceChildren(...options.map(([key, label]) => h('button', {
+      type: 'button', text: label, 'aria-pressed': String(key === current),
+      disabled: disabled && disabled(key), onclick: () => onPick(key),
+    })));
+  }
+
+  function renderFilters() {
+    const cur = S.trail[S.trail.length - 1];
+    seg($('presets'), PRESETS, S.trail.length === 1 ? cur.preset : null, (key) => {
+      S.trail = [{ preset: key }];
+      S.grain = 'auto';
+      reload();
+    });
+    const crumbs = $('crumbs');
+    const p = period();
+    if (S.trail.length === 1) {
+      crumbs.replaceChildren(h('span', { class: 'muted', text: rangeText(p.from, p.to) }));
+    } else {
+      const parts = [];
+      S.trail.forEach((item, i) => {
+        const r = resolve(item);
+        if (i) parts.push(h('span', { class: 'sep', text: '›' }));
+        if (i === S.trail.length - 1) parts.push(h('span', { class: 'here', text: r.title }));
+        else parts.push(h('button', { type: 'button', text: r.title, onclick: () => { S.trail = S.trail.slice(0, i + 1); S.grain = 'auto'; reload(); } }));
+      });
+      crumbs.replaceChildren(...parts);
+    }
+    $('filterChip').replaceChildren(S.filter ? h('button', {
+      class: 'chip', type: 'button', 'aria-label': 'Убрать фильтр ' + S.filter.label,
+      onclick: () => { S.filter = null; reload(); },
+    }, 'Только: ' + S.filter.label, h('i', { text: '✕' })) : '');
+  }
+
+  // ---------- плитки ----------
+  function renderTiles() {
+    const k = S.ov.kpi, p = S.ov.prev || {};
+    const tiles = [
+      ['rub', shortRub(k.rub), delta(k.rub, p.rub), p.rub != null ? 'было ' + shortRub(p.rub) : ''],
+      ['profit', shortRub(k.profit), delta(k.profit, p.profit), k.margin != null ? 'маржа ' + pct(k.margin) : ''],
+      ['orders', int(k.orders), delta(k.orders, p.orders), 'средний чек ' + rub(k.avg)],
+      ['buyers', int(k.buyers), delta(k.buyers, p.buyers), k.new_buyers != null ? 'из них новых ' + int(k.new_buyers) : ''],
+      ['new_users', k.new_users == null ? '—' : int(k.new_users), delta(k.new_users, p.new_users),
+        k.new_users == null ? (S.filter ? 'не зависит от фильтра' : 'нет данных за этот период') : 'пришли в бота'],
+      ['conv', pct(k.conv), delta(k.conv, p.conv, 'pp'),
+        k.attempts ? int(k.attempts_paid) + ' из ' + int(k.attempts) + ' попыток' : 'нет данных'],
+    ];
+    $('tiles').replaceChildren(...tiles.map(([key, value, d, sub]) => h('button', {
+      class: 'tile', type: 'button', 'aria-pressed': String(S.metric === key),
+      title: 'Показать на графике: ' + METRICS[key].label,
+      onclick: () => { S.metric = key; renderTiles(); renderChart(); },
+    },
+    h('span', { class: 'tile-label', text: METRICS[key].label }),
+    h('span', { class: 'tile-value', text: value }),
+    deltaNode(d) || h('span', { class: 'delta flat', text: ' ' }),
+    h('span', { class: 'tile-sub', text: sub }))));
+
+    const notes = [];
+    if (S.ov.prev) notes.push('Стрелки — изменение к предыдущему такому же периоду (' + rangeText(S.ov.prev.from, S.ov.prev.to) + ').');
+    else notes.push('Сравнивать не с чем: раньше этого периода оплат нет.');
+    if (k.bad_orders) notes.push('Возвраты и невыданные заказы: ' + int(k.bad_orders) + ' на ' + rub(k.bad_rub) + ' — в выручку не входят.');
+    if (k.noprofit_orders) notes.push('У ' + int(k.noprofit_orders) + ' ' + plural(k.noprofit_orders, 'оплаты', 'оплат', 'оплат') + ' на ' + shortRub(k.noprofit_rub) + ' прибыль в базе не записана — в прибыль они не входят.');
+    if (k.users_from) notes.push('Новые пользователи известны с ' + dateText(k.users_from) + '.');
+    $('compareNote').textContent = notes.join(' ');
+  }
+
+  // ---------- главный график ----------
+  function bucketTitle(b, grain) {
+    const a = ts(b.from);
+    if (grain === 'hour') return dm(a) + ', ' + hm(a) + '–' + hm(ts(b.to));
+    if (grain === 'day') return dmy(a) + ', ' + WD[a.getUTCDay()];
+    if (grain === 'month') return MONTHS[a.getUTCMonth()] + ' ' + a.getUTCFullYear();
+    return rangeText(b.from, b.to);
+  }
+  function bucketAxis(b, grain, i) {
+    const a = ts(b.from);
+    if (grain === 'hour') return hm(a);
+    if (grain === 'month') return MON_NOM[a.getUTCMonth()] + (a.getUTCMonth() === 0 || i === 0 ? ' ' + String(a.getUTCFullYear()).slice(2) : '');
+    return dm(a);
+  }
+  const MON_NOM = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+
+  function metricValue(b, key) {
+    const v = b[key];
+    if (v == null) return null;
+    return key === 'conv' ? v * 100 : v;
+  }
+
+  function drill(b, grain) {
+    S.trail.push({ from: b.from, to: b.to, title: bucketTitle(b, grain) });
+    S.grain = 'auto';
+    reload();
+    document.querySelector('.filters').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+
+  function renderChart() {
+    const ov = S.ov, grain = ov.grain, meta = METRICS[S.metric];
+    const g = GRAINS.find((x) => x[0] === grain);
+    const p = period();
+    $('chartTitle').textContent = meta.label + ' по ' + g[2] + (S.filter ? ' · ' + S.filter.label : '');
+    const canPick = grain !== 'hour';
+    $('chartHint').textContent = canPick
+      ? 'Нажмите на столбик, чтобы открыть этот период. Бледный столбик — период ещё идёт.'
+      : 'Бледный столбик — час ещё идёт.';
+
+    const hours = (ts(p.to) - ts(p.from)) / 36e5;
+    seg($('grains'), GRAINS, grain, (key) => { S.grain = key; reload(); }, (key) => (
+      (key === 'hour' && hours > 15 * 24) || (key === 'day' && hours > 430 * 24)
+      || (key === 'week' && hours < 14 * 24) || (key === 'month' && hours < 60 * 24)));
+    seg($('views'), [['chart', 'График'], ['table', 'Таблица']], S.view, (key) => { S.view = key; renderChart(); });
+
+    const rows = ov.series;
+    const chart = $('chart'), table = $('chartTable');
+    chart.hidden = S.view !== 'chart';
+    table.hidden = S.view !== 'table';
+
+    if (S.view === 'table') {
+      const cols = [['rub', 'Выручка', rub], ['profit', 'Прибыль', rub], ['orders', 'Оплаты', int], ['buyers', 'Покупатели', int],
+        ['new_users', 'Новые пользователи', int], ['conv', 'Конверсия', (v) => pct(v)]];
+      table.replaceChildren(h('table', {},
+        h('thead', {}, h('tr', {}, h('th', { text: 'Период' }), cols.map((c) => h('th', { text: c[1] })))),
+        h('tbody', {}, rows.slice().reverse().map((b) => h('tr', {
+          class: canPick ? 'click' : null, tabindex: canPick ? '0' : null,
+          onclick: canPick ? () => drill(b, grain) : null,
+          onkeydown: canPick ? (ev) => { if (ev.key === 'Enter') drill(b, grain); } : null,
+        }, h('td', { text: bucketTitle(b, grain) + (b.partial ? ' · ещё идёт' : '') }),
+        cols.map((c) => h('td', { text: b[c[0]] == null ? '—' : c[2](b[c[0]]) })))))));
+      return;
+    }
+
+    const items = rows.map((b, i) => ({ value: metricValue(b, S.metric), partial: b.partial, axis: bucketAxis(b, grain, i) }));
+    if (!items.some((it) => it.value)) {
+      chart.replaceChildren(h('p', { class: 'empty', text: 'За этот период данных нет.' }));
+      return;
+    }
+    drawBars(chart, items, {
+      label: $('chartTitle').textContent,
+      axis: meta.axis, whole: meta.whole || meta.percent,
+      cap: (v) => (meta.percent ? meta.full(v) : short(v) + (S.metric === 'rub' || S.metric === 'profit' ? ' ₽' : '')),
+      strip: rows.length > 1,
+      stripTitle: 'Изменение к ' + g[3] + (chart.clientWidth > 560 ? ': зелёное — рост, красное — падение' : ''),
+      stripFmt: (v) => (meta.percent ? NF1.format(v) + ' п. п.' : short(v)),
+      minLabel: grain === 'hour' ? 46 : 56,
+      pick: canPick ? (i) => drill(rows[i], grain) : null,
+      aria: (i) => bucketTitle(rows[i], grain) + ': ' + (items[i].value == null ? 'нет данных' : meta.full(items[i].value)),
+      tip: (i, d) => {
+        const b = rows[i], v = items[i].value;
+        const out = [
+          h('div', { class: 'tt-title', text: bucketTitle(b, grain) + (b.partial ? ' · ещё идёт' : '') }),
+          h('div', { class: 'tt-value', text: v == null ? 'нет данных' : meta.full(v) }),
+        ];
+        if (d != null) {
+          const prev = items[i - 1].value;
+          const dd = meta.percent ? delta(v / 100, prev / 100, 'pp') : delta(v, prev);
+          out.push(h('div', {}, deltaNode(dd), h('span', { class: 'muted', text: ' к ' + g[3]
+            + (meta.percent ? '' : ' (' + (d > 0 ? '+' : '−') + meta.full(Math.abs(d)) + ')') })));
+        }
+        out.push(h('hr'));
+        if (S.metric !== 'rub') out.push(ttRow('Выручка', rub(b.rub)));
+        if (S.metric !== 'profit') out.push(ttRow('Прибыль', rub(b.profit)));
+        if (S.metric !== 'orders') out.push(ttRow('Оплат', int(b.orders)));
+        if (S.metric !== 'buyers') out.push(ttRow('Покупателей', int(b.buyers)));
+        if (canPick) out.push(h('div', { class: 'tt-hint', text: 'Нажмите, чтобы открыть этот период' }));
+        return out;
+      },
+    });
+  }
+
+  // ---------- где рост, где потери ----------
+  function renderBreakdown() {
+    const bd = S.bd;
+    seg($('bys'), BYS, S.by, (key) => { S.by = key; reload(); });
+    seg($('bsorts'), [['rub', 'По выручке'], ['change', 'По росту и падению']], S.bsort,
+      (key) => { S.bsort = key; renderBreakdown(); }, (key) => key === 'change' && !bd.has_prev);
+    const rows = bd.rows.slice();
+    if (S.bsort === 'change' && bd.has_prev) rows.sort((a, b) => (b.rub - b.prev_rub) - (a.rub - a.prev_rub));
+    const total = rows.reduce((acc, r) => acc + r.rub, 0);
+    const max = Math.max(1, ...rows.map((r) => r.rub));
+    const showConv = S.by === 'product' || S.by === 'channel';
+    const host = $('breakdown');
+    if (!rows.length) { host.replaceChildren(h('p', { class: 'empty', text: 'За этот период оплат нет.' })); return; }
+
+    const head = h('div', { class: 'brow head' },
+      h('span', { text: BYS.find((x) => x[0] === S.by)[1] }), h('span', { text: '' }), h('span', { text: 'Выручка' }),
+      h('span', { class: 'opt2', text: 'Доля' }), h('span', { class: 'opt', text: 'Оплат' }), h('span', { class: 'opt2', text: 'Прибыль' }),
+      h('span', { class: 'opt', text: 'Конверсия' }), h('span', { class: 'd', text: bd.has_prev ? 'Изменение выручки' : '' }));
+
+    const body = rows.map((r) => {
+      const name = r.key == null ? 'Остальные (' + r.others + ')' : dimLabel(S.by, r.key);
+      const d = bd.has_prev ? delta(r.rub, r.prev_rub) : null;
+      const diff = bd.has_prev ? r.rub - r.prev_rub : 0;
+      const fill = h('i');
+      fill.style.width = Math.max(0, r.rub / max * 100) + '%';
+      const cells = [
+        h('span', { text: name, title: name }),
+        h('span', { class: 'track' }, fill),
+        h('span', { class: 'strong', text: rub(r.rub) }),
+        h('span', { class: 'opt2', text: total ? pct(r.rub / total) : '—' }),
+        h('span', { class: 'opt', text: int(r.orders) }),
+        h('span', { class: 'opt2', text: rub(r.profit) }),
+        h('span', { class: 'opt', text: showConv && r.conv != null ? pct(r.conv) : '—' }),
+        h('span', { class: 'd' }, d ? [deltaNode(d), h('small', { text: (diff >= 0 ? '+' : '−') + shortRub(Math.abs(diff)) })]
+          : (bd.has_prev ? h('span', { class: 'delta flat', text: '—' }) : '')),
+      ];
+      if (r.key == null) return h('div', { class: 'brow' }, cells);
+      const active = S.filter && S.filter.dim === S.by && S.filter.val === r.key;
+      return h('button', {
+        class: 'brow', type: 'button', 'aria-pressed': String(!!active),
+        title: active ? 'Убрать фильтр' : 'Показать всё только по: ' + name,
+        onclick: () => { S.filter = active ? null : { dim: S.by, val: r.key, label: name }; reload(); },
+      }, cells);
+    });
+    host.replaceChildren(head, ...body);
+  }
+
+  // ---------- покупатели и оплаты ----------
+  function sortHead(label, key) {
+    const th = h('th', {}, h('button', {
+      type: 'button', text: label + (S.sort === key ? (S.dir === 'desc' ? ' ↓' : ' ↑') : ''),
+      onclick: () => { S.dir = S.sort === key && S.dir === 'desc' ? 'asc' : 'desc'; S.sort = key; loadList(false); },
+    }));
+    if (S.sort === key) th.setAttribute('aria-sort', S.dir === 'desc' ? 'descending' : 'ascending');
+    return th;
+  }
+  const clickRow = (userId, cells) => h('tr', {
+    class: 'click', tabindex: '0', onclick: () => openUser(userId),
+    onkeydown: (ev) => { if (ev.key === 'Enter') openUser(userId); },
+  }, cells);
+
+  function orderCells(o, withUser) {
+    return [
+      h('td', { text: whenText(o.ts, true) }),
+      withUser ? h('td', { class: 'l', text: o.user_id }) : null,
+      h('td', { class: 'l' }, orderTitle(o), o.state === 2 ? h('span', { class: 'badge bad', text: 'возврат или не выдан' }) : null),
+      h('td', { text: rub(o.rub) }),
+      h('td', { text: o.state === 2 ? '—' : rub(o.profit) }),
+      h('td', { class: 'l', text: dimLabel('channel', o.channel) }),
+      h('td', { class: 'l', text: dimLabel('method', o.method) }),
+    ];
+  }
+
+  function renderList() {
+    seg($('tabs'), [['buyers', 'Покупатели'], ['payments', 'Оплаты']], S.tab, (key) => { S.tab = key; loadList(false); });
+    $('searchBox').hidden = S.tab !== 'buyers';
+    const host = $('list');
+    const p = period();
+    if (S.tab === 'buyers') {
+      $('listNote').textContent = 'Покупателей за период: ' + int(S.total) + '. Нажмите на строку — откроется всё по этому покупателю.';
+      const whole = p.preset === 'all';
+      host.replaceChildren(h('table', {},
+        h('thead', {}, h('tr', {}, h('th', { text: '№' }), h('th', { class: 'l', text: 'ID покупателя' }),
+          sortHead('Выручка', 'rub'), sortHead('Прибыль', 'profit'), sortHead('Оплат', 'orders'), sortHead('Средний чек', 'avg'),
+          sortHead('Последняя оплата', 'last'), whole ? null : h('th', { text: 'За всё время' }), h('th', { class: 'l', text: 'Откуда пришёл' }))),
+        h('tbody', {}, S.rows.map((r, i) => clickRow(r.user_id, [
+          h('td', { text: String(i + 1) }),
+          h('td', { class: 'l' }, r.user_id, r.is_new && !whole ? h('span', { class: 'badge new', text: 'новый' }) : null),
+          h('td', { text: rub(r.rub) }), h('td', { text: rub(r.profit) }), h('td', { text: int(r.orders) }),
+          h('td', { text: rub(r.avg) }), h('td', { text: whenText(r.last) }),
+          whole ? null : h('td', { text: rub(r.life_rub) }),
+          h('td', { class: 'l', text: dimLabel('label', r.label) }),
+        ])))));
+    } else {
+      $('listNote').textContent = 'Оплат за период: ' + int(S.total) + '. Сверху — самые свежие.';
+      host.replaceChildren(h('table', {},
+        h('thead', {}, h('tr', {}, h('th', { text: 'Когда' }), h('th', { class: 'l', text: 'ID покупателя' }), h('th', { class: 'l', text: 'Что купил' }),
+          h('th', { text: 'Сумма' }), h('th', { text: 'Прибыль' }), h('th', { class: 'l', text: 'Где' }), h('th', { class: 'l', text: 'Чем платил' }))),
+        h('tbody', {}, S.rows.map((o) => clickRow(o.user_id, orderCells(o, true))))));
+    }
+    if (!S.rows.length) host.replaceChildren(h('p', { class: 'empty', text: S.q ? 'Никого не нашлось.' : 'За этот период оплат нет.' }));
+    $('more').hidden = S.rows.length >= S.total;
+  }
+
+  async function loadList(append) {
+    const seq = S.seq;
+    const params = Object.assign(scope(), { offset: append ? S.rows.length : 0, limit: 50 });
+    let data;
+    if (S.tab === 'buyers') data = await get('/api/buyers', Object.assign(params, { sort: S.sort, dir: S.dir, q: S.q }));
+    else data = await get('/api/payments', params);
+    if (seq !== S.seq) return;
+    S.rows = append ? S.rows.concat(data.rows) : data.rows;
+    S.total = data.total;
+    renderList();
+  }
+
+  // ---------- карточка покупателя ----------
+  let lastFocus = null;
+  async function openUser(id) {
+    lastFocus = document.activeElement;
+    hideTip();
+    $('userTitle').textContent = id;
+    $('userBody').replaceChildren(h('p', { class: 'muted', text: 'Загружаю…' }));
+    $('drawer').hidden = false;
+    $('scrim').hidden = false;
+    $('drawerClose').focus();
+    let u;
+    try { u = await get('/api/user', { id }); } catch (err) {
+      $('userBody').replaceChildren(h('p', { class: 'empty', text: 'Не получилось загрузить покупателя.' }));
+      return;
+    }
+    const tile = (label, value, sub) => h('div', { class: 'tile' }, h('span', { class: 'tile-label', text: label }),
+      h('span', { class: 'tile-value', text: value }), sub ? h('span', { class: 'tile-sub', text: sub }) : null);
+    const fact = (name, value) => h('div', {}, h('dt', { text: name }), h('dd', { text: value }));
+    const body = [
+      h('div', { class: 'mini-tiles' },
+        tile('Принёс выручки', shortRub(u.rub)), tile('Принёс прибыли', shortRub(u.profit)),
+        tile('Оплат', int(u.orders)), tile('Средний чек', rub(u.avg))),
+      h('div', { class: 'card' }, h('dl', { class: 'facts' },
+        fact('Первая оплата', u.first ? whenText(u.first) : 'не покупал'),
+        fact('Последняя оплата', u.last ? whenText(u.last) : '—'),
+        fact('В боте', u.registered ? 'с ' + dateText(u.registered) : (u.registered_before ? 'раньше ' + dateText(u.registered_before) : '—')),
+        fact('Откуда пришёл', dimLabel('label', u.label)),
+        fact('Начинал покупку и не оплатил', int(Math.max(0, u.attempts - u.attempts_paid)) + ' ' + plural(Math.max(0, u.attempts - u.attempts_paid), 'раз', 'раза', 'раз')),
+        fact('Язык', u.lang || '—'))),
+    ];
+    const chartHost = h('div', { class: 'chart', id: 'userChart' });
+    if (u.months.length > 1) body.push(h('div', { class: 'card' }, h('h3', { text: 'Выручка от покупателя по месяцам' }), chartHost));
+    if (u.products.length) {
+      body.push(h('div', { class: 'card' }, h('h3', { text: 'Что покупает' }), h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', { text: 'Товар' }), h('th', { text: 'Оплат' }), h('th', { text: 'Выручка' }), h('th', { text: 'Прибыль' }))),
+        h('tbody', {}, u.products.map((r) => h('tr', {}, h('td', { text: dimLabel('product', r.key) }), h('td', { text: int(r.orders) }),
+          h('td', { text: rub(r.rub) }), h('td', { text: rub(r.profit) }))))))));
+    }
+    body.push(h('div', { class: 'card' }, h('h3', { text: 'Все оплаты' + (u.list.length >= 500 ? ' (последние 500)' : '') }),
+      u.list.length ? h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', { text: 'Когда' }), h('th', { class: 'l', text: 'Что купил' }), h('th', { text: 'Сумма' }),
+          h('th', { text: 'Прибыль' }), h('th', { class: 'l', text: 'Где' }), h('th', { class: 'l', text: 'Чем платил' }))),
+        h('tbody', {}, u.list.map((o) => h('tr', {}, orderCells(o, false))))))
+        : h('p', { class: 'empty', text: 'Оплат нет.' })));
+    $('userBody').replaceChildren(...body);
+    if (u.months.length > 1) {
+      // Месяцы без покупок тоже показываем — видно паузы.
+      const filled = [];
+      const map = new Map(u.months.map((mth) => [mth.k, mth]));
+      let cur = ts(u.months[0].k + '-01');
+      const end = ts(u.months[u.months.length - 1].k + '-01');
+      while (cur <= end) {
+        const key = cur.toISOString().slice(0, 7);
+        filled.push(map.get(key) || { k: key, rub: 0, orders: 0, profit: 0 });
+        cur = new Date(Date.UTC(cur.getUTCFullYear(), cur.getUTCMonth() + 1, 1));
+      }
+      drawBars(chartHost, filled.map((mth, i) => {
+        const d = ts(mth.k + '-01');
+        return { value: mth.rub, axis: MON_NOM[d.getUTCMonth()] + (d.getUTCMonth() === 0 || i === 0 ? ' ' + String(d.getUTCFullYear()).slice(2) : '') };
+      }), {
+        height: 150, axis: axisText, cap: (v) => short(v) + ' ₽', minLabel: 48, label: 'Выручка от покупателя по месяцам',
+        tip: (i) => {
+          const mth = filled[i], d = ts(mth.k + '-01');
+          return [h('div', { class: 'tt-title', text: MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear() }),
+            h('div', { class: 'tt-value', text: rub(mth.rub) }), ttRow('Оплат', int(mth.orders)), ttRow('Прибыль', rub(mth.profit))];
+        },
+      });
+    }
+  }
+  function closeUser() {
+    $('drawer').hidden = true;
+    $('scrim').hidden = true;
+    if (lastFocus && lastFocus.focus) lastFocus.focus();
+  }
+
+  // ---------- загрузка и обновление ----------
+  async function reload() {
+    const seq = ++S.seq;
+    renderFilters();
+    for (const id of ['tiles', 'chartCard', 'breakCard', 'listCard']) $(id).classList.add('loadingfade');
+    try {
+      const sc = scope();
+      const [ov, bd] = await Promise.all([
+        get('/api/overview', Object.assign({ g: S.grain }, sc)),
+        get('/api/breakdown', Object.assign({ by: S.by }, sc)),
+      ]);
+      if (seq !== S.seq) return;
+      S.ov = ov; S.bd = bd;
+      if (METRICS[S.metric] == null) S.metric = 'rub';
+      renderTiles(); renderChart(); renderBreakdown();
+      await loadList(false);
+    } catch (err) {
+      if (seq === S.seq) setSync('err', 'Не получилось загрузить данные — пробую ещё раз');
+    } finally {
+      if (seq === S.seq) for (const id of ['tiles', 'chartCard', 'breakCard', 'listCard']) $(id).classList.remove('loadingfade');
+    }
+  }
+
+  function setSync(kind, text) {
+    $('sync').className = 'sync ' + kind;
+    $('syncText').textContent = text;
+  }
+
+  function applyLive(live) {
+    const sync = live.sync;
+    if (!sync.ready) {
+      $('app').hidden = true;
+      $('loading').hidden = false;
+      const percent = Math.round(sync.progress * 100);
+      $('loadingBar').style.width = percent + '%';
+      $('loadingMeter').setAttribute('aria-valuenow', String(percent));
+      $('loadingText').textContent = sync.error ? sync.error
+        : 'Загружаю историю оплат из бота: ' + percent + '%' + (sync.step ? ' · ' + sync.step : '');
+      return;
+    }
+    $('loading').hidden = true;
+    $('app').hidden = false;
+    const dayChanged = S.now && S.now.slice(0, 10) !== live.now.slice(0, 10);
+    S.now = live.now; S.first = live.first; S.live = live;
+    renderHero(live);
+    renderFeed(live.feed);
+    if (sync.error) setSync('err', sync.error);
+    else if (sync.age != null && sync.age > Math.max(180, sync.poll * 5)) setSync('err', 'Нет свежих данных уже ' + Math.round(sync.age / 60) + ' мин');
+    else setSync('ok', 'Онлайн · ' + (window.innerWidth > 640 ? 'новые оплаты подтягиваются каждые ' + sync.poll + ' с · ' : '') + 'время бота ' + hm(ts(live.now)));
+    if (S.version !== sync.version || dayChanged) {
+      S.version = sync.version;
+      reload();
+    }
+  }
+
+  async function tick() {
+    let wait = 10000;
+    try {
+      const live = await get('/api/live');
+      applyLive(live);
+      if (!live.sync.ready) wait = 3000;
+    } catch (err) {
+      setSync('err', 'Нет связи с сервером статистики');
+    }
+    setTimeout(tick, wait);
+  }
+
+  // ---------- запуск ----------
+  $('more').addEventListener('click', () => loadList(true));
+  $('feedAll').addEventListener('click', () => {
+    S.tab = 'payments';
+    loadList(false);
+    $('listCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  let searchTimer = 0;
+  $('search').addEventListener('input', (ev) => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { S.q = ev.target.value.trim(); loadList(false); }, 250);
+  });
+  $('drawerClose').addEventListener('click', closeUser);
+  $('scrim').addEventListener('click', closeUser);
+  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !$('drawer').hidden) closeUser(); });
+  window.addEventListener('scroll', hideTip, { passive: true });
+  let resizeTimer = 0;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { if (S.ov) renderChart(); }, 150);
+  });
+
+  get('/api/meta').then((meta) => { S.meta = meta; }).catch(() => {}).finally(tick);
+})();
