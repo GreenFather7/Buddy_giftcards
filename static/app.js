@@ -397,6 +397,7 @@
   // ---------- живой экран: счётчик дня, плитки, темп, лента ----------
   const Wall = window.BuddyWall;                             // глобус, кометы, монеты — в wall.js
   const Replay = window.BuddyReplay;                         // «звездопад за день» — в replay.js
+  const Logos = window.BuddyLogos;                           // логотипы товаров — в logos.js
   const HEAT_SECONDS = 60;                                   // сколько остывает свежая строка (как --heat-time в style.css)
   const HEAT_HOT_SECONDS = 20;                               // первые секунды строка горит в полную силу
   const FEED_ROW_PX = 50;                                    // шаг строки ленты на широком экране: высота 44 + отступ 6
@@ -435,9 +436,13 @@
   }
 
   const profitText = (p) => (p >= 0 ? '+' : '−') + rub(Math.abs(p || 0));
-  const ICONS = { stars: '⭐', premium: '👑', topup: '💎', gift: '🎁', steam: '🎮', playstation: '🎮', xbox: '🎮', nintendo: '🎮',
-    roblox: '🧱', appstore: '🍏', gplay: '▶️', netflix: '🎬', spotify: '🎧' };
-  const productIcon = (o) => h('span', { class: 'feed-ico', 'aria-hidden': 'true', text: ICONS[o.product] || '💳' });
+  // Значок товара — плитка с логотипом (logos.js); цвет плитки задаёт style.css по data-logo.
+  function productIcon(o) {
+    const kind = Logos.kind(o.product);
+    const tile = h('span', { class: 'feed-ico', 'aria-hidden': 'true' }, Logos.svg(kind));
+    tile.dataset.logo = kind;
+    return tile;
+  }
 
   // Сколько строк ленты помещается: на широком экране — по высоте колонки.
   function feedCount() {

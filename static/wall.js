@@ -51,7 +51,7 @@
   const ODO_DELAY_MS = 45;           // каждый следующий разряд счётчика трогается чуть позже
 
   const W = {
-    space: null, ctx: null, slot: null, party: null, pctx: null, milestone: null,
+    space: null, ctx: null, slot: null, grip: null, party: null, pctx: null, milestone: null,
     w: 0, h: 0, cx: 0, cy: 0, r: 0, font: 'sans-serif',
     dots: null, stars: [], comets: [], hits: [], pending: 0,
     raf: 0, lastFrame: 0,
@@ -150,6 +150,7 @@
     W.cx = slot.left - box.left + slot.width / 2;
     W.cy = slot.top - box.top + slot.height / 2;
     W.r = Math.min(slot.width, slot.height) / 2 * GLOBE_FILL;
+    if (W.grip) W.grip.style.setProperty('--grip', (2 * W.r).toFixed(1) + 'px');
     if (reduceMotion.matches) draw(performance.now());
   }
 
@@ -595,6 +596,10 @@
     W.ctx = W.space.getContext('2d');
     W.pctx = W.party.getContext('2d');
     if (!W.ctx || !W.pctx) { W.ctx = null; return; }        // без canvas остаётся экран без глобуса
+    // Круг ровно по шару: палец на нём крутит глобус и не листает страницу (touch-action в style.css).
+    W.grip = document.createElement('div');
+    W.grip.className = 'globe-grip';
+    W.slot.append(W.grip);
     W.font = getComputedStyle(document.body).fontFamily;
     W.stars = Array.from({ length: STAR_COUNT }, () => ({
       x: Math.random(), y: Math.random(), size: 0.5 + Math.random() * 0.9, speed: 0.4 + Math.random() * 1.3, phase: Math.random() * TAU,
