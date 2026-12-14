@@ -1253,7 +1253,7 @@
     restore: () => { if (S.live && !document.hidden) renderHero(S.live); },   // в фоне счётчик не трогаем: вернутся — дорастёт на глазах
   });
   AI.mount({ card: $('aiCard'), tab: $('tabbar').querySelector('[data-view="ai"]'), asOf: $('aiAsOf'), warn: $('aiWarn'),
-    tiles: $('aiTiles'), quiet: $('aiQuiet') });
+    tiles: $('aiTiles'), legend: $('aiLegend'), quiet: $('aiQuiet') });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   tick();
 })();

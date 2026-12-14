@@ -4,6 +4,7 @@
 Ключ передаётся только в заголовке Authorization и живёт на сервере статистики: в страницу не попадает.
 Разговор с входом — три запроса JSON-RPC: initialize, notifications/initialized и tools/call.
 """
+import datetime as dt
 import json
 import math
 import re
@@ -20,6 +21,12 @@ RETRY_LATER = 60 * 60     # ключ не принят — не стучимся
 MAX_DAYS = 31
 MAX_STEPS = 20
 COUNTS = ("active", "writers", "requests", "completed")
+
+POINTS_DAYS = 15          # сколько дней хранить отметки «сегодня к этому часу» (нужен только вчерашний день)
+HISTORY_DAYS = 400        # сколько полных дней отдавать странице
+SAME_TIME_SLACK = 15      # минут: вчерашняя отметка не раньше, чем за столько до того же часа
+MOSCOW = dt.timezone(dt.timedelta(hours=3))     # Москва живёт без перехода на летнее время
+MINUTE = "%Y-%m-%d %H:%M"
 
 DAY = re.compile(r"^\d{4}-\d\d-\d\d$")
 STEP = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
@@ -73,6 +80,78 @@ def clean(raw):
         "inactivity": {name: _count(quiet.get(name, 0), "inactivity." + name) for name in ("inactive_7d", "observed_30d")},
         "inactive_steps": out_steps,
     }
+
+
+# ---- история: вход хранит только 7 дней, остальное копим сами ----------------------------
+
+def local_minute(as_of, zone):
+    """Время отчёта по часам проекта: 'ГГГГ-ММ-ДД ЧЧ:ММ'. Дробная часть секунд у входа бывает любой длины."""
+    m = re.match(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)$", as_of)
+    if not m:
+        raise ValueError("as_of: нет времени отчёта")
+    when = dt.datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")
+    shift = m.group(2)
+    if shift != "Z":
+        sign = 1 if shift[0] == "+" else -1
+        when -= sign * dt.timedelta(hours=int(shift[1:3]), minutes=int(shift[4:6]))
+    when = when.replace(tzinfo=dt.timezone.utc)
+    try:
+        from zoneinfo import ZoneInfo           # Python 3.9+
+        local = when.astimezone(ZoneInfo(zone))
+    except Exception:  # нет базы часовых поясов — считаем по Москве, как у smartAIbot
+        local = when.astimezone(MOSCOW)
+    return local.strftime(MINUTE)
+
+
+def _shift_day(day, days):
+    return (dt.date.fromisoformat(day) + dt.timedelta(days=days)).isoformat()
+
+
+def save_history(db, report):
+    """Копит то, чего вход не хранит: полные дни, «сегодня» каждые несколько минут и число затихших по дням.
+
+    Транзакцию закрывает вызывающий (Store.set_green).
+    """
+    db.executemany(
+        "INSERT INTO green_days(day,active,writers,requests,completed) VALUES(?,?,?,?,?) "
+        "ON CONFLICT(day) DO UPDATE SET active=excluded.active, writers=excluded.writers, "
+        "requests=excluded.requests, completed=excluded.completed",
+        [(d["day"],) + tuple(d[name] for name in COUNTS) for d in report["daily"]])
+    today = report.get("today")
+    if not today:
+        return
+    quiet = report["inactivity"]
+    db.execute("INSERT INTO green_days(day,quiet,seen) VALUES(?,?,?) "
+               "ON CONFLICT(day) DO UPDATE SET quiet=excluded.quiet, seen=excluded.seen",
+               (today["day"], quiet["inactive_7d"], quiet["observed_30d"]))
+    at = local_minute(report["as_of"], report["time_zone"])
+    if at[:10] != today["day"]:
+        return                                  # отчёт ещё за прошлый день — отметку «к этому часу» не пишем
+    db.execute("INSERT OR REPLACE INTO green_points(at,active,writers,requests,completed) VALUES(?,?,?,?,?)",
+               (at,) + tuple(today[name] for name in COUNTS))
+    db.execute("DELETE FROM green_points WHERE at < ?", (_shift_day(today["day"], -POINTS_DAYS),))
+
+
+def history(con):
+    """Накопленное для сравнений: полные дни (и затихшие по дням) и «вчера к этому же часу».
+
+    same_time — вчерашняя отметка не позже того же часа и не раньше чем на SAME_TIME_SLACK минут;
+    now — время последней сегодняшней отметки, с которой её сравнивать.
+    """
+    rows = con.execute("SELECT day, active, writers, requests, completed, quiet, seen FROM green_days "
+                       "ORDER BY day DESC LIMIT ?", (HISTORY_DAYS,)).fetchall()
+    days = [dict(zip(("day",) + COUNTS + ("quiet", "seen"), row)) for row in reversed(rows)]
+    last = con.execute("SELECT at FROM green_points ORDER BY at DESC LIMIT 1").fetchone()
+    same = None
+    if last:
+        then = dt.datetime.strptime(last[0], MINUTE) - dt.timedelta(days=1)
+        row = con.execute(
+            "SELECT at, active, writers, requests, completed FROM green_points WHERE at <= ? AND at >= ? "
+            "ORDER BY at DESC LIMIT 1",
+            (then.strftime(MINUTE), (then - dt.timedelta(minutes=SAME_TIME_SLACK)).strftime(MINUTE))).fetchone()
+        if row:
+            same = dict(zip(("at",) + COUNTS, row), now=last[0])
+    return {"days": days, "same_time": same}
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

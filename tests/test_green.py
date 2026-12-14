@@ -220,5 +220,80 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.green.calls, 2)
 
 
+def report_at(as_of, today_day, today_active, daily_days=(), quiet=11054):
+    """Отчёт входа на момент as_of: полные дни daily_days и «сегодня» с today_active активных."""
+    raw = copy.deepcopy(REPORT)
+    raw["as_of"] = as_of
+    raw["daily"] = [{"day": d, "active": 100 + i, "writers": 90, "requests": 500, "completed": 495} for i, d in enumerate(daily_days)]
+    raw["today"] = {"day": today_day, "active": today_active, "writers": 1, "requests": 2, "completed": 2}
+    raw["inactivity"] = {"inactive_7d": quiet, "observed_30d": 16993}
+    return green.clean(raw)
+
+
+class HistoryTest(unittest.TestCase):
+    """Вход отдаёт только 7 дней и «сегодня» без истории — статистика копит их сама, чтобы было с чем сравнивать."""
+
+    def setUp(self):
+        from dashboard.store import Store
+        self.dir = tempfile.TemporaryDirectory()
+        self.store = Store(os.path.join(self.dir.name, "t.db"))
+
+    def tearDown(self):
+        self.store.db.close()
+        self.dir.cleanup()
+
+    def history(self):
+        con = self.store.reader()
+        try:
+            return green.history(con)
+        finally:
+            con.close()
+
+    def test_report_time_is_read_in_moscow_hours(self):
+        self.assertEqual(green.local_minute("2026-12-14T16:48:02.56018+00:00", "Europe/Moscow"), "2026-12-14 19:48")
+        self.assertEqual(green.local_minute("2026-12-14T21:05:00Z", "Europe/Moscow"), "2026-12-15 00:05")
+        self.assertEqual(green.local_minute("2026-12-14T19:48:00+03:00", "Europe/Moscow"), "2026-12-14 19:48")
+
+    def test_days_pile_up_beyond_the_seven_the_endpoint_keeps(self):
+        # Arrange: вчера вход показывал 7–13 декабря, сегодня — 8–14
+        self.store.set_green(report_at("2026-12-14T16:00:00+00:00", "2026-12-14", 900, ["2026-12-%02d" % d for d in range(7, 14)]))
+
+        # Act
+        self.store.set_green(report_at("2026-12-15T16:00:00+00:00", "2026-12-15", 950, ["2026-12-%02d" % d for d in range(8, 15)]))
+
+        # Assert: 7 декабря не потерялось, а 14-е стало полным днём
+        days = [d["day"] for d in self.history()["days"] if d["active"] is not None]
+        self.assertEqual(days, ["2026-12-%02d" % d for d in range(7, 15)])
+
+    def test_today_is_compared_with_yesterday_at_the_same_time(self):
+        self.store.set_green(report_at("2026-12-13T16:40:00+00:00", "2026-12-13", 700))   # вчера 19:40
+        self.store.set_green(report_at("2026-12-13T16:50:00+00:00", "2026-12-13", 760))   # вчера 19:50 — уже позже
+        self.store.set_green(report_at("2026-12-14T16:48:02.5+00:00", "2026-12-14", 800))  # сегодня 19:48
+
+        same = self.history()["same_time"]
+
+        self.assertEqual((same["at"], same["active"], same["now"]), ("2026-12-13 19:40", 700, "2026-12-14 19:48"))
+
+    def test_without_yesterday_near_that_hour_there_is_nothing_to_compare(self):
+        self.store.set_green(report_at("2026-12-13T10:00:00+00:00", "2026-12-13", 300))   # вчера 13:00 — слишком рано
+        self.store.set_green(report_at("2026-12-14T16:48:00+00:00", "2026-12-14", 800))
+        self.assertIsNone(self.history()["same_time"])
+
+    def test_quiet_people_are_remembered_per_day_and_survive_the_day_becoming_full(self):
+        self.store.set_green(report_at("2026-12-14T16:00:00+00:00", "2026-12-14", 900, quiet=11000))
+        self.store.set_green(report_at("2026-12-14T20:00:00+00:00", "2026-12-14", 990, quiet=11054))   # последний снимок дня
+        self.store.set_green(report_at("2026-12-15T09:00:00+00:00", "2026-12-15", 100, ["2026-12-14"], quiet=11060))
+
+        days = {d["day"]: d for d in self.history()["days"]}
+        self.assertEqual((days["2026-12-14"]["quiet"], days["2026-12-14"]["active"]), (11054, 100))
+        self.assertEqual((days["2026-12-15"]["quiet"], days["2026-12-15"]["active"]), (11060, None))
+
+    def test_old_points_are_dropped_after_two_weeks(self):
+        self.store.set_green(report_at("2026-11-20T10:00:00+00:00", "2026-11-20", 5))
+        self.store.set_green(report_at("2026-12-14T10:00:00+00:00", "2026-12-14", 5))
+        count = self.store.db.execute("SELECT COUNT(*) FROM green_points").fetchone()[0]
+        self.assertEqual(count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -190,6 +190,7 @@ class OpenTest(WebTest):
         self.store.green = {"report": {"today": {"active": 5}}, "fetched": time.time() - 30}
         body = self.call("GET", "/api/ai")[2]
         self.assertEqual((body["enabled"], body["state"], body["report"]), (True, "live", {"today": {"active": 5}}))
+        self.assertEqual(body["history"], {"days": [], "same_time": None})       # история копится с первого отчёта
         self.assertTrue(28 <= body["age"] <= 40)
 
     def test_no_password_no_login(self):

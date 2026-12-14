@@ -16,7 +16,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import queries
+from . import green, queries
 
 log = logging.getLogger("web")
 
@@ -161,8 +161,13 @@ def make_handler(config, store, syncer):
         saved = store.green or {}
         state = syncer.status.get("green") or {"state": "wait", "error": None}
         fetched = saved.get("fetched")
+        con = store.reader()
+        try:
+            past = green.history(con)                    # накопленные дни и «вчера к этому же часу»
+        finally:
+            con.close()
         return {"enabled": True, "state": state["state"], "error": state["error"], "report": saved.get("report"),
-                "age": None if not fetched else round(time.time() - fetched)}
+                "age": None if not fetched else round(time.time() - fetched), "history": past}
 
     def period(q):
         a = queries.fmt_ts(queries.parse_ts(q["from"]))

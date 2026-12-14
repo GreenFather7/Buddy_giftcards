@@ -105,6 +105,27 @@ def demo_green(store, rnd):
     })
 
 
+def seed_green_history(store, rnd, days=28):
+    """Будто статистика копила отчёты smartAIbot месяц: полные дни, затихшие по дням и вчерашние отметки «к этому часу»."""
+    now = bot_now(store)
+    for back in range(days, 0, -1):
+        when = now - dt.timedelta(days=back)
+        active = int(rnd.randint(1000, 1700) * (1 + (days - back) * 0.004))
+        requests = int(active * rnd.uniform(3.8, 5.2))
+        store.db.execute("INSERT OR REPLACE INTO green_days VALUES(?,?,?,?,?,?,?)",
+                         (when.date().isoformat(), active, int(active * .88), requests, int(requests * .99),
+                          10000 + (days - back) * 30 + rnd.randint(0, 60), 16500))
+    yesterday = (now - dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    total = rnd.randint(1100, 1600)
+    for step in range(0, 24 * 12):
+        at = yesterday + dt.timedelta(minutes=5 * step)
+        part = (step + 1) / (24 * 12)
+        active = int(total * part)
+        store.db.execute("INSERT OR REPLACE INTO green_points VALUES(?,?,?,?,?)",
+                         (at.strftime("%Y-%m-%d %H:%M"), active, int(active * .88), active * 4, int(active * 3.96)))
+    store.db.commit()
+
+
 class DemoConfig:
     host, poll_seconds, password = "127.0.0.1", 30, ""
     static_dir = os.path.join(ROOT, "static")
@@ -319,6 +340,7 @@ def main():
         store = open_store(os.path.join(folder, "demo.db"))
         feeder, syncer, stop = Feeder(), DemoSyncer(), threading.Event()
         seed(store, feeder)
+        seed_green_history(store, feeder.rnd)
         store.set_green(demo_green(store, feeder.rnd))
         server = web.serve(DemoConfig(args.port), store, syncer)
         threading.Thread(target=feed_forever, args=(store, feeder, syncer, args.every, stop), daemon=True).start()

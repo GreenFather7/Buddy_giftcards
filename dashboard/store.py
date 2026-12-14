@@ -27,6 +27,8 @@ import threading
 import time
 import typing
 
+from .green import save_history as save_green_history
+
 PAID_STATUSES = {"PAYMENT COMPLETED", "PROCESSING", "TRANSACTION_COMPLETED", "COMPLETED"}
 # Оплачен, но деньги возвращены или выдать не удалось.
 PROBLEM_STATUSES = {"NOT FOUND", "FAILED", "REFUNDED"}
@@ -49,6 +51,11 @@ def reg_key(bot):
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
+-- smartAIbot: его вход хранит 7 дней — полные дни, затихших по дням и «сегодня к этому часу» копим здесь
+CREATE TABLE IF NOT EXISTS green_days(day TEXT PRIMARY KEY, active INTEGER, writers INTEGER, requests INTEGER,
+  completed INTEGER, quiet INTEGER, seen INTEGER) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS green_points(at TEXT PRIMARY KEY, active INTEGER, writers INTEGER, requests INTEGER,
+  completed INTEGER) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY, user_id INTEGER, label TEXT, lang TEXT, reg TEXT,
@@ -369,6 +376,7 @@ class Store:
         """Последний отчёт smartAIbot: в памяти — для страницы, в базе — чтобы пережить перезапуск."""
         self.green = {"report": report, "fetched": time.time()}
         self.set_meta("green", json.dumps(self.green, ensure_ascii=False))
+        save_green_history(self.db, report)
         self.db.commit()
 
     def apply_settings(self, settings):
