@@ -8,6 +8,7 @@
 #
 #   bash install.sh            установить или обновить (настройки и данные сохраняются)
 #   bash install.sh secrets    ввести или сменить ключ API и пароль входа
+#   bash install.sh green-key  ввести или сменить ключ статистики smartAIbot (раздел на странице)
 #   bash install.sh status     состояние службы и последние строки журнала
 #   bash install.sh remove     удалить всё, что поставил этот скрипт
 set -euo pipefail
@@ -80,10 +81,13 @@ free_port() {
 
 env_get() { [ -f "$ENV_FILE" ] && sed -n "s/^$1=//p" "$ENV_FILE" | head -n 1 || true; }
 
-write_env() {   # ключ, пароль, порт
+write_env() {   # ключ, пароль, порт; прочие строки .env (например, ключ smartAIbot) остаются как были
   local old_umask; old_umask=$(umask); umask 077
-  printf 'BUDDY_API_KEY=%s\nDASH_PASSWORD=%s\nDASH_HOST=127.0.0.1\nDASH_PORT=%s\nDASH_DB=%s\n' \
-    "$1" "$2" "$3" "$DIR/data/buddy.db" > "$ENV_FILE.new"
+  {
+    printf 'BUDDY_API_KEY=%s\nDASH_PASSWORD=%s\nDASH_HOST=127.0.0.1\nDASH_PORT=%s\nDASH_DB=%s\n' \
+      "$1" "$2" "$3" "$DIR/data/buddy.db"
+    if [ -f "$ENV_FILE" ]; then grep -vE '^(BUDDY_API_KEY|DASH_PASSWORD|DASH_HOST|DASH_PORT|DASH_DB)=' "$ENV_FILE" || true; fi
+  } > "$ENV_FILE.new"
   umask "$old_umask"
   chown root:"$APP" "$ENV_FILE.new"; chmod 640 "$ENV_FILE.new"
   mv "$ENV_FILE.new" "$ENV_FILE"
@@ -217,6 +221,29 @@ cmd_secrets() {
   start_service
 }
 
+set_env() {   # ИМЯ ЗНАЧЕНИЕ: заменяет или добавляет одну строку .env, остальные не трогает
+  local old_umask; old_umask=$(umask); umask 077
+  {
+    if [ -f "$ENV_FILE" ]; then grep -v "^$1=" "$ENV_FILE" || true; fi
+    printf '%s=%s\n' "$1" "$2"
+  } > "$ENV_FILE.new"
+  umask "$old_umask"
+  chown root:"$APP" "$ENV_FILE.new"; chmod 640 "$ENV_FILE.new"
+  mv "$ENV_FILE.new" "$ENV_FILE"
+}
+
+cmd_green_key() {
+  need_root
+  [ -e "$MARK" ] || fail "сначала установите: bash install.sh"
+  local key
+  say "Ключ статистики smartAIbot. Вставьте его один раз и сразу нажмите Enter (на экране он не появится)."
+  read -rsp "Ключ: " key; echo
+  case "$key" in ""|*[[:space:]]*) fail "ключ пустой или с пробелами — ничего не изменено";; esac
+  set_env GREEN_METRICS_KEY "$key"
+  start_service
+  say "Раздел smartAIbot появится на странице в течение минуты."
+}
+
 cmd_status() {
   systemctl --no-pager --lines=15 status "$APP" || true
   say "Порт: $(env_get DASH_PORT)"
@@ -240,7 +267,8 @@ cmd_remove() {
 case "${1:-install}" in
   install) cmd_install ;;
   secrets) cmd_secrets ;;
+  green-key) cmd_green_key ;;
   status)  cmd_status ;;
   remove)  cmd_remove ;;
-  *) fail "неизвестная команда: $1 (install, secrets, status, remove)" ;;
+  *) fail "неизвестная команда: $1 (install, secrets, green-key, status, remove)" ;;
 esac

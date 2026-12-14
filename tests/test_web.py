@@ -38,7 +38,8 @@ class WebTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.store = Store(os.path.join(self.dir.name, "t.db"))
-        self.server = web.serve(Config(self.password), self.store, FakeSyncer())
+        self.syncer = FakeSyncer()
+        self.server = web.serve(Config(self.password), self.store, self.syncer)
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -79,7 +80,7 @@ class LoginTest(WebTest):
             self.assertEqual(self.call("GET", path)[0], 200, path)
 
         for path in ("/api/live", "/api/meta", "/api/buyers?from=2026-01-01&to=2026-02-01", "/api/user?id=1",
-                     "/api/replay", "/api/missed?since=2026-01-01"):
+                     "/api/replay", "/api/missed?since=2026-01-01", "/api/ai"):
             status, resp, body = self.call("GET", path)
             self.assertEqual(status, 401, path)
             self.assertIsNone(resp.getheader("WWW-Authenticate"))   # без окна браузера
@@ -178,6 +179,18 @@ class OpenTest(WebTest):
         self.assertEqual(self.call("GET", "/api/missed?since=2026-06-01%2009:00:00")[2]["orders"], [])
         self.assertEqual(self.call("GET", "/api/missed?since=yesterday")[0], 400)
         self.assertEqual(self.call("GET", "/api/missed")[0], 400)
+
+    def test_smartaibot_section_is_off_without_a_key_and_shows_the_saved_report(self):
+        # Без ключа раздел выключен
+        self.assertEqual(self.call("GET", "/api/ai")[2], {"enabled": False})
+
+        # С ключом: последний отчёт и его возраст; ключ в ответ не попадает
+        self.syncer.green = object()
+        self.syncer.status = dict(FakeSyncer.status, green={"state": "live", "error": None})
+        self.store.green = {"report": {"today": {"active": 5}}, "fetched": time.time() - 30}
+        body = self.call("GET", "/api/ai")[2]
+        self.assertEqual((body["enabled"], body["state"], body["report"]), (True, "live", {"today": {"active": 5}}))
+        self.assertTrue(28 <= body["age"] <= 40)
 
     def test_no_password_no_login(self):
         self.assertEqual(self.call("GET", "/api/session")[2], {"auth": False, "ok": True})

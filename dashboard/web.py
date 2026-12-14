@@ -154,6 +154,16 @@ def make_handler(config, store, syncer):
             "bots": st.get("bots") or {},     # Gram-бот и Steam-бот: загружается, работает или сбой
         }
 
+    def ai_state():
+        """Раздел smartAIbot: последний отчёт его статистики и как давно он получен. Без ключа — выключен."""
+        if getattr(syncer, "green", None) is None:
+            return {"enabled": False}
+        saved = store.green or {}
+        state = syncer.status.get("green") or {"state": "wait", "error": None}
+        fetched = saved.get("fetched")
+        return {"enabled": True, "state": state["state"], "error": state["error"], "report": saved.get("report"),
+                "age": None if not fetched else round(time.time() - fetched)}
+
     def period(q):
         a = queries.fmt_ts(queries.parse_ts(q["from"]))
         b = queries.fmt_ts(queries.parse_ts(q["to"]))
@@ -165,6 +175,8 @@ def make_handler(config, store, syncer):
         dim, val = q.get("dim"), q.get("val")
         if path == "/api/meta":
             return {"labels": LABELS, "gifts": store.gifts}
+        if path == "/api/ai":
+            return ai_state()
         if path == "/api/live":
             out = {"sync": sync_state()}
             if store.ready:
@@ -352,7 +364,7 @@ def make_handler(config, store, syncer):
                 key = path + "?" + urllib.parse.urlencode(sorted(q.items()))
                 # Живой экран и повтор дня зависят от текущей минуты; у пропущенных оплат отметка у каждого
                 # устройства своя — такие ответы не копим, чтобы не вытеснять из памяти остальные.
-                ttl = 4 if path in ("/api/live", "/api/replay") else 0 if path == "/api/missed" else 300
+                ttl = 4 if path in ("/api/live", "/api/replay") else 0 if path in ("/api/missed", "/api/ai") else 300
                 body = cache.get(key, store.version, ttl) if ttl else None
                 if body is None:
                     try:

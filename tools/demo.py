@@ -19,7 +19,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from dashboard import web  # noqa: E402
+from dashboard import green, web  # noqa: E402
 from dashboard.queries import ORDER_PREFIX  # noqa: E402
 from dashboard.store import FEEDS, Store  # noqa: E402
 
@@ -71,9 +71,38 @@ KIND = {feed.table: feed.kind for feed in FEEDS}
 class DemoSyncer:
     """Вместо настоящей синхронизации: всегда «на связи»."""
 
+    green = "demo"          # раздел smartAIbot включён: отчёт выдуманный (demo_green)
+
     def __init__(self):
         self.status = {"phase": "live", "progress": 1.0, "step": "", "last_ok": time.time(), "error": None,
-                       "bots": {bot: {"state": "live", "progress": 1.0, "error": None} for bot in BOT_USERS}}
+                       "bots": {bot: {"state": "live", "progress": 1.0, "error": None} for bot in BOT_USERS},
+                       "green": {"state": "live", "error": None}}
+
+
+# Доли групп последнего действия у затихших в пробном отчёте smartAIbot.
+DEMO_STEPS = (("other_action", .37), ("message", .33), ("command", .22), ("menu", .07), ("payment_screen", .01))
+
+
+def demo_green(store, rnd):
+    """Отчёт smartAIbot для пробной страницы: семь полных дней и сегодня до этой минуты (цифры выдуманные)."""
+    now = bot_now(store)
+
+    def day(when, part=1.0):
+        active = int(rnd.randint(1000, 1850) * part)
+        requests = int(active * rnd.uniform(3.8, 5.2))
+        return {"day": when.date().isoformat(), "active": active, "writers": int(active * rnd.uniform(.84, .92)),
+                "requests": requests, "completed": int(requests * rnd.uniform(.985, .995))}
+
+    observed = rnd.randint(15000, 18000)
+    quiet = int(observed * rnd.uniform(.6, .7))
+    return green.clean({
+        "as_of": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()),
+        "time_zone": "Europe/Moscow",
+        "daily": [day(now - dt.timedelta(days=back)) for back in range(7, 0, -1)],
+        "today": day(now, (now.hour * 60 + now.minute) / 1440),
+        "inactivity": {"inactive_7d": quiet, "observed_30d": observed},
+        "inactive_steps": [{"step": step, "people": int(quiet * share)} for step, share in DEMO_STEPS],
+    })
 
 
 class DemoConfig:
@@ -164,11 +193,15 @@ class Feeder:
         return row
 
 
+# Каталог подарков пробного бота: те же значки, что у настоящего (gift_id в пробных заказах — 1…6).
+DEMO_GIFTS = [{"id": i, "emoji": emoji} for i, emoji in enumerate("💝🧸🌹🎂🚀💍", start=1)]
+
+
 def open_store(path):
     """Пустая база с настройками пробного бота."""
     store = Store(path)
     store.time_offset = BOT_UTC_OFFSET_HOURS * 3600
-    store.usdt_rub, store.ton_usd = 80.0, 2.0
+    store.apply_settings({"rates": {"usdt_rub": 80.0, "ton_usd": 2.0}, "gifts": {"catalog": DEMO_GIFTS}})
     return store
 
 
@@ -286,6 +319,7 @@ def main():
         store = open_store(os.path.join(folder, "demo.db"))
         feeder, syncer, stop = Feeder(), DemoSyncer(), threading.Event()
         seed(store, feeder)
+        store.set_green(demo_green(store, feeder.rnd))
         server = web.serve(DemoConfig(args.port), store, syncer)
         threading.Thread(target=feed_forever, args=(store, feeder, syncer, args.every, stop), daemon=True).start()
         logging.info("Пробная страница: http://127.0.0.1:%s (данные выдуманные)", args.port)

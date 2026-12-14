@@ -156,6 +156,19 @@
     <div class="more"><button class="btn" id="more" type="button" hidden>Показать ещё</button></div>
   </section>
 
+  <section class="card ai" id="aiCard" data-v="ai" aria-labelledby="aiTitle" hidden>
+    <div class="card-head wrap">
+      <div>
+        <div class="eyebrow">Другой проект</div>
+        <h2 id="aiTitle">smartAIbot</h2>
+      </div>
+      <p class="muted ai-asof" id="aiAsOf"></p>
+    </div>
+    <p class="ai-warn" id="aiWarn" role="status" hidden></p>
+    <div class="ai-tiles" id="aiTiles"></div>
+    <div class="ai-quiet" id="aiQuiet"></div>
+  </section>
+
   <footer class="foot muted">
     Время — как в базе бота. Заказы админов, промокоды и тестовые платежи не считаются.
     Попытка покупки — один экран оплаты (несколько счетов одного экрана считаются одной попыткой).
@@ -178,6 +191,10 @@
     <button type="button" data-view="people" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c.600-3.500 3.100-5.500 6.500-5.500s5.900 2 6.500 5.500"/><circle cx="17.500" cy="9" r="2.500"/><path d="M17.200 14.600c2.400.300 4 1.900 4.400 4.400"/></svg>
       <span>Покупатели</span>
+    </button>
+    <button type="button" data-view="ai" aria-pressed="false" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3.5l1.9 4.9 4.9 1.9-4.9 1.9L10 17.1l-1.9-4.9-4.9-1.9 4.9-1.9z"/><path d="M18 14l.9 2.1 2.1.9-2.1.9L18 20l-.9-2.1-2.1-.9 2.1-.9z"/></svg>
+      <span>smartAIbot</span>
     </button>
   </nav>
 </div>
@@ -207,6 +224,7 @@
 <script src="wall.js"></script>
 <script src="replay.js"></script>
 <script src="logos.js"></script>
+<script src="ai.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -111,6 +111,19 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(k["profit"], 22)
         self.assertEqual((k["attempts"], k["attempts_paid"]), (3, 2))
 
+    def test_gift_catalog_keeps_gifts_that_left_it(self):
+        # Arrange: подарок 1 продавался, потом его убрали из каталога бота
+        self.store.apply_settings({"gifts": {"catalog": [{"id": 1, "emoji": "🎄"}, {"id": 9, "emoji": "💝"}]}})
+
+        # Act
+        self.store.apply_settings({"gifts": {"catalog": [{"id": 9, "emoji": "💖"}, {"id": 10, "emoji": "🧸"}]}})
+
+        # Assert: старые заказы по-прежнему знают свой подарок, новые данные каталога главнее
+        self.assertEqual(self.store.gifts, {"1": "🎄", "9": "💖", "10": "🧸"})
+        reopened = Store(self.store.db_path)
+        self.assertEqual(reopened.gifts, self.store.gifts)
+        reopened.db.close()
+
     def test_series_buckets_and_previous_period(self):
         con = self.load([
             inv(1, 10, "COMPLETED", "2026-06-01 10:00:00", rub=100),

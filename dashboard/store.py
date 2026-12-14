@@ -259,6 +259,7 @@ class Store:
         self.ton_usd = float(self.get_meta("ton_usd", "0") or 0)
         self.steam_fee = float(self.get_meta("steam_fee", "0.02") or 0.02)
         self.gifts = json.loads(self.get_meta("gifts", "{}") or "{}")
+        self.green = json.loads(self.get_meta("green", "null") or "null")   # последний отчёт smartAIbot
         self.time_offset = float(self.get_meta("time_offset", "0") or 0)
         # На сколько секунд сдвигать даты других ботов, чтобы они шли по часам бота звёзд.
         self.shifts = {bot: int(float(self.get_meta("shift_" + bot, "0") or 0)) for bot in BOTS[1:]}
@@ -364,6 +365,12 @@ class Store:
             return ts
         return time.strftime(FMT, time.gmtime(calendar.timegm(time.strptime(ts, FMT)) + shift))
 
+    def set_green(self, report):
+        """Последний отчёт smartAIbot: в памяти — для страницы, в базе — чтобы пережить перезапуск."""
+        self.green = {"report": report, "fetched": time.time()}
+        self.set_meta("green", json.dumps(self.green, ensure_ascii=False))
+        self.db.commit()
+
     def apply_settings(self, settings):
         rates = settings.get("rates") or {}
         if rates.get("usdt_rub"):
@@ -374,7 +381,9 @@ class Store:
         if fee is not None:
             self.steam_fee = float(fee)
         catalog = (settings.get("gifts") or {}).get("catalog") or []
-        self.gifts = {str(g["id"]): g.get("emoji") or "" for g in catalog if "id" in g}
+        fresh = {str(g["id"]): g["emoji"] for g in catalog if "id" in g and g.get("emoji")}
+        # Подарок, убранный из каталога, остаётся в памяти: по нему есть старые заказы, и у них свой значок.
+        self.gifts = {**self.gifts, **fresh}
         self.set_meta("usdt_rub", self.usdt_rub)
         self.set_meta("ton_usd", self.ton_usd)
         self.set_meta("steam_fee", self.steam_fee)

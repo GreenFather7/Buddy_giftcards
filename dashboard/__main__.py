@@ -6,6 +6,7 @@ import sys
 
 from .client import ApiClient
 from .config import Config
+from .green import GreenClient
 from .store import Store
 from .sync import Syncer
 from .web import serve
@@ -22,7 +23,8 @@ def main():
         return 2
 
     store = Store(config.db_path)
-    syncer = Syncer(store, ApiClient(config.api_url, config.api_key), config.poll_seconds)
+    green = GreenClient(config.green_url, config.green_key) if config.green_key else None
+    syncer = Syncer(store, ApiClient(config.api_url, config.api_key), config.poll_seconds, green=green)
     server = serve(config, store, syncer)
     syncer.start()
 

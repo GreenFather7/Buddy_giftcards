@@ -15,6 +15,7 @@ import time
 import typing
 
 from .client import ApiError, AuthError
+from .green import EVERY as GREEN_EVERY, RETRY_LATER as GREEN_LATER, RETRY_SOON as GREEN_SOON
 from .store import DATE_COL, FEEDS, USER_TABLES
 
 log = logging.getLogger("sync")
@@ -57,10 +58,12 @@ def brief(exc):
 
 
 class Syncer(threading.Thread):
-    def __init__(self, store, client, poll_seconds=30):
+    def __init__(self, store, client, poll_seconds=30, green=None):
         super().__init__(name="sync", daemon=True)
         self.store = store
         self.client = client
+        self.green = green              # вход статистики smartAIbot (None — не настроен)
+        self._green_next = 0.0
         self.poll_seconds = poll_seconds
         self.stop_event = threading.Event()
         self.status = {
@@ -71,6 +74,7 @@ class Syncer(threading.Thread):
             "error": None,
             "bots": {src.bot: {"state": "live" if self._adopted(src) else "wait", "progress": 0.0, "error": None}
                      for src in SOURCES},
+            "green": {"state": "off" if green is None else "wait", "error": None},
         }
         self.paused_until = {}     # бот → когда снова спрашивать его раздел после сбоя
         self._window_done = {}
@@ -88,6 +92,7 @@ class Syncer(threading.Thread):
     def cycle(self):
         """Один проход синхронизации. Возвращает, сколько секунд ждать до следующего."""
         pause = self.poll_seconds
+        self._refresh_green()
         try:
             self._refresh_settings()
             if self.store.ready:
@@ -110,6 +115,29 @@ class Syncer(threading.Thread):
             log.exception("сбой синхронизации")
         self._undo()
         return pause
+
+    def _refresh_green(self):
+        """Отчёт smartAIbot — раз в несколько минут. Его сбой не трогает остальную синхронизацию."""
+        if self.green is None or time.time() < self._green_next:
+            return
+        try:
+            report = self.green.report()
+        except AuthError as exc:
+            wait, text = GREEN_LATER, "ключ smartAIbot не принят (%s)" % exc.status
+            log.error("smartAIbot: ключ не принят, следующая попытка через час")
+        except ApiError as exc:
+            wait, text = GREEN_SOON, "smartAIbot не отвечает (%s)" % brief(exc)
+            log.warning("smartAIbot: %s", exc)
+        except Exception:  # фоновый поток не должен умирать из-за чужого отчёта
+            wait, text = GREEN_SOON, "сбой чтения отчёта smartAIbot"
+            log.exception("smartAIbot: сбой")
+        else:
+            self.store.set_green(report)
+            self._green_next = time.time() + GREEN_EVERY
+            self.status["green"] = {"state": "live", "error": None}
+            return
+        self._green_next = time.time() + wait
+        self.status["green"] = {"state": "error", "error": text}
 
     def _undo(self):
         """Отменяет недописанный проход: иначе строки остались бы записанными, а итоги по ним — нет."""

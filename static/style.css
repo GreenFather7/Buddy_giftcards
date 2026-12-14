@@ -249,7 +249,31 @@ button { cursor: pointer; }
 .feed-ico[data-logo="spotify"] { background: #000; color: #1ed760; }
 .feed-ico[data-logo="gift"] { background: linear-gradient(160deg, #ff8a5c, #f2456f); }
 .feed-ico[data-logo="other"] { color: var(--text-2); }
+.feed-ico .present { font-size: 25px; line-height: 1; }      /* сам подарок (значок из каталога бота) */
+.feed-item .feed-ico .present { font-size: 17px; }
 .logo-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* smartAIbot: четыре плитки со средними за день и столбиками по дням, ниже — кто затих и на чём */
+.ai-asof { margin: 2px 0 0; text-align: right; }
+.ai-warn { margin: 0 0 12px; padding: 9px 12px; border-radius: 10px; background: var(--warn-bg); color: #fde68a; font-size: 13px; }
+.ai-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.ai-tile { background: rgba(255, 255, 255, .03); box-shadow: none; }
+.ai-bars { display: block; width: 100%; height: 34px; margin-top: 6px; }
+.ai-bars rect { fill: var(--series); opacity: .78; transition: opacity .2s; }
+.ai-bars rect:last-child { opacity: 1; }
+.ai-bars rect:hover { opacity: 1; fill: var(--amber-hi); }
+.ai-axis { display: flex; justify-content: space-between; color: var(--text-2); font-size: 11px; }
+.ai-today { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--border); color: var(--text); }
+.ai-quiet { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 28px; margin-top: 18px; }
+.ai-quiet-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.ai-quiet-head h3 { margin: 0; }
+.ai-quiet-num { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ai-meter { margin: 10px 0 8px; height: 10px; }
+.ai-quiet-in p, .ai-steps p { margin: 0; }
+.ai-step { display: grid; grid-template-columns: 9.5em minmax(0, 1fr) 8.5em; align-items: center; gap: 10px; padding: 5px 0; font-size: 13.5px; }
+.ai-step .track { height: 6px; }
+.ai-step-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text-2); }
+.ai-steps p { margin-top: 8px; }
 .feed-main { min-width: 0; display: grid; }
 .feed-title { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .feed-sub { color: var(--text-2); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -492,18 +516,20 @@ button.brow[aria-pressed="true"] { background: var(--series-soft); }
   body[data-view="now"] .page > [data-v]:not([data-v~="now"]),
   body[data-view="trend"] .page > [data-v]:not([data-v~="trend"]),
   body[data-view="split"] .page > [data-v]:not([data-v~="split"]),
-  body[data-view="people"] .page > [data-v]:not([data-v~="people"]) { display: none; }
+  body[data-view="people"] .page > [data-v]:not([data-v~="people"]),
+  body[data-view="ai"] .page > [data-v]:not([data-v~="ai"]) { display: none; }
 
   .tabbar {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
-    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    /* кнопок 4 или 5 (smartAIbot): ширина по подписи, чтобы длинные подписи не налезали друг на друга */
+    display: grid; grid-auto-flow: column; grid-auto-columns: auto; justify-content: space-evenly;
     background: rgba(18, 15, 23, .86); -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%);
     border-top: 1px solid var(--border);
     padding: 4px max(4px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
     user-select: none; -webkit-user-select: none;
   }
   .tabbar button {
-    position: relative; display: grid; justify-items: center; align-content: center; gap: 3px; min-height: 54px; padding: 4px 2px;
+    position: relative; display: grid; justify-items: center; align-content: center; gap: 3px; min-height: 54px; min-width: 52px; padding: 4px 4px;
     border: 0; background: none; border-radius: 12px; color: var(--text-2);
     font-size: 11px; font-weight: 600; white-space: nowrap; transition: color .2s;
   }
@@ -541,6 +567,11 @@ button.brow[aria-pressed="true"] { background: var(--series-soft); }
   .seg button, .seg.small button { min-height: 40px; padding: 8px 6px; }
 
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .ai-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .ai-quiet { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .ai-asof { text-align: left; }
+  .ai-step { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; }
+  .ai-step .track { grid-column: 1 / -1; grid-row: 2; }
   .tile-value { font-size: 21px; }
   .brow { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 11px 6px; }
   .brow.head, .brow .opt, .brow .opt2 { display: none; }
@@ -560,6 +591,7 @@ button.brow[aria-pressed="true"] { background: var(--series-soft); }
 }
 @media (max-width: 360px) {
   .tabbar button { font-size: 10px; letter-spacing: -.02em; }
+  .ai-tiles { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

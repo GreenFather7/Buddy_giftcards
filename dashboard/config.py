@@ -33,6 +33,9 @@ class Config:
         self.root = root
         self.api_url = env.get("BUDDY_API_URL", "https://stars.buddygpt.ru/api/agent").rstrip("/")
         self.api_key = env.get("BUDDY_API_KEY", "").strip()
+        # Статистика smartAIbot (необязательно): адрес входа и ключ. Без ключа раздел на странице скрыт.
+        self.green_url = env.get("GREEN_METRICS_URL", "https://si.buddygpt.ru/api/green-metrics/mcp").strip()
+        self.green_key = env.get("GREEN_METRICS_KEY", "").strip()
         self.host = env.get("DASH_HOST", "127.0.0.1").strip()
         self.port = _int("DASH_PORT", 8080)
         self.password = env.get("DASH_PASSWORD", "")

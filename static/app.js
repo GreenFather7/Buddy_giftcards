@@ -118,7 +118,7 @@
     trail: [{ preset: '30d' }], filter: null,
     metric: 'rub', grain: 'auto', view: 'chart', by: 'product', bsort: 'rub',
     tab: 'buyers', sort: 'rub', dir: 'desc', q: '', rows: [], total: 0,
-    ov: null, bd: null, seq: 0, feedIds: null, away: true, hold: false, catching: false, mark: null, caught: new Set(), touch: null, sessionOk: false, metaOk: false, pending: null,
+    ov: null, bd: null, seq: 0, feedIds: null, away: true, hold: false, catching: false, mark: null, caught: new Set(), touch: null, sessionOk: false, metaOk: false, pending: null, aiAt: 0,
     tilePrev: {}, tilesKey: null, chartKey: null, breakKey: null,
   };
 
@@ -140,13 +140,17 @@
   // Где куплено: канал, а у заказов Gram-бота и Steam-бота — ещё и сам бот.
   const whereText = (o) => dimLabel('channel', o.channel) + (o.bot && o.bot !== MAIN_BOT ? ' · ' + dimLabel('bot', o.bot) : '');
 
-  function orderTitle(o) {
+  // Какой подарок подарили — значок из каталога бота (💝, 🧸, 🌹…). Подарка нет в каталоге — пусто.
+  const giftOf = (o) => (o.product === 'gift' && S.meta.gifts[o.qty]) || '';
+
+  /** Что купили. short — для строк, где подарок уже нарисован в значке слева: без повтора значка. */
+  function orderTitle(o, short) {
     if (o.title) return o.title;
     const q = o.qty;
     if (o.product === 'stars') return int(q) + ' ' + plural(q, 'звезда', 'звезды', 'звёзд') + (o.self === 0 ? ' · другу' : '');
     if (o.product === 'premium') return 'Premium на ' + q + ' мес.' + (o.self === 0 ? ' · другу' : '');
     if (o.product === 'topup') return o.bot === 'gram' ? int(q) + ' Gram' : 'Gram · ' + q + ' TON';
-    if (o.product === 'gift') return ('Подарок ' + (S.meta.gifts[q] || '')).trim();
+    if (o.product === 'gift') return short ? 'Подарок' : ('Подарок ' + giftOf(o)).trim();
     return dimLabel('product', o.product);
   }
 
@@ -398,6 +402,8 @@
   const Wall = window.BuddyWall;                             // глобус, кометы, монеты — в wall.js
   const Replay = window.BuddyReplay;                         // «звездопад за день» — в replay.js
   const Logos = window.BuddyLogos;                           // логотипы товаров — в logos.js
+  const AI = window.BuddyAI;                                 // раздел smartAIbot — в ai.js
+  const AI_EVERY_MS = 60000;                                 // отчёт smartAIbot сервер обновляет раз в 5 минут
   const HEAT_SECONDS = 60;                                   // сколько остывает свежая строка (как --heat-time в style.css)
   const HEAT_HOT_SECONDS = 20;                               // первые секунды строка горит в полную силу
   const FEED_ROW_PX = 50;                                    // шаг строки ленты на широком экране: высота 44 + отступ 6
@@ -437,9 +443,12 @@
 
   const profitText = (p) => (p >= 0 ? '+' : '−') + rub(Math.abs(p || 0));
   // Значок товара — плитка с логотипом (logos.js); цвет плитки задаёт style.css по data-logo.
+  // У подарка вместо логотипа — сам подарок, который подарили; нет его в каталоге — коробка-логотип.
   function productIcon(o) {
-    const kind = Logos.kind(o.product);
-    const tile = h('span', { class: 'feed-ico', 'aria-hidden': 'true' }, Logos.svg(kind));
+    const present = giftOf(o);
+    const kind = present ? 'present' : Logos.kind(o.product);
+    const tile = h('span', { class: 'feed-ico', 'aria-hidden': 'true' },
+      present ? h('span', { class: 'present', text: present }) : Logos.svg(kind));
     tile.dataset.logo = kind;
     return tile;
   }
@@ -466,7 +475,7 @@
       'aria-label': 'Покупатель ' + o.user_id + ', ' + title + ', ' + rub(o.rub) + ', прибыль ' + rub(o.profit),
     },
     productIcon(o),
-    h('span', { class: 'feed-title', text: title }),
+    h('span', { class: 'feed-title', text: orderTitle(o, true) }),
     h('span', { class: 'feed-sub', text: agoText(age, when) + (o.profit ? ' · прибыль ' + rub(o.profit) : '') }),
     h('span', { class: 'feed-sum', text: rub(o.rub) }));
     item.dataset.order = String(o.id);
@@ -821,7 +830,7 @@
     },
     productIcon(o),
     h('span', { class: 'feed-main' },
-      h('span', { class: 'feed-title' }, orderTitle(o), bad ? h('span', { class: 'badge bad', text: 'возврат или не выдан' }) : null),
+      h('span', { class: 'feed-title' }, orderTitle(o, true), bad ? h('span', { class: 'badge bad', text: 'возврат или не выдан' }) : null),
       h('span', { class: 'feed-sub', text: sub.filter(Boolean).join(' · ') })),
     h('span', { class: 'feed-sum' }, rub(o.rub), h('small', { class: bad ? 'none' : null, text: bad ? '—' : profitText(o.profit) }))));
   }
@@ -1077,6 +1086,7 @@
         if (!S.metaOk) { S.meta = await get('meta'); S.metaOk = true; }
         const live = await get('live');
         applyLive(live);
+        if (Date.now() - S.aiAt > AI_EVERY_MS) loadAI();
         if (!live.sync.ready) wait = 3000;
       }
     } catch (err) {
@@ -1085,6 +1095,18 @@
     ticking = false;
     // В фоне не опрашиваем: телефон не тратит батарею, а при возврате обновляемся сразу.
     if (!locked && !document.hidden) tickTimer = setTimeout(tick, wait);
+  }
+
+  // Раздел smartAIbot грузится сам по себе: его сбой не мешает живому экрану.
+  async function loadAI() {
+    S.aiAt = Date.now();
+    try {
+      const data = await get('ai');
+      AI.show(data);
+      if (!data.enabled && document.body.dataset.view === 'ai') setView('now');
+    } catch (err) {
+      S.aiAt = 0;                                              // попробуем со следующим обновлением
+    }
   }
 
   function offline() {
@@ -1230,6 +1252,8 @@
     status: $('replayStatus'), load: () => get('replay'), shoot: Wall.shoot, odometer: Wall.odometer,
     restore: () => { if (S.live && !document.hidden) renderHero(S.live); },   // в фоне счётчик не трогаем: вернутся — дорастёт на глазах
   });
+  AI.mount({ card: $('aiCard'), tab: $('tabbar').querySelector('[data-view="ai"]'), asOf: $('aiAsOf'), warn: $('aiWarn'),
+    tiles: $('aiTiles'), quiet: $('aiQuiet') });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   tick();
 })();
