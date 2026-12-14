@@ -35,7 +35,6 @@ class Config:
         self.api_key = env.get("BUDDY_API_KEY", "").strip()
         self.host = env.get("DASH_HOST", "127.0.0.1").strip()
         self.port = _int("DASH_PORT", 8080)
-        self.user = env.get("DASH_USER", "admin")
         self.password = env.get("DASH_PASSWORD", "")
         self.db_path = env.get("DASH_DB", os.path.join(root, "data", "buddy.db"))
         # Как часто забирать новые оплаты, секунд.

@@ -115,7 +115,7 @@
     trail: [{ preset: '30d' }], filter: null,
     metric: 'rub', grain: 'auto', view: 'chart', by: 'product', bsort: 'rub',
     tab: 'buyers', sort: 'rub', dir: 'desc', q: '', rows: [], total: 0,
-    ov: null, bd: null, seq: 0, feedIds: null, shownRub: null, touch: null,
+    ov: null, bd: null, seq: 0, feedIds: null, shownRub: null, touch: null, sessionOk: false, metaOk: false, pending: null,
   };
 
   function resolve(p) {
@@ -144,11 +144,13 @@
   }
 
   // ---------- сеть ----------
+  // Адреса относительные: страница работает и в корне сайта, и в подпапке (например /stats/).
   async function get(path, params) {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(params || {})) if (value != null && value !== '') query.set(key, value);
     const tail = query.toString();
-    const resp = await fetch(path + (tail ? '?' + tail : ''), { headers: { Accept: 'application/json' } });
+    const resp = await fetch('api/' + path + (tail ? '?' + tail : ''), { headers: { Accept: 'application/json' } });
+    if (resp.status === 401) showLogin();
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     return resp.json();
   }
@@ -156,6 +158,33 @@
     const p = period();
     return { from: p.from, to: p.to, dim: S.filter && S.filter.dim, val: S.filter && S.filter.val };
   };
+
+  // ---------- телефон: разделы переключаются нижним меню ----------
+  const phone = matchMedia('(max-width: 640px)');
+  const isPhone = () => phone.matches;
+
+  function setView(view) {
+    const same = document.body.dataset.view === view;
+    document.body.dataset.view = view;
+    for (const b of $('tabbar').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.view === view));
+    hideTip();
+    window.scrollTo({ top: 0, behavior: same ? 'smooth' : 'auto' });
+    // Пока раздел скрыт, у графика нет ширины — рисуем его заново, когда он на экране.
+    if (!same && view === 'trend' && S.ov) renderChart();
+  }
+
+  // ---------- кнопка «Назад»: закрывает карточку и возвращает из открытого периода ----------
+  const navIndex = () => (history.state && history.state.n) || 0;
+  function pushNav(drawer) {
+    history.pushState({ n: navIndex() + 1, trail: S.trail, drawer: !!drawer }, '');
+  }
+  // Подняться на несколько уровней вверх (и, если нужно, сразу выбрать другой период).
+  function goUp(levels, trail) {
+    if (levels > 0 && navIndex() >= levels) { S.pending = trail; history.go(-levels); return; }
+    S.trail = trail;
+    S.grain = 'auto';
+    reload();
+  }
 
   // ---------- изменение к прошлому периоду ----------
   function delta(cur, prev, kind) {
@@ -360,10 +389,12 @@
     );
   }
 
+  const profitText = (p) => (p >= 0 ? '+' : '−') + rub(Math.abs(p || 0));
+
   function renderFeed(feed) {
     const list = $('feed');
     const seen = S.feedIds;
-    const rows = feed.slice(0, 6);
+    const rows = feed.slice(0, isPhone() ? 12 : 6);
     if (!rows.length) { list.replaceChildren(h('li', { class: 'empty', text: 'Оплат пока нет' })); return; }
     list.replaceChildren(...rows.map((o) => h('li', {},
       h('button', {
@@ -375,7 +406,7 @@
       h('span', { class: 'feed-main' },
         h('span', { class: 'feed-title', text: orderTitle(o) }),
         h('span', { class: 'feed-sub', text: 'ID ' + o.user_id + ' · ' + dimLabel('channel', o.channel) })),
-      h('span', { class: 'feed-sum' }, rub(o.rub), h('small', { text: (o.profit >= 0 ? '+' : '−') + rub(Math.abs(o.profit)) }))))));
+      h('span', { class: 'feed-sum' }, rub(o.rub), h('small', { text: profitText(o.profit) }))))));
     S.feedIds = new Set(feed.map((o) => o.id));
   }
 
@@ -389,11 +420,8 @@
 
   function renderFilters() {
     const cur = S.trail[S.trail.length - 1];
-    seg($('presets'), PRESETS, S.trail.length === 1 ? cur.preset : null, (key) => {
-      S.trail = [{ preset: key }];
-      S.grain = 'auto';
-      reload();
-    });
+    seg($('presets'), PRESETS, S.trail.length === 1 ? cur.preset : null,
+      (key) => goUp(S.trail.length - 1, [{ preset: key }]));
     const crumbs = $('crumbs');
     const p = period();
     if (S.trail.length === 1) {
@@ -404,7 +432,7 @@
         const r = resolve(item);
         if (i) parts.push(h('span', { class: 'sep', text: '›' }));
         if (i === S.trail.length - 1) parts.push(h('span', { class: 'here', text: r.title }));
-        else parts.push(h('button', { type: 'button', text: r.title, onclick: () => { S.trail = S.trail.slice(0, i + 1); S.grain = 'auto'; reload(); } }));
+        else parts.push(h('button', { type: 'button', text: r.title, onclick: () => goUp(S.trail.length - 1 - i, S.trail.slice(0, i + 1)) }));
       });
       crumbs.replaceChildren(...parts);
     }
@@ -469,8 +497,9 @@
   }
 
   function drill(b, grain) {
-    S.trail.push({ from: b.from, to: b.to, title: bucketTitle(b, grain) });
+    S.trail = S.trail.concat([{ from: b.from, to: b.to, title: bucketTitle(b, grain) }]);
     S.grain = 'auto';
+    pushNav(false);
     reload();
     document.querySelector('.filters').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
@@ -621,14 +650,43 @@
     ];
   }
 
+  // На телефоне вместо широкой таблицы — строки, как в ленте.
+  function payRow(o, withUser) {
+    const bad = o.state === 2;
+    const sub = [whenText(o.ts), withUser ? 'ID ' + o.user_id : null, dimLabel('channel', o.channel), dimLabel('method', o.method)];
+    return h('li', {}, h(withUser ? 'button' : 'div', {
+      class: 'row-item', type: withUser ? 'button' : null, onclick: withUser ? () => openUser(o.user_id) : null,
+    },
+    h('span', { class: 'feed-main' },
+      h('span', { class: 'feed-title' }, orderTitle(o), bad ? h('span', { class: 'badge bad', text: 'возврат или не выдан' }) : null),
+      h('span', { class: 'feed-sub', text: sub.filter(Boolean).join(' · ') })),
+    h('span', { class: 'feed-sum' }, rub(o.rub), h('small', { class: bad ? 'none' : null, text: bad ? '—' : profitText(o.profit) }))));
+  }
+  function buyerRow(r, i, whole) {
+    return h('li', {}, h('button', { class: 'row-item ranked', type: 'button', onclick: () => openUser(r.user_id) },
+      h('span', { class: 'row-rank', text: String(i + 1) }),
+      h('span', { class: 'feed-main' },
+        h('span', { class: 'feed-title' }, 'ID ' + r.user_id, r.is_new && !whole ? h('span', { class: 'badge new', text: 'новый' }) : null),
+        h('span', { class: 'feed-sub', text: int(r.orders) + ' ' + plural(r.orders, 'оплата', 'оплаты', 'оплат') + ' · последняя ' + whenText(r.last) })),
+      h('span', { class: 'feed-sum' }, rub(r.rub), h('small', { text: profitText(r.profit) }))));
+  }
+
   function renderList() {
     seg($('tabs'), [['buyers', 'Покупатели'], ['payments', 'Оплаты']], S.tab, (key) => { S.tab = key; loadList(false); });
     $('searchBox').hidden = S.tab !== 'buyers';
+    $('sortBox').hidden = S.tab !== 'buyers';
+    $('sortSel').value = S.sort;
     const host = $('list');
     const p = period();
-    if (S.tab === 'buyers') {
+    const whole = p.preset === 'all';
+    if (isPhone()) {
+      $('listNote').textContent = S.tab === 'buyers'
+        ? 'Покупателей за период: ' + int(S.total) + '. Нажмите на строку — откроется всё по покупателю.'
+        : 'Оплат за период: ' + int(S.total) + '. Сверху — самые свежие.';
+      host.replaceChildren(h('ol', { class: 'rows' }, S.tab === 'buyers'
+        ? S.rows.map((r, i) => buyerRow(r, i, whole)) : S.rows.map((o) => payRow(o, true))));
+    } else if (S.tab === 'buyers') {
       $('listNote').textContent = 'Покупателей за период: ' + int(S.total) + '. Нажмите на строку — откроется всё по этому покупателю.';
-      const whole = p.preset === 'all';
       host.replaceChildren(h('table', {},
         h('thead', {}, h('tr', {}, h('th', { text: '№' }), h('th', { class: 'l', text: 'ID покупателя' }),
           sortHead('Выручка', 'rub'), sortHead('Прибыль', 'profit'), sortHead('Оплат', 'orders'), sortHead('Средний чек', 'avg'),
@@ -656,8 +714,8 @@
     const seq = S.seq;
     const params = Object.assign(scope(), { offset: append ? S.rows.length : 0, limit: 50 });
     let data;
-    if (S.tab === 'buyers') data = await get('/api/buyers', Object.assign(params, { sort: S.sort, dir: S.dir, q: S.q }));
-    else data = await get('/api/payments', params);
+    if (S.tab === 'buyers') data = await get('buyers', Object.assign(params, { sort: S.sort, dir: S.dir, q: S.q }));
+    else data = await get('payments', params);
     if (seq !== S.seq) return;
     S.rows = append ? S.rows.concat(data.rows) : data.rows;
     S.total = data.total;
@@ -667,15 +725,19 @@
   // ---------- карточка покупателя ----------
   let lastFocus = null;
   async function openUser(id) {
-    lastFocus = document.activeElement;
     hideTip();
+    if ($('drawer').hidden) {
+      lastFocus = document.activeElement;
+      pushNav(true);
+    }
     $('userTitle').textContent = id;
     $('userBody').replaceChildren(h('p', { class: 'muted', text: 'Загружаю…' }));
     $('drawer').hidden = false;
     $('scrim').hidden = false;
     $('drawerClose').focus();
     let u;
-    try { u = await get('/api/user', { id }); } catch (err) {
+    try { u = await get('user', { id }); } catch (err) {
+      if (locked) return;
       $('userBody').replaceChildren(h('p', { class: 'empty', text: 'Не получилось загрузить покупателя.' }));
       return;
     }
@@ -703,11 +765,12 @@
           h('td', { text: rub(r.rub) }), h('td', { text: rub(r.profit) }))))))));
     }
     body.push(h('div', { class: 'card' }, h('h3', { text: 'Все оплаты' + (u.list.length >= 500 ? ' (последние 500)' : '') }),
-      u.list.length ? h('div', { class: 'table-wrap' }, h('table', {},
+      !u.list.length ? h('p', { class: 'empty', text: 'Оплат нет.' })
+        : isPhone() ? h('ol', { class: 'rows' }, u.list.map((o) => payRow(o, false)))
+        : h('div', { class: 'table-wrap' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', { text: 'Когда' }), h('th', { class: 'l', text: 'Что купил' }), h('th', { text: 'Сумма' }),
           h('th', { text: 'Прибыль' }), h('th', { class: 'l', text: 'Где' }), h('th', { class: 'l', text: 'Чем платил' }))),
-        h('tbody', {}, u.list.map((o) => h('tr', {}, orderCells(o, false))))))
-        : h('p', { class: 'empty', text: 'Оплат нет.' })));
+        h('tbody', {}, u.list.map((o) => h('tr', {}, orderCells(o, false))))))));
     $('userBody').replaceChildren(...body);
     if (u.months.length > 1) {
       // Месяцы без покупок тоже показываем — видно паузы.
@@ -733,10 +796,14 @@
       });
     }
   }
-  function closeUser() {
+  function hideUser() {
     $('drawer').hidden = true;
     $('scrim').hidden = true;
     if (lastFocus && lastFocus.focus) lastFocus.focus();
+  }
+  function closeUser() {
+    if (history.state && history.state.drawer) history.back();   // дальше — в обработчике popstate
+    else hideUser();
   }
 
   // ---------- загрузка и обновление ----------
@@ -747,8 +814,8 @@
     try {
       const sc = scope();
       const [ov, bd] = await Promise.all([
-        get('/api/overview', Object.assign({ g: S.grain }, sc)),
-        get('/api/breakdown', Object.assign({ by: S.by }, sc)),
+        get('overview', Object.assign({ g: S.grain }, sc)),
+        get('breakdown', Object.assign({ by: S.by }, sc)),
       ]);
       if (seq !== S.seq) return;
       S.ov = ov; S.bd = bd;
@@ -773,6 +840,8 @@
       $('app').hidden = true;
       $('loading').hidden = false;
       const percent = Math.round(sync.progress * 100);
+      $('loadingMeter').hidden = false;
+      $('loadingHint').hidden = false;
       $('loadingBar').style.width = percent + '%';
       $('loadingMeter').setAttribute('aria-valuenow', String(percent));
       $('loadingText').textContent = sync.error ? sync.error
@@ -794,16 +863,121 @@
     }
   }
 
+  let tickTimer = 0, ticking = false;
   async function tick() {
+    clearTimeout(tickTimer);
+    if (locked || ticking) return;
+    ticking = true;
     let wait = 10000;
     try {
-      const live = await get('/api/live');
-      applyLive(live);
-      if (!live.sync.ready) wait = 3000;
+      if (!S.sessionOk) await checkSession();
+      if (!locked) {
+        if (!S.metaOk) { S.meta = await get('meta'); S.metaOk = true; }
+        const live = await get('live');
+        applyLive(live);
+        if (!live.sync.ready) wait = 3000;
+      }
     } catch (err) {
-      setSync('err', 'Нет связи с сервером статистики');
+      if (!locked) offline();
     }
-    setTimeout(tick, wait);
+    ticking = false;
+    // В фоне не опрашиваем: телефон не тратит батарею, а при возврате обновляемся сразу.
+    if (!locked && !document.hidden) tickTimer = setTimeout(tick, wait);
+  }
+
+  function offline() {
+    if (S.now) { setSync('err', 'Нет связи с сервером статистики'); return; }
+    $('app').hidden = true;
+    $('loading').hidden = false;
+    $('loadingMeter').hidden = true;
+    $('loadingHint').hidden = true;
+    $('loadingText').textContent = 'Нет связи с сервером статистики. Пробую ещё раз…';
+  }
+
+  // ---------- вход ----------
+  let locked = false;
+  function showLogin() {
+    if (locked) return;
+    locked = true;
+    clearTimeout(tickTimer);
+    hideTip();
+    for (const id of ['app', 'loading', 'drawer', 'scrim']) $(id).hidden = true;
+    $('loginError').hidden = true;
+    $('login').hidden = false;
+    $('loginPass').focus();
+  }
+
+  $('loginForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const error = $('loginError'), button = $('loginBtn');
+    button.disabled = true;
+    error.hidden = true;
+    try {
+      const resp = await fetch('api/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ password: $('loginPass').value }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok) {
+        $('loginPass').value = '';
+        $('login').hidden = true;
+        locked = false;
+        tick();
+        return;
+      }
+      error.textContent = data.error || 'Не получилось войти';
+    } catch (err) {
+      error.textContent = 'Нет связи с сервером статистики';
+    } finally {
+      button.disabled = false;
+    }
+    error.hidden = false;
+    $('loginPass').select();
+  });
+
+  $('logout').addEventListener('click', async () => {
+    await fetch('api/logout', { method: 'POST' }).catch(() => {});
+    location.reload();
+  });
+
+  // Нужен ли пароль и введён ли он. Без сети — ошибка: tick покажет «нет связи» и спросит снова.
+  async function checkSession() {
+    const resp = await fetch('api/session', { headers: { Accept: 'application/json' } });
+    const session = await resp.json();
+    S.sessionOk = true;
+    $('logout').hidden = !session.auth;
+    if (!session.ok) showLogin();
+  }
+
+  // ---------- установка на экран телефона ----------
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const remembered = (key) => { try { return localStorage.getItem(key); } catch (err) { return null; } };
+  let installEvent = null;
+  function showInstall(text, withButton) {
+    if (standalone || remembered('installHidden')) return;
+    $('installText').textContent = text;
+    $('installBtn').hidden = !withButton;
+    $('install').hidden = false;
+  }
+  window.addEventListener('beforeinstallprompt', (ev) => {
+    ev.preventDefault();
+    installEvent = ev;
+    showInstall('Поставьте статистику на экран телефона — будет открываться как приложение.', true);
+  });
+  window.addEventListener('appinstalled', () => { $('install').hidden = true; });
+  $('installBtn').addEventListener('click', async () => {
+    if (!installEvent) return;
+    installEvent.prompt();
+    await installEvent.userChoice.catch(() => {});
+    installEvent = null;
+    $('install').hidden = true;
+  });
+  $('installClose').addEventListener('click', () => {
+    $('install').hidden = true;
+    try { localStorage.setItem('installHidden', '1'); } catch (err) { /* без памяти — просто скрываем */ }
+  });
+  if (/iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+    showInstall('Чтобы открывать как приложение: нажмите «Поделиться» и выберите «На экран „Домой“».', false);
   }
 
   // ---------- запуск ----------
@@ -811,8 +985,11 @@
   $('feedAll').addEventListener('click', () => {
     S.tab = 'payments';
     loadList(false);
-    $('listCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (isPhone()) setView('people');
+    else $('listCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
+  $('sortSel').addEventListener('change', (ev) => { S.sort = ev.target.value; S.dir = 'desc'; loadList(false); });
+  for (const b of $('tabbar').querySelectorAll('button')) b.addEventListener('click', () => setView(b.dataset.view));
   let searchTimer = 0;
   $('search').addEventListener('input', (ev) => {
     clearTimeout(searchTimer);
@@ -827,6 +1004,21 @@
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => { if (S.ov) renderChart(); }, 150);
   });
+  phone.addEventListener('change', () => {
+    if (S.live) renderFeed(S.live.feed);
+    if (S.ov) renderList();
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 
-  get('/api/meta').then((meta) => { S.meta = meta; }).catch(() => {}).finally(tick);
+  window.addEventListener('popstate', (ev) => {
+    const state = ev.state || {};
+    if (!$('drawer').hidden && !state.drawer) hideUser();
+    const trail = S.pending || state.trail || S.trail.slice(0, 1);
+    S.pending = null;
+    if (JSON.stringify(trail) !== JSON.stringify(S.trail)) { S.trail = trail; S.grain = 'auto'; reload(); }
+  });
+  if (history.state) history.replaceState(null, '');   // страницу перезагрузили с открытой карточкой
+
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  tick();
 })();

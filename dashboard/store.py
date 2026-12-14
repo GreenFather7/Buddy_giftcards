@@ -15,6 +15,7 @@
 import calendar
 import json
 import os
+import secrets
 import sqlite3
 import threading
 import time
@@ -189,6 +190,15 @@ class Store:
             "INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             (key, str(value)),
         )
+
+    def secret(self, name):
+        """Случайный секрет: создаётся один раз и переживает перезапуск. Вызывать до запуска синхронизации."""
+        value = self.get_meta(name)
+        if not value:
+            value = secrets.token_hex(32)
+            self.set_meta(name, value)
+            self.db.commit()
+        return value
 
     def bump(self):
         self.version += 1

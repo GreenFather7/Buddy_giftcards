@@ -1,11 +1,16 @@
-"""Веб-сервер: отдаёт страницу и JSON для неё. Без внешних зависимостей."""
-import base64
+"""Веб-сервер: отдаёт страницу и JSON для неё. Без внешних зависимостей.
+
+Сама страница (оболочка приложения) открыта всем — в ней нет данных.
+Данные (/api/…) отдаются только после входа по паролю."""
 import gzip
+import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import mimetypes
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -34,6 +39,80 @@ LABELS = {
 
 DATA_PATHS = ("/api/overview", "/api/breakdown", "/api/buyers", "/api/payments", "/api/user")
 
+SESSION_COOKIE = "buddy_session"
+SESSION_DAYS = 90        # вход помнится столько дней с последнего открытия
+LOGIN_TRIES = 8          # неверных паролей с одного адреса…
+LOGIN_TRIES_ALL = 200    # …и со всех адресов вместе…
+LOGIN_WINDOW = 600       # …за столько секунд
+MAX_BODY = 4096
+PREFIX_RE = re.compile(r"^/[A-Za-z0-9._~/-]{0,80}$")
+
+mimetypes.add_type("application/manifest+json", ".webmanifest")
+
+
+class Sessions:
+    """Вход по паролю один раз: дальше браузер или приложение предъявляет подписанную куку.
+
+    В куке только срок действия и подпись. Ключ подписи зависит от пароля,
+    поэтому смена пароля завершает все входы."""
+
+    def __init__(self, password, secret):
+        self._password = password.encode("utf-8")
+        self._key = hmac.new(secret.encode("utf-8"), b"session:" + self._password, hashlib.sha256).digest()
+
+    def check(self, password):
+        return hmac.compare_digest(password.encode("utf-8"), self._password)
+
+    def _sign(self, exp):
+        return hmac.new(self._key, str(exp).encode("ascii"), hashlib.sha256).hexdigest()
+
+    def issue(self, now=None):
+        exp = int((time.time() if now is None else now) + SESSION_DAYS * 86400)
+        return "%d.%s" % (exp, self._sign(exp))
+
+    def left(self, token, now=None):
+        """Сколько секунд ещё действует вход (0 — не действует)."""
+        exp, _, sig = (token or "").partition(".")
+        if not exp.isdigit() or len(exp) > 12:
+            return 0
+        if not hmac.compare_digest(sig.encode("utf-8"), self._sign(int(exp)).encode("ascii")):
+            return 0
+        return max(0, int(exp) - int(time.time() if now is None else now))
+
+
+class Throttle:
+    """Ограничение подбора пароля."""
+
+    def __init__(self):
+        self._fails = {}
+        self._all = []
+        self._lock = threading.Lock()
+
+    def wait(self, address, now=None):
+        """Через сколько секунд можно пробовать снова (0 — можно сейчас)."""
+        now = time.time() if now is None else now
+        edge = now - LOGIN_WINDOW
+        with self._lock:
+            self._all = [t for t in self._all if t > edge]
+            if len(self._fails) > 1000:
+                self._fails = {k: v for k, v in self._fails.items() if v[-1] > edge}
+            mine = [t for t in self._fails.get(address, ()) if t > edge]
+            if len(mine) >= LOGIN_TRIES:
+                return int(mine[0] + LOGIN_WINDOW - now) + 1
+            if len(self._all) >= LOGIN_TRIES_ALL:
+                return int(self._all[0] + LOGIN_WINDOW - now) + 1
+            return 0
+
+    def fail(self, address, now=None):
+        now = time.time() if now is None else now
+        with self._lock:
+            self._fails.setdefault(address, []).append(now)
+            self._all.append(now)
+
+    def ok(self, address):
+        with self._lock:
+            self._fails.pop(address, None)
+
 
 class Cache:
     """Ответы живут, пока не изменились данные (и не дольше ttl секунд)."""
@@ -58,10 +137,8 @@ class Cache:
 
 def make_handler(config, store, syncer):
     cache = Cache()
-    expected = None
-    if config.password:
-        token = ("%s:%s" % (config.user, config.password)).encode("utf-8")
-        expected = "Basic " + base64.b64encode(token).decode("ascii")
+    sessions = Sessions(config.password, store.secret("session_secret")) if config.password else None
+    throttle = Throttle()
     static_root = os.path.realpath(config.static_dir)
 
     def sync_state():
@@ -127,6 +204,7 @@ def make_handler(config, store, syncer):
     class Handler(BaseHTTPRequestHandler):
         server_version = "BuddyDashboard"
         protocol_version = "HTTP/1.1"
+        timeout = 75        # молчащее соединение (телефон ушёл из сети) не держит поток вечно
 
         def log_message(self, fmt, *args):
             log.debug("%s %s", self.address_string(), fmt % args)
@@ -151,15 +229,56 @@ def make_handler(config, store, syncer):
             if self.command != "HEAD":
                 self.wfile.write(body)
 
-        def _json(self, status, obj):
+        def _json(self, status, obj, extra=None):
             self._send(status, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
-                       "application/json; charset=utf-8")
+                       "application/json; charset=utf-8", extra)
+
+        def _cookie(self, name):
+            for part in (self.headers.get("Cookie") or "").split(";"):
+                key, _, value = part.strip().partition("=")
+                if key == name:
+                    return value
+            return ""
 
         def _authorized(self):
-            if expected is None:
-                return True
-            got = self.headers.get("Authorization") or ""
-            return hmac.compare_digest(got.encode("utf-8"), expected.encode("utf-8"))
+            return sessions is None or sessions.left(self._cookie(SESSION_COOKIE)) > 0
+
+        def _set_cookie(self, token, max_age):
+            # Если страница живёт в подпапке сайта (nginx передаёт X-Forwarded-Prefix),
+            # кука действует только в ней и не уходит соседним проектам на том же домене.
+            prefix = self.headers.get("X-Forwarded-Prefix") or ""
+            path = prefix.rstrip("/") + "/" if PREFIX_RE.match(prefix) else "/"
+            value = "%s=%s; Path=%s; Max-Age=%d; HttpOnly; SameSite=Strict" % (SESSION_COOKIE, token, path, max_age)
+            if (self.headers.get("X-Forwarded-Proto") or "").lower() == "https":
+                value += "; Secure"
+            return {"Set-Cookie": value}
+
+        def _client(self):
+            """Адрес посетителя. За своим прокси (nginx, Docker) — последний адрес из X-Forwarded-For."""
+            peer = self.client_address[0]
+            forwarded = (self.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
+            if forwarded:
+                try:
+                    if ipaddress.ip_address(peer).is_private:
+                        return forwarded[:64]
+                except ValueError:
+                    pass
+            return peer
+
+        def _body(self):
+            """JSON-объект из тела запроса или None."""
+            try:
+                size = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                size = -1
+            if size < 0 or size > MAX_BODY or self.headers.get("Transfer-Encoding"):
+                self.close_connection = True
+                return None
+            try:
+                obj = json.loads(self.rfile.read(size).decode("utf-8") or "{}")
+            except (ValueError, UnicodeDecodeError):
+                return None
+            return obj if isinstance(obj, dict) else None
 
         def do_HEAD(self):
             self.do_GET()
@@ -170,14 +289,58 @@ def make_handler(config, store, syncer):
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
-        def _handle(self):
-            if not self._authorized():
-                self._send(401, "Нужен пароль".encode("utf-8"), "text/plain; charset=utf-8",
-                           {"WWW-Authenticate": 'Basic realm="Buddy", charset="UTF-8"'})
+        def do_POST(self):
+            try:
+                self._post()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def _post(self):
+            path = urllib.parse.urlsplit(self.path).path
+            body = self._body()
+            # Вход и выход — только со своей страницы, не с чужого сайта.
+            if (self.headers.get("Sec-Fetch-Site") or "same-origin") != "same-origin":
+                self._json(403, {"error": "запрос с другого сайта"})
                 return
+            if path == "/api/logout":
+                self._json(200, {"ok": True}, self._set_cookie("", 0))
+                return
+            if path != "/api/login":
+                self._json(404, {"error": "нет такого адреса"})
+                return
+            if sessions is None:
+                self._json(200, {"ok": True})
+                return
+            address = self._client()
+            wait = throttle.wait(address)
+            if wait:
+                self._json(429, {"error": "Слишком много попыток. Попробуйте через %d мин." % ((wait + 59) // 60)},
+                           {"Retry-After": str(wait)})
+                return
+            password = body.get("password") if body else None
+            if isinstance(password, str) and sessions.check(password):
+                throttle.ok(address)
+                self._json(200, {"ok": True}, self._set_cookie(sessions.issue(), SESSION_DAYS * 86400))
+                return
+            throttle.fail(address)
+            log.warning("неверный пароль при входе, адрес %s", address)
+            self._json(401, {"error": "Неверный пароль"})
+
+        def _handle(self):
             url = urllib.parse.urlsplit(self.path)
             path = url.path
+            if path == "/api/session":
+                extra = None
+                left = sessions.left(self._cookie(SESSION_COOKIE)) if sessions else 0
+                # Пока приложением пользуются, вход продлевается (не чаще раза в сутки).
+                if 0 < left < (SESSION_DAYS - 1) * 86400:
+                    extra = self._set_cookie(sessions.issue(), SESSION_DAYS * 86400)
+                self._json(200, {"auth": sessions is not None, "ok": sessions is None or left > 0}, extra)
+                return
             if path.startswith("/api/"):
+                if not self._authorized():
+                    self._json(401, {"error": "нужен вход"})
+                    return
                 q = {k: v[-1] for k, v in urllib.parse.parse_qs(url.query).items()}
                 key = path + "?" + urllib.parse.urlencode(sorted(q.items()))
                 ttl = 4 if path == "/api/live" else 300
@@ -205,7 +368,7 @@ def make_handler(config, store, syncer):
                 self._send(404, "Не найдено".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
-            if ctype.startswith("text/") or ctype in ("application/javascript", "image/svg+xml"):
+            if ctype.startswith("text/") or ctype in ("application/javascript", "application/manifest+json", "image/svg+xml"):
                 ctype += "; charset=utf-8"
             with open(full, "rb") as fh:
                 self._send(200, fh.read(), ctype)

@@ -1,0 +1,200 @@
+"""Проверка входа: страница-оболочка открыта, данные — только после пароля.
+
+Запуск: python3 -m unittest discover -s tests
+"""
+import http.client
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from dashboard import web  # noqa: E402
+from dashboard.store import Store  # noqa: E402
+
+PASSWORD = "пароль-для-проверки"
+
+
+class Config:
+    host, port, poll_seconds = "127.0.0.1", 0, 30
+    static_dir = os.path.join(ROOT, "static")
+
+    def __init__(self, password):
+        self.password = password
+
+
+class FakeSyncer:
+    status = {"phase": "live", "progress": 1.0, "step": "", "last_ok": time.time(), "error": None}
+
+
+class WebTest(unittest.TestCase):
+    password = PASSWORD
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.store = Store(os.path.join(self.dir.name, "t.db"))
+        self.server = web.serve(Config(self.password), self.store, FakeSyncer())
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.store.db.close()
+        self.dir.cleanup()
+
+    def call(self, method, path, body=None, headers=None):
+        con = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            data = None if body is None else json.dumps(body).encode("utf-8")
+            con.request(method, path, body=data, headers=dict(headers or {}))
+            resp = con.getresponse()
+            raw = resp.read()
+            ctype = resp.getheader("Content-Type") or ""
+            parsed = json.loads(raw.decode("utf-8")) if ctype.startswith("application/json") else raw
+            return resp.status, resp, parsed
+        finally:
+            con.close()
+
+    def login(self, password=PASSWORD, headers=None):
+        status, resp, body = self.call("POST", "/api/login", {"password": password}, headers)
+        cookie = (resp.getheader("Set-Cookie") or "").split(";")[0]
+        return status, resp, body, cookie
+
+
+class LoginTest(WebTest):
+    def test_shell_is_public_but_data_needs_login(self):
+        status, resp, body = self.call("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn(b'id="loginForm"', body)
+        status, resp, _ = self.call("GET", "/manifest.webmanifest")
+        self.assertEqual(status, 200)
+        self.assertTrue(resp.getheader("Content-Type").startswith("application/manifest+json"))
+        for path in ("/sw.js", "/app.js", "/icons/icon-192.png", "/icons/apple-touch-icon.png"):
+            self.assertEqual(self.call("GET", path)[0], 200, path)
+
+        for path in ("/api/live", "/api/meta", "/api/buyers?from=2026-01-01&to=2026-02-01", "/api/user?id=1"):
+            status, resp, body = self.call("GET", path)
+            self.assertEqual(status, 401, path)
+            self.assertIsNone(resp.getheader("WWW-Authenticate"))   # без окна браузера
+        self.assertEqual(self.call("GET", "/api/session")[2], {"auth": True, "ok": False})
+
+    def test_login_gives_cookie_that_opens_data(self):
+        status, resp, body, cookie = self.login("не тот")
+        self.assertEqual(status, 401)
+        self.assertEqual(cookie, "")
+
+        status, resp, body, cookie = self.login()
+        self.assertEqual(status, 200)
+        attrs = resp.getheader("Set-Cookie")
+        for part in ("HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=%d" % (web.SESSION_DAYS * 86400)):
+            self.assertIn(part, attrs)
+        self.assertNotIn("Secure", attrs)                            # обычный http: иначе кука не сохранится
+        self.assertNotIn(PASSWORD.encode("utf-8").hex(), attrs)
+
+        self.assertEqual(self.call("GET", "/api/live", headers={"Cookie": cookie})[0], 200)
+        self.assertEqual(self.call("GET", "/api/session", headers={"Cookie": cookie})[2], {"auth": True, "ok": True})
+
+        status, resp, _ = self.call("POST", "/api/logout", {}, {"Cookie": cookie})
+        self.assertEqual(status, 200)
+        self.assertIn("Max-Age=0", resp.getheader("Set-Cookie"))
+
+    def test_cookie_is_secure_behind_https_proxy(self):
+        _, resp, _, _ = self.login(headers={"X-Forwarded-Proto": "https"})
+        self.assertIn("; Secure", resp.getheader("Set-Cookie"))
+
+    def test_cookie_is_limited_to_site_subfolder(self):
+        _, resp, _, _ = self.login(headers={"X-Forwarded-Prefix": "/stats"})
+        self.assertIn("; Path=/stats/;", resp.getheader("Set-Cookie"))
+        for bad in ("stats", "/a; Domain=evil.example", "/a\tb", "/" + "x" * 200):
+            _, resp, _, _ = self.login(headers={"X-Forwarded-Prefix": bad})
+            self.assertIn("; Path=/;", resp.getheader("Set-Cookie"), bad)
+
+    def test_forged_and_expired_cookies_are_rejected(self):
+        _, _, _, cookie = self.login()
+        name, token = cookie.split("=", 1)
+        exp, sig = token.split(".")
+        sessions = web.Sessions(PASSWORD, self.store.secret("session_secret"))
+        bad = [
+            "%s=%d.%s" % (name, int(exp) + 1, sig),                       # срок подправлен
+            "%s=%s.%s" % (name, exp, "0" * len(sig)),                     # подпись выдумана
+            "%s=%s" % (name, sessions.issue(now=time.time() - web.SESSION_DAYS * 86400 - 5)),   # истёк
+            "%s=%s" % (name, web.Sessions("другой пароль", self.store.secret("session_secret")).issue()),
+            "%s=%s" % (name, web.Sessions(PASSWORD, "другой секрет").issue()),
+            "%s=мусор" % name, "%s=" % name, "other=1",
+        ]
+        for value in bad:
+            status, _, _ = self.call("GET", "/api/live", headers={"Cookie": value.encode("utf-8").decode("latin-1")})
+            self.assertEqual(status, 401, value)
+        # старый вход «логин и пароль в заголовке» больше не действует
+        self.assertEqual(self.call("GET", "/api/live", headers={"Authorization": "Basic YWRtaW46eA=="})[0], 401)
+
+    def test_session_is_renewed_while_in_use(self):
+        sessions = web.Sessions(PASSWORD, self.store.secret("session_secret"))
+        old = "%s=%s" % (web.SESSION_COOKIE, sessions.issue(now=time.time() - 3 * 86400))
+        status, resp, body = self.call("GET", "/api/session", headers={"Cookie": old})
+        self.assertEqual(body, {"auth": True, "ok": True})
+        self.assertIn("Max-Age=%d" % (web.SESSION_DAYS * 86400), resp.getheader("Set-Cookie"))
+        _, resp, _, cookie = self.login()
+        self.assertIsNone(self.call("GET", "/api/session", headers={"Cookie": cookie})[1].getheader("Set-Cookie"))
+
+    def test_password_guessing_is_limited(self):
+        for _ in range(web.LOGIN_TRIES):
+            self.assertEqual(self.login("перебор")[0], 401)
+        status, resp, body, cookie = self.login()                         # даже верный пароль — подождать
+        self.assertEqual(status, 429)
+        self.assertEqual(cookie, "")
+        self.assertGreater(int(resp.getheader("Retry-After")), 0)
+        # другой посетитель за тем же прокси входит как обычно
+        self.assertEqual(self.login(headers={"X-Forwarded-For": "203.0.113.7"})[0], 200)
+
+    def test_requests_from_other_sites_and_bad_bodies(self):
+        status, _, _, cookie = self.login(headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual((status, cookie), (403, ""))
+        self.assertEqual(self.call("POST", "/api/login", ["не объект"])[0], 401)
+        self.assertEqual(self.call("POST", "/api/login", {"password": 12345})[0], 401)
+        self.assertEqual(self.call("POST", "/api/login", {"password": "x" * 10000})[0], 401)
+        self.assertEqual(self.call("POST", "/api/overview", {})[0], 404)
+        self.assertEqual(self.login()[0], 200)                            # четыре промаха — ещё не блокировка
+
+    def test_files_outside_static_are_not_served(self):
+        for path in ("/../dashboard/config.py", "/..%2f.env", "/%2e%2e/README.md", "/icons/../../README.md"):
+            self.assertEqual(self.call("GET", path)[0], 404, path)
+
+
+class OpenTest(WebTest):
+    """Без пароля (доступ только с самого сервера) вход не спрашивается."""
+    password = ""
+
+    def test_no_password_no_login(self):
+        self.assertEqual(self.call("GET", "/api/session")[2], {"auth": False, "ok": True})
+        self.assertEqual(self.call("GET", "/api/live")[0], 200)
+        self.assertEqual(self.call("POST", "/api/login", {"password": "что угодно"})[0], 200)
+
+
+class ThrottleTest(unittest.TestCase):
+    def test_window_and_total_limit(self):
+        throttle = web.Throttle()
+        for i in range(web.LOGIN_TRIES):
+            self.assertEqual(throttle.wait("a", now=1000 + i), 0)
+            throttle.fail("a", now=1000 + i)
+        self.assertGreater(throttle.wait("a", now=1010), 0)
+        self.assertEqual(throttle.wait("b", now=1010), 0)
+        self.assertEqual(throttle.wait("a", now=1000 + web.LOGIN_WINDOW + web.LOGIN_TRIES), 0)   # окно прошло
+        # много адресов сразу: общий предел
+        for i in range(web.LOGIN_TRIES_ALL):
+            throttle.fail("addr%d" % i, now=5000)
+        self.assertGreater(throttle.wait("new", now=5001), 0)
+        self.assertEqual(throttle.wait("new", now=5001 + web.LOGIN_WINDOW), 0)
+        throttle.fail("c", now=9000)
+        throttle.ok("c")
+        self.assertEqual(throttle.wait("c", now=9001), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
