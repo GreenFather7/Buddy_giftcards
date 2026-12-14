@@ -1,15 +1,21 @@
 """Фоновая синхронизация с API.
 
-Первый запуск — полная постраничная выгрузка users, invoices, steam_orders.
+Первый запуск — полная постраничная выгрузка users, invoices, steam_orders бота звёзд.
 Дальше — «живой» режим: каждые poll_seconds забираются новые строки и заново
 читается окно последних часов, реже — окна в 2, 8 и 35 дней: статусы, прибыль
 и возвраты меняются уже после создания строки (совет из справочника API).
+
+Gram-бот и Steam-бот читаются тем же ключом из своих разделов API (/gram, /steam)
+после бота звёзд. Их история догружается порциями, уже при работающей странице,
+а сбой или закрытый раздел одного бота не мешает ни другому, ни боту звёзд.
 """
 import logging
 import threading
 import time
+import typing
 
 from .client import ApiError, AuthError
+from .store import DATE_COL, FEEDS, USER_TABLES
 
 log = logging.getLogger("sync")
 
@@ -21,6 +27,33 @@ WINDOWS = (
     ("8 дней", 8 * 24, 3 * 3600),
     ("35 дней", 35 * 24, 24 * 3600),
 )
+SETTINGS_EVERY = 30 * 60
+MAIN = "stars"
+
+
+class Source(typing.NamedTuple):
+    """Раздел API другого бота."""
+    bot: str
+    section: str     # приставка адреса раздела
+    title: str       # как назвать бота в подсказке на странице
+    orders: str      # таблица заказов в разделе
+    save: str        # метод Store, принимающий её строки
+
+
+SOURCES = (
+    Source("gram", "/gram", "Gram-бот", "invoices", "upsert_gram"),
+    Source("steam", "/steam", "Steam-бот", "orders", "upsert_steam"),
+)
+FEED_OF = {feed.bot: feed for feed in FEEDS if feed.bot != MAIN}
+BACKFILL_PAGES = 3           # страниц истории на таблицу за проход: продажи бота звёзд не должны ждать
+RETRY_SOON = 2 * 60          # пауза после временного сбоя раздела
+RETRY_LATER = 3600           # пауза, если раздел закрыт или его строки не удалось разобрать
+CLOSED = (401, 403, 404)     # раздел выключен или не открыт для ключа
+
+
+def brief(exc):
+    """Причина сбоя API для страницы. Текст ответа API туда не попадает — он остаётся в журнале."""
+    return "ответ %s" % exc.status if exc.status else "нет связи"
 
 
 class Syncer(threading.Thread):
@@ -36,38 +69,57 @@ class Syncer(threading.Thread):
             "step": "",
             "last_ok": 0.0,
             "error": None,
+            "bots": {src.bot: {"state": "live" if self._adopted(src) else "wait", "progress": 0.0, "error": None}
+                     for src in SOURCES},
         }
+        self.paused_until = {}     # бот → когда снова спрашивать его раздел после сбоя
         self._window_done = {}
         self._settings_at = 0.0
         self._totals = {}
+        self._clock_at = {}
+        self._bot_totals = {}
 
     # ---- цикл ------------------------------------------------------------
 
     def run(self):
         while not self.stop_event.is_set():
-            pause = self.poll_seconds
-            try:
-                self._refresh_settings()
-                if not self.store.ready:
-                    self._backfill()
-                else:
-                    self._tick()
-                self.status["last_ok"] = time.time()
-                self.status["error"] = None
-            except AuthError as exc:
-                self.status["error"] = "Ключ API не принят (%s). Проверьте BUDDY_API_KEY." % exc.status
-                log.error("ключ API не принят, пауза")
-                pause = 120
-            except ApiError as exc:
-                self.status["error"] = "API недоступен: %s" % exc
-                log.warning("ошибка API: %s", exc)
-            except Exception as exc:  # не даём фоновому потоку умереть
-                self.status["error"] = "Сбой синхронизации: %s" % exc
-                log.exception("сбой синхронизации")
-            self.stop_event.wait(pause)
+            self.stop_event.wait(self.cycle())
+
+    def cycle(self):
+        """Один проход синхронизации. Возвращает, сколько секунд ждать до следующего."""
+        pause = self.poll_seconds
+        try:
+            self._refresh_settings()
+            if self.store.ready:
+                self._tick()
+                self._other_bots()
+            else:
+                self._backfill()
+            self.status["last_ok"] = time.time()
+            self.status["error"] = None
+            return pause
+        except AuthError as exc:
+            self.status["error"] = "Ключ API не принят (%s). Проверьте BUDDY_API_KEY." % exc.status
+            log.error("ключ API не принят, пауза")
+            pause = 120
+        except ApiError as exc:
+            self.status["error"] = "API недоступен (%s)" % brief(exc)
+            log.warning("ошибка API: %s", exc)
+        except Exception as exc:  # не даём фоновому потоку умереть
+            self.status["error"] = "Сбой синхронизации: %s" % exc
+            log.exception("сбой синхронизации")
+        self._undo()
+        return pause
+
+    def _undo(self):
+        """Отменяет недописанный проход: иначе строки остались бы записанными, а итоги по ним — нет."""
+        try:
+            self.store.db.rollback()
+        except Exception:
+            log.exception("не удалось отменить незавершённый проход")
 
     def _refresh_settings(self):
-        if time.time() - self._settings_at < 30 * 60:
+        if time.time() - self._settings_at < SETTINGS_EVERY:
             return
         store = self.store
         store.apply_settings(self.client.get("/settings"))
@@ -81,38 +133,52 @@ class Syncer(threading.Thread):
 
     # ---- первая загрузка ---------------------------------------------------
 
+    def _loaded(self, key):
+        return int(self.store.get_meta("bf_rows_" + key, "0"))
+
+    def _load_history(self, table, save, section="", key=None, pages=None, on_page=None):
+        """Читает историю таблицы с места, где остановились. True — дочитана до конца.
+
+        pages — сколько страниц можно прочитать за этот вызов (None — сколько потребуется).
+        """
+        store, key = self.store, key or table
+        if store.get_meta("bf_done_" + key) == "1":
+            return True
+        after, count = int(store.get_meta("bf_after_" + key, "0")), self._loaded(key)
+        while not self.stop_event.is_set() and (pages is None or pages > 0):
+            cols, rows, nxt = self.client.rows(table, after=after, limit=PAGE, section=section)
+            save(cols, rows)
+            count += len(rows)
+            after = after if nxt is None else nxt
+            store.set_meta("bf_after_" + key, after)
+            store.set_meta("bf_rows_" + key, count)
+            if nxt is None:
+                store.set_meta("bf_done_" + key, "1")
+            store.db.commit()
+            if on_page:
+                on_page()
+            if nxt is None:
+                return True
+            pages = None if pages is None else pages - 1
+        return False
+
     def _backfill(self):
         store, st = self.store, self.status
         st["phase"] = "backfill"
-        total = sum(self._totals.get(t, 0) for t in ("users", "invoices", "steam_orders")) or 1
-        done = {t: int(store.get_meta("bf_rows_" + t, "0")) for t in ("users", "invoices", "steam_orders")}
+        tables = (
+            ("users", "пользователи", store.upsert_users),
+            ("invoices", "счета и оплаты", lambda cols, rows: store.upsert_invoices(cols, rows, fresh=True)),
+            ("steam_orders", "заказы игр", store.upsert_games),
+        )
+        total = sum(self._totals.get(table, 0) for table, _, _ in tables) or 1
 
-        def load(table, title, save):
-            after = int(store.get_meta("bf_after_" + table, "0"))
-            if store.get_meta("bf_done_" + table) == "1":
+        def progress():
+            st["progress"] = min(0.97, sum(self._loaded(table) for table, _, _ in tables) / total)
+
+        for table, title, save in tables:
+            st["step"] = title
+            if not self._load_history(table, save, on_page=progress):
                 return
-            while not self.stop_event.is_set():
-                st["step"] = title
-                cols, rows, nxt = self.client.rows(table, after=after, limit=PAGE)
-                save(cols, rows)
-                done[table] += len(rows)
-                if nxt is not None:
-                    after = nxt
-                store.set_meta("bf_after_" + table, after)
-                store.set_meta("bf_rows_" + table, done[table])
-                if nxt is None:
-                    store.set_meta("bf_done_" + table, "1")
-                store.db.commit()
-                st["progress"] = min(0.97, sum(done.values()) / total)
-                if nxt is None:
-                    return
-
-        load("users", "пользователи", store.upsert_users)
-        load("invoices", "счета и оплаты",
-             lambda cols, rows: store.upsert_invoices(cols, rows, fresh=True))
-        load("steam_orders", "заказы игр", store.upsert_games)
-        if self.stop_event.is_set():
-            return
         st["step"] = "расчёт итогов"
         store.rebuild_all()
         store.set_meta("ready", "1")
@@ -134,35 +200,44 @@ class Syncer(threading.Thread):
             (newest, "-%d hours" % hours)).fetchone()
         return max(0, (row[0] or 1) - 1)
 
-    def _pages(self, table, after):
+    def _pages(self, table, after, section=""):
         while not self.stop_event.is_set():
-            cols, rows, nxt = self.client.rows(table, after=after, limit=PAGE)
+            cols, rows, nxt = self.client.rows(table, after=after, limit=PAGE, section=section)
             yield cols, rows
             if nxt is None:
                 return
             after = nxt
 
+    def _due(self, bot, now):
+        """Самое глубокое окно, которому у бота пора обновиться: (часов, названия окон)."""
+        hours, due = WINDOWS[0][1], []
+        for name, depth, every in WINDOWS:
+            if now - self._window_done.get((bot, name), 0) >= every:
+                hours = max(hours, depth)
+                due.append(name)
+        return hours, due
+
+    def _mark(self, bot, due, now):
+        for name in due:
+            self._window_done[(bot, name)] = now
+
+    def _last_id(self, table):
+        return self.store.db.execute("SELECT COALESCE(MAX(id),0) FROM %s" % table).fetchone()[0]
+
     def _tick(self):
         store = self.store
         now = time.time()
-        # Самое глубокое окно, которому пора обновиться.
-        hours, due = WINDOWS[0][1], []
-        for name, depth, every in WINDOWS:
-            if now - self._window_done.get(name, 0) >= every:
-                hours = max(hours, depth)
-                due.append(name)
+        hours, due = self._due(MAIN, now)
 
         user_days, admins_changed = set(), False
-        last_user = store.db.execute("SELECT COALESCE(MAX(id),0) FROM users").fetchone()[0]
-        for cols, rows in self._pages("users", last_user):
+        for cols, rows in self._pages("users", self._last_id("users")):
             days, adm = store.upsert_users(cols, rows)
             user_days |= days
             admins_changed |= adm
 
         inv_ids, game_ids, buyers, days = [], [], set(), set()
         # Новые строки, если сервис долго стоял, и окно последних часов.
-        last_inv = store.db.execute("SELECT COALESCE(MAX(id),0) FROM invoices").fetchone()[0]
-        start = min(last_inv, self._window_start("invoices", "date", hours))
+        start = min(self._last_id("invoices"), self._window_start("invoices", "date", hours))
         for cols, rows in self._pages("invoices", start):
             ids, users, ds = store.upsert_invoices(cols, rows)
             inv_ids += ids
@@ -183,5 +258,113 @@ class Syncer(threading.Thread):
         store.db.commit()
         if inv_ids or game_ids or user_days or admins_changed:
             store.bump()
-        for name in due:
-            self._window_done[name] = now
+        self._mark(MAIN, due, now)
+
+    # ---- другие боты -------------------------------------------------------
+
+    def _adopted(self, src):
+        return self.store.get_meta("bf_done_bot_" + src.bot) == "1"
+
+    def _note(self, src, state, error=None, progress=1.0):
+        """Что страница покажет про бота. Словарь заменяется целиком: его читает веб-поток."""
+        bots = dict(self.status["bots"])
+        bots[src.bot] = {"state": state, "progress": round(progress, 3), "error": error}
+        self.status["bots"] = bots
+
+    def _other_bots(self):
+        for src in SOURCES:
+            if self.stop_event.is_set() or time.time() < self.paused_until.get(src.bot, 0):
+                continue
+            try:
+                self._bot_clock(src)
+                if self._adopted(src):
+                    self._bot_tick(src)
+                    self._note(src, "live")
+                elif self._bot_backfill(src):
+                    self._note(src, "live")
+                else:
+                    self._note(src, "loading", progress=self._bot_progress(src))
+            except Exception as exc:  # сбой одного раздела не должен задеть остальные
+                self._undo()
+                self._bot_failed(src, exc)
+
+    def _bot_failed(self, src, exc):
+        if not isinstance(exc, ApiError):
+            wait, text = RETRY_LATER, "не удалось разобрать данные (%s)" % exc
+            log.exception("%s: сбой загрузки", src.title)
+        elif exc.status in CLOSED:
+            wait, text = RETRY_LATER, "раздел API закрыт для ключа или выключен (%s)" % exc.status
+            log.warning("%s: раздел API закрыт (%s), следующая попытка через час", src.title, exc.status)
+        else:
+            wait, text = RETRY_SOON, "API не отвечает (%s)" % brief(exc)
+            log.warning("%s: ошибка API: %s", src.title, exc)
+        self.paused_until[src.bot] = time.time() + wait
+        self._note(src, "error", "%s не обновляется: %s" % (src.title, text), self._bot_progress(src))
+
+    def _bot_clock(self, src):
+        """Часы раздела и размер его таблиц — раз в полчаса.
+
+        Сдвиг часов применяется к строкам в момент чтения: уже загруженные строки не пересчитываются.
+        """
+        if time.time() - self._clock_at.get(src.bot, 0) < SETTINGS_EVERY:
+            return
+        schema = self.client.get(src.section + "/schema", guard=False)
+        if schema.get("server_time"):
+            self.store.set_bot_time(src.bot, schema["server_time"])
+        tables = schema.get("tables") or {}
+        self._bot_totals[src.bot] = sum((tables.get(name) or {}).get("approx_rows") or 0
+                                        for name in ("users", src.orders))
+        self.store.db.commit()
+        self._clock_at[src.bot] = time.time()
+
+    def _bot_keys(self, src):
+        # С приставкой: «steam» + «orders» иначе совпало бы с таблицей steam_orders самого бота звёзд.
+        return ["bot_%s_%s" % (src.bot, table) for table in ("users", src.orders)]
+
+    def _bot_progress(self, src):
+        if self._adopted(src):
+            return 1.0
+        total = self._bot_totals.get(src.bot) or 1
+        return min(0.97, sum(self._loaded(key) for key in self._bot_keys(src)) / total)
+
+    def _bot_backfill(self, src):
+        """Первая загрузка другого бота — порциями. True — история загружена и вошла в итоги."""
+        store = self.store
+        saves = (
+            ("users", lambda cols, rows: store.upsert_users(cols, rows, bot=src.bot)),
+            (src.orders, getattr(store, src.save)),
+        )
+        for (table, save), key in zip(saves, self._bot_keys(src)):
+            if not self._load_history(table, save, src.section, key, BACKFILL_PAGES):
+                return False
+        store.adopt_bot(src.bot)
+        store.set_meta("bf_done_bot_" + src.bot, "1")
+        store.bump()
+        log.info("%s: история загружена", src.title)
+        return True
+
+    def _bot_tick(self, src):
+        store, feed = self.store, FEED_OF[src.bot]
+        now = time.time()
+        hours, due = self._due(src.bot, now)
+
+        user_days = set()
+        for cols, rows in self._pages("users", self._last_id(USER_TABLES[src.bot]), src.section):
+            user_days |= store.upsert_users(cols, rows, bot=src.bot)[0]
+
+        ids, buyers, days = [], set(), set()
+        start = self._window_start(feed.table, DATE_COL[feed.shape], hours)
+        for cols, rows in self._pages(src.orders, start, src.section):
+            changed, users, ds = getattr(store, src.save)(cols, rows)
+            ids += changed
+            buyers |= users
+            days |= ds
+
+        if ids:
+            store.derive((), (), buyers, days, more={feed.kind: ids})
+        if user_days:
+            store.recount_user_days(user_days, src.bot)
+        store.db.commit()
+        if ids or user_days:
+            store.bump()
+        self._mark(src.bot, due, now)

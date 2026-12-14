@@ -116,3 +116,24 @@ test('график темпа не ломается, если часов при�
   const drawn = root.kids.filter((kid) => kid.attrs.d).map((kid) => kid.attrs.d).join(' ');
   assert.equal(/NaN|undefined/.test(drawn), false);
 });
+
+test('глобус идёт за указателем: вправо — поворот, вниз — наклон, через полюс не переворачивается', () => {
+  const { wall } = loadWall();
+  const start = Object.freeze({ yaw: 0, tilt: 0 });
+  assert.deepEqual({ ...wall.dragged(start, 100, 0, 200) }, { yaw: 0.5, tilt: 0 });      // на полрадиуса — на полрадиана
+  assert.deepEqual({ ...wall.dragged(start, 0, 50, 200) }, { yaw: 0, tilt: 0.25 });
+  const down = wall.dragged(start, 0, 5000, 200), up = wall.dragged(start, 0, -5000, 200);
+  assert.ok(down.tilt > 1.2 && down.tilt < Math.PI / 2);
+  assert.equal(up.tilt, -down.tilt);
+});
+
+test('отпущенный глобус докручивается по инерции и возвращается к медленному вращению', () => {
+  const { wall } = loadWall();
+  const calm = (seconds) => wall.glide(1, 0, seconds), pushed = (seconds) => wall.glide(1, 2, seconds);
+  assert.equal(calm(0), 1);
+  assert.ok(Math.abs(calm(600) - 1 - 2 * Math.PI) < 1e-9);    // сам по себе — оборот за десять минут
+  assert.ok(pushed(0.2) - calm(0.2) > 0.2);                   // сразу после броска крутится заметно быстрее
+  const extra = pushed(30) - calm(30);
+  assert.ok(extra > 1 && extra < 4);                          // бросок добавил конечный угол…
+  assert.ok(Math.abs(pushed(60) - calm(60) - extra) < 1e-6);  // …и дальше глобус идёт в обычном темпе
+});

@@ -56,10 +56,29 @@ class DemoTest(unittest.TestCase):
         after = self.live()
 
         # Assert
-        self.assertEqual(sorted(int(order["id"]) for order in after["feed"][:2]), sorted(new_ids))
+        self.assertEqual(sorted(order["id"] for order in after["feed"][:2]), sorted(new_ids))
         self.assertEqual(after["today"]["orders"], before["today"]["orders"] + 2)
         self.assertGreater(after["today"]["rub"], before["today"]["rub"])
         self.assertNotIn(after["feed"][0]["id"], {order["id"] for order in before["feed"]})
+
+    def test_seed_has_sales_and_abandoned_attempts_in_all_three_bots(self):
+        # Act
+        rows = queries.breakdown(self.store.reader(), "bot", "2026-01-01 00:00:00", MIDDAY, MIDDAY)["rows"]
+
+        # Assert
+        self.assertEqual({row["key"] for row in rows if row["rub"] > 0}, {"stars", "gram", "steam"})
+        for row in rows:
+            self.assertGreater(row["attempts"], row["orders"], row["key"])
+
+    def test_new_payment_of_another_bot_reaches_the_feed(self):
+        for bot, prefix in (("gram", "G-"), ("steam", "T-")):
+            # Act
+            new_ids = demo.add_payments(self.store, self.feeder, 1, bot=bot)
+            newest = self.live()["feed"][0]
+
+            # Assert
+            self.assertEqual(([newest["id"]], newest["bot"]), (new_ids, bot))
+            self.assertTrue(newest["id"].startswith(prefix))
 
 
 if __name__ == "__main__":

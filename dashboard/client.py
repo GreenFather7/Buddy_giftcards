@@ -3,6 +3,9 @@
 Ключ передаётся только в заголовке Authorization. Клиент сам держит паузу
 между запросами и останавливается при неверном ключе: API блокирует адрес
 на час после 10 неверных ключей за 10 минут.
+
+Тем же ключом читаются разделы других ботов (/gram, /steam). Отказ раздела
+общую паузу не включает: раздел могут выключить при исправном ключе.
 """
 import json
 import threading
@@ -24,6 +27,8 @@ class AuthError(ApiError):
 
 class ApiClient:
     MIN_INTERVAL = 0.6  # секунд между запросами: не больше ~100 в минуту при лимите 120
+    BUSY_WAIT = 20      # пауза после ответа «слишком много запросов»…
+    BUSY_TRIES = 6      # …и сколько таких пауз подряд терпим, прежде чем сдаться до следующего прохода
 
     def __init__(self, base_url, api_key, timeout=40):
         self.base_url = base_url
@@ -33,7 +38,8 @@ class ApiClient:
         self._last = 0.0
         self.auth_blocked_until = 0.0
 
-    def get(self, path, params=None):
+    def get(self, path, params=None, guard=True):
+        """guard=False — запрос в раздел другого бота: его отказ не останавливает остальные запросы."""
         if time.time() < self.auth_blocked_until:
             raise AuthError(401, "ключ API не принят, запросы приостановлены")
         url = self.base_url + path
@@ -59,8 +65,9 @@ class ApiClient:
             except urllib.error.HTTPError as exc:
                 detail = exc.read()[:300].decode("utf-8", "replace")
                 if exc.code in (401, 403):
-                    # Не долбим API неверным ключом: пауза 20 минут.
-                    self.auth_blocked_until = time.time() + 20 * 60
+                    if guard:
+                        # Не долбим API неверным ключом: пауза 20 минут.
+                        self.auth_blocked_until = time.time() + 20 * 60
                     raise AuthError(exc.code, detail or "ключ API не принят")
                 raise ApiError(exc.code, detail)
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
@@ -72,20 +79,22 @@ class ApiClient:
         except ValueError:
             raise ApiError(0, "API вернул не JSON")
 
-    def rows(self, table, after=None, limit=20000):
-        """Одна страница таблицы: (колонки, строки, next_after).
+    def rows(self, table, after=None, limit=20000, section=""):
+        """Одна страница таблицы: (колонки, строки, next_after). section — раздел другого бота: /gram, /steam.
 
         Долгий запрос API обрывает ответом 503 — тогда уменьшаем страницу.
         """
+        busy = 0
         while True:
             try:
-                data = self.get("/data/" + table, {"after": after, "limit": limit})
+                data = self.get(section + "/data/" + table, {"after": after, "limit": limit}, guard=not section)
                 return data["columns"], data["rows"], data.get("next_after")
             except ApiError as exc:
                 if exc.status == 503 and limit > 500:
                     limit = max(500, limit // 2)
                     continue
-                if exc.status == 429:
-                    time.sleep(20)
+                if exc.status == 429 and busy < self.BUSY_TRIES:
+                    busy += 1
+                    time.sleep(self.BUSY_WAIT)
                     continue
                 raise

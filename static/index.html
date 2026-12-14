@@ -62,9 +62,12 @@
   <section class="wall" data-v="now" aria-label="Сейчас">
     <canvas class="wall-space" id="space" aria-hidden="true"></canvas>
     <div class="wall-head">
-      <h2 class="wall-label">Выручка сегодня</h2>
+      <h2 class="wall-label" id="heroLabel">Выручка сегодня</h2>
       <div class="hero-num" id="heroNum">—</div>
       <p class="wall-sub" id="today"></p>
+      <button class="replay-btn" id="replayBtn" type="button" hidden
+        title="Показать все оплаты дня в ускоренном времени"><span class="replay-ico" id="replayIco" aria-hidden="true"></span><span id="replayText"></span></button>
+      <span class="sr-only" id="replayStatus" role="status"></span>
     </div>
     <div class="wall-side">
       <dl class="wall-tiles">
@@ -202,6 +205,7 @@
 
 <script src="land.js"></script>
 <script src="wall.js"></script>
+<script src="replay.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

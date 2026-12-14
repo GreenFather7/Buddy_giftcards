@@ -5,7 +5,11 @@
 """
 import datetime as dt
 
-DIMS = ("product", "channel", "method", "label")
+from .store import BOTS, FEEDS, USER_TABLES, reg_key
+
+DIMS = ("product", "channel", "method", "label", "bot")
+# Номера заказов у ботов пересекаются — на странице их различает приставка.
+ORDER_PREFIX = {0: "", 1: "S-", 2: "G-", 3: "T-"}
 FMT = "%Y-%m-%d %H:%M:%S"
 GRAINS = ("hour", "day", "week", "month")
 MAX_BUCKETS = 430
@@ -39,10 +43,43 @@ def _ratio(part, whole):
     return round(part / whole, 4) if whole else None
 
 
-def _reg_from(con):
-    """С какого момента известны настоящие даты прихода пользователей."""
-    row = con.execute("SELECT value FROM meta WHERE key='reg_from'").fetchone()
-    return (row[0] if row else "") or ""
+def _reg_starts(con):
+    """С какого момента у каждого бота известны настоящие даты прихода пользователей."""
+    saved = dict(con.execute("SELECT key, value FROM meta WHERE key LIKE 'reg_from%'"))
+    return {bot: saved.get(reg_key(bot)) or "" for bot in BOTS}
+
+
+def _user_scope(dim, val):
+    """Чьих новых пользователей считать: (боты, метка источника). None — по этому разрезу они не делятся."""
+    if dim not in DIMS or val in (None, ""):
+        return BOTS, None
+    if dim == "bot":
+        return ((val,) if val in BOTS else ()), None
+    if dim == "label":
+        return BOTS, val
+    return None  # новые пользователи не делятся по товару, каналу и способу оплаты
+
+
+def _known_from(scope, starts):
+    """С какого момента есть хоть чьи-то настоящие даты прихода (каждый бот считается со своей даты)."""
+    return min([starts[bot] for bot in scope[0]] or [""]) if scope else ""
+
+
+def _new_users(con, a, b, scope, starts, bucket=None):
+    """Новые пользователи за период по всем ботам из scope: число или, с bucket, {ключ столбика: число}.
+
+    Человек, пришедший в два бота, считается в каждом: это приход в бота, а не новый человек.
+    """
+    bots, label = scope
+    out = {}
+    for bot in bots:
+        sql = "SELECT %s, COUNT(*) FROM %s WHERE reg>=? AND reg<?" % (bucket or "0", USER_TABLES[bot])
+        args = [max(a, starts[bot]), b]
+        if label is not None:
+            sql, args = sql + " AND label=?", args + [label]
+        for key, n in con.execute(sql + " GROUP BY 1", args):
+            out[key] = out.get(key, 0) + n
+    return out if bucket else out.get(0, 0)
 
 
 def _attempt_days(a, b):
@@ -82,18 +119,12 @@ def kpi(con, a, b, dim=None, val=None):
     else:
         new_buyers = con.execute(
             "SELECT COUNT(*) FROM buyers WHERE first_ts>=? AND first_ts<?", (a, b)).fetchone()[0]
-    reg_from = _reg_from(con)
-    ua = max(a, reg_from)
-    if b <= reg_from:
-        new_users = None  # до этой даты время прихода пользователей в базе не записано
-    elif not flt:
-        new_users = con.execute(
-            "SELECT COUNT(*) FROM users WHERE reg>=? AND reg<?", (ua, b)).fetchone()[0]
-    elif dim == "label":
-        new_users = con.execute(
-            "SELECT COUNT(*) FROM users WHERE reg>=? AND reg<? AND label=?", (ua, b, val)).fetchone()[0]
+    scope, starts = _user_scope(dim, val), _reg_starts(con)
+    reg_from = _known_from(scope, starts)
+    if scope is None or b <= reg_from:
+        new_users = None  # по этому разрезу не делятся или до этой даты время прихода в базе не записано
     else:
-        new_users = None  # новые пользователи не делятся по товару, каналу и способу оплаты
+        new_users = _new_users(con, a, b, scope, starts)
     attempts, paid = _attempts(con, a, b, dim, val)
     return {
         "orders": n, "rub": round(rub), "profit": round(profit), "buyers": buyers,
@@ -170,19 +201,15 @@ def series(con, a, b, grain, now, dim=None, val=None):
         "FROM orders WHERE ts>=? AND ts<? AND state=1%s GROUP BY k" % (expr, flt), [a, b] + params)}
 
     users = {}
-    reg_from = _reg_from(con)
-    if not flt or dim == "label":
-        if grain == "hour" or dim == "label":
-            uexpr = BUCKET_SQL[grain].format(c="reg")
-            ufl, upar = (" AND label=?", [val]) if dim == "label" else ("", [])
-            users = dict(con.execute(
-                "SELECT %s AS k, COUNT(*) FROM users WHERE reg>=? AND reg<?%s GROUP BY k" % (uexpr, ufl),
-                [max(a, reg_from), b] + upar))
-        else:
-            d1, d2 = _attempt_days(a, b)
-            users = dict(con.execute(
-                "SELECT %s AS k, SUM(n) FROM user_days WHERE day>=? AND day<=? GROUP BY k"
-                % BUCKET_SQL[grain].format(c="day"), (d1, d2)))
+    scope, starts = _user_scope(dim, val), _reg_starts(con)
+    reg_from = _known_from(scope, starts)
+    if scope and (grain == "hour" or scope[1] is not None):
+        users = _new_users(con, a, b, scope, starts, BUCKET_SQL[grain].format(c="reg"))
+    elif scope and scope[0]:
+        d1, d2 = _attempt_days(a, b)
+        users = dict(con.execute(
+            "SELECT %s AS k, SUM(n) FROM user_days WHERE day>=? AND day<=? AND bot IN (%s) GROUP BY k"
+            % (BUCKET_SQL[grain].format(c="day"), ",".join("?" * len(scope[0]))), (d1, d2) + tuple(scope[0])))
 
     tries = {}
     can_conv = grain != "hour" and not (dim in ("method", "label") and val)
@@ -203,8 +230,7 @@ def series(con, a, b, grain, now, dim=None, val=None):
             "k": key,
             "from": fmt_ts(max(cur, da)), "to": fmt_ts(min(nxt, db_)),
             "orders": n, "rub": round(rub or 0), "profit": round(profit or 0), "buyers": buyers,
-            "new_users": (users.get(key, 0)
-                          if (not flt or dim == "label") and fmt_ts(nxt) > reg_from else None),
+            "new_users": users.get(key, 0) if scope and fmt_ts(nxt) > reg_from else None,
             "conv": _ratio(att[1], att[0]) if (att and att[0]) else None,
             "attempts": att[0] if att else (0 if can_conv else None),
             # Период ещё идёт: столбик неполный, сравнивать его с прошлым рано.
@@ -235,7 +261,7 @@ def overview(con, a, b, grain, now, dim=None, val=None):
 # ---- разрезы ----------------------------------------------------------------
 
 def breakdown(con, by, a, b, now, dim=None, val=None, top=14):
-    """Период по товарам, каналам, способам оплаты или источникам + сравнение с прошлым."""
+    """Период по товарам, ботам, каналам, способам оплаты или источникам + сравнение с прошлым."""
     if by not in DIMS:
         by = "product"
     da, db_, dnow = parse_ts(a), parse_ts(b), parse_ts(now)
@@ -254,7 +280,7 @@ def breakdown(con, by, a, b, now, dim=None, val=None, top=14):
     prev = grouped(fmt_ts(da - length), fmt_ts(end - length)) if has_prev else {}
 
     tries = {}
-    if by in ("product", "channel") and not (dim in ("method", "label") and val):
+    if by in ("product", "channel", "bot") and not (dim in ("method", "label") and val):
         d1, d2 = _attempt_days(a, fmt_ts(end))
         tries = {row[0]: row[1:] for row in con.execute(
             "SELECT %s, SUM(n), SUM(paid) FROM attempts WHERE day>=? AND day<=?%s GROUP BY 1"
@@ -333,14 +359,19 @@ def buyers(con, a, b, dim=None, val=None, sort="rub", desc=True, q="", offset=0,
     return {"total": total, "rows": out, "offset": int(offset)}
 
 
-ORDER_COLS = "kind,id,user_id,ts,seen,product,channel,method,rub,profit,qty,title,state,self"
+ORDER_COLS = "kind,id,user_id,ts,seen,product,channel,method,rub,profit,qty,title,state,self,bot"
+
+
+def order_id(kind, oid):
+    """Номер заказа, как его показывает страница: с приставкой бота."""
+    return "%s%d" % (ORDER_PREFIX.get(kind, "X%d-" % kind), oid)
 
 
 def _order(row):
-    kind, oid, uid, ts, seen, product, channel, method, rub, profit, qty, title, state, self_ = row
+    kind, oid, uid, ts, seen, product, channel, method, rub, profit, qty, title, state, self_, bot = row
     return {
-        "id": ("S-%d" % oid) if kind else str(oid), "user_id": str(uid), "ts": ts, "seen": seen,
-        "product": product, "channel": channel, "method": method, "rub": round(rub or 0),
+        "id": order_id(kind, oid), "user_id": str(uid), "ts": ts, "seen": seen,
+        "bot": bot, "product": product, "channel": channel, "method": method, "rub": round(rub or 0),
         "profit": round(profit or 0), "qty": qty, "title": title, "state": state,
         "self": self_,
     }
@@ -359,8 +390,14 @@ def payments(con, a, b, dim=None, val=None, offset=0, limit=50):
 def user(con, user_id):
     """Карточка покупателя: итоги за всё время, покупки по месяцам и по товарам."""
     uid = int(user_id)
-    info = con.execute(
-        "SELECT reg, label, lang FROM users WHERE user_id=? LIMIT 1", (uid,)).fetchone()
+    # Человек мог прийти в любой из ботов: берём сведения из первого, где он есть (бот звёзд — первым).
+    info, home = None, BOTS[0]
+    for bot in BOTS:
+        info = con.execute(
+            "SELECT reg, label, lang FROM %s WHERE user_id=? LIMIT 1" % USER_TABLES[bot], (uid,)).fetchone()
+        if info:
+            home = bot
+            break
     life = con.execute(
         "SELECT first_ts, last_ts, n, rub, profit FROM buyers WHERE user_id=?", (uid,)).fetchone()
     orders = [_order(r) for r in con.execute(
@@ -373,14 +410,17 @@ def user(con, user_id):
                 for k, n, rub, profit in con.execute(
                     "SELECT product, COUNT(*), SUM(rub), SUM(profit) FROM orders "
                     "WHERE user_id=? AND state=1 GROUP BY 1 ORDER BY 3 DESC", (uid,))]
-    tries, paid = con.execute(
-        "SELECT COUNT(*), COALESCE(SUM(p),0) FROM (SELECT MAX(paid>0) AS p FROM invoices "
-        "WHERE user_id=? AND promo=0 GROUP BY substr(date,1,10), product, channel, recipient, "
-        "stars, months, gift_id, gram)", (uid,)).fetchone()
-    g_tries, g_paid = con.execute(
-        "SELECT COUNT(*), COALESCE(SUM(paid>0),0) FROM games WHERE user_id=?", (uid,)).fetchone()
+    tries = paid = 0
+    for feed in FEEDS:
+        if feed.shape == "invoices":       # один экран оплаты — несколько строк: склеиваем
+            sql = ("SELECT COUNT(*), COALESCE(SUM(p),0) FROM (SELECT MAX(paid>0) AS p FROM %s "
+                   "WHERE user_id=? AND promo=0 GROUP BY %s)" % (feed.table, feed.screen))
+        else:
+            sql = "SELECT COUNT(*), COALESCE(SUM(paid>0),0) FROM %s WHERE user_id=?" % feed.table
+        feed_tries, feed_paid = con.execute(sql, (uid,)).fetchone()
+        tries, paid = tries + feed_tries, paid + feed_paid
     n = life[2] if life else 0
-    reg, reg_from = (info[0] if info else None), _reg_from(con)
+    reg, reg_from = (info[0] if info else None), _reg_starts(con)[home]
     return {
         "user_id": str(uid),
         "registered": reg if reg and reg >= reg_from else None,
@@ -391,7 +431,7 @@ def user(con, user_id):
         "orders": n, "rub": round(life[3]) if life else 0,
         "profit": round(life[4] or 0) if life else 0,
         "avg": round(life[3] / n) if n else 0,
-        "attempts": tries + g_tries, "attempts_paid": paid + g_paid,
+        "attempts": tries, "attempts_paid": paid,
         "months": months, "products": products, "list": orders,
     }
 
@@ -414,13 +454,59 @@ def _hourly_rub(con, day_start):
     return hours
 
 
+REPLAY_LIMIT = 20000      # оплат в одном повторе дня: с запасом, обычный день — сотни
+
+
+def replay(con, now):
+    """Оплаты одного дня для «звездопада» на живом экране: [секунда от начала суток, ₽] по порядку.
+
+    День — сегодня до текущей минуты; пока сегодня оплат нет (сразу после полуночи) — вчера целиком.
+    """
+    today = parse_ts(now).replace(hour=0, minute=0, second=0)
+
+    def paid(start, end):
+        rows = con.execute(
+            "SELECT ts, rub FROM orders WHERE ts>=? AND ts<? AND state=1 ORDER BY ts, kind, id LIMIT ?",
+            (fmt_ts(start), end, REPLAY_LIMIT))
+        return [[int((parse_ts(ts) - start).total_seconds()), round(rub or 0)] for ts, rub in rows]
+
+    orders = paid(today, now)
+    if orders:
+        return {"day": now[:10], "today": True, "until": int((parse_ts(now) - today).total_seconds()),
+                "orders": orders}
+    yesterday = today - dt.timedelta(days=1)
+    return {"day": fmt_ts(yesterday)[:10], "today": False, "until": 24 * 3600,
+            "orders": paid(yesterday, fmt_ts(today))}
+
+
+MISSED_DAYS = 31          # дальше в прошлое пропущенные оплаты не ищем
+MISSED_LIMIT = 5000       # и больше стольких (самых свежих) не отдаём
+
+
+def missed(con, now, since):
+    """Оплаты, которые статистика заметила начиная с момента since: [номер, ₽, входит ли в сегодня] по порядку.
+
+    Нужны странице, чтобы при открытии показать всё, что пришло, пока её не открывали. Секунда since
+    входит в ответ: показанные в эту же секунду оплаты страница отбрасывает сама, по номерам.
+    """
+    since = max(since, fmt_ts(parse_ts(now) - dt.timedelta(days=MISSED_DAYS)))
+    rows = con.execute(
+        "SELECT kind, id, rub, ts FROM ("
+        "  SELECT kind, id, rub, ts, seen FROM orders WHERE seen>=? AND state=1"
+        "  ORDER BY seen DESC, kind DESC, id DESC LIMIT ?"
+        ") ORDER BY seen, kind, id", (since, MISSED_LIMIT))
+    today = now[:10]
+    return {"since": since,
+            "orders": [[order_id(kind, oid), round(rub or 0), int(ts[:10] == today)] for kind, oid, rub, ts in rows]}
+
+
 def live(con, now):
     """Живой экран: счётчики, сегодня против вчера к этому же часу, темп по часам и лента оплат."""
     n, rub, profit, stars = con.execute(
         "SELECT COUNT(*), COALESCE(SUM(rub),0), COALESCE(SUM(profit),0), "
         "COALESCE(SUM(CASE WHEN product='stars' THEN qty END),0) FROM orders WHERE state=1").fetchone()
     buyers_n = con.execute("SELECT COUNT(*) FROM buyers").fetchone()[0]
-    users_n = con.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    users_n = sum(con.execute("SELECT COUNT(*) FROM %s" % table).fetchone()[0] for table in USER_TABLES.values())
     first_order = con.execute("SELECT MIN(ts) FROM orders").fetchone()[0]
     first_user = con.execute("SELECT MIN(day) FROM user_days").fetchone()[0]
 

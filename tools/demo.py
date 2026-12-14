@@ -2,6 +2,7 @@
 
 Нужен, чтобы смотреть и править оформление. Данные живут во временной папке и
 исчезают после остановки. Настоящий API и настоящая база не используются.
+В пробных данных три бота, как в настоящих: бот звёзд, Gram-бот и Steam-бот.
 
 Запуск: python3 tools/demo.py [--port 8799] [--every 4]
 """
@@ -19,7 +20,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from dashboard import web  # noqa: E402
-from dashboard.store import Store  # noqa: E402
+from dashboard.queries import ORDER_PREFIX  # noqa: E402
+from dashboard.store import FEEDS, Store  # noqa: E402
 
 INV_COLS = ["id", "user_id", "amount_in_stars", "amount_in_rubles", "amount_in_usdt", "amount_in_ton",
             "status", "date", "provider", "profit_rub", "profit_usdt", "profit_ton", "source",
@@ -28,6 +30,10 @@ INV_COLS = ["id", "user_id", "amount_in_stars", "amount_in_rubles", "amount_in_u
 USER_COLS = ["id", "user_id", "start_params", "language", "registration_date", "is_admin"]
 GAME_COLS = ["id", "user_id", "product_type", "region", "voucher_name", "net_amount", "amount", "status",
              "created_at", "wata_price", "paid_via", "source", "paid_at"]
+GRAM_COLS = ["id", "user_id", "is_admin", "topup_amount_ton", "amount_in_rubles", "amount_in_usdt", "status",
+             "date", "provider", "source", "product_type", "profit_rub", "profit_usdt", "recipient_hash"]
+STEAM_COLS = ["id", "user_id", "is_admin", "product_type", "region", "voucher_name", "net_amount", "amount",
+              "wata_price", "via_fazer", "status", "paid_via", "source", "created_at", "paid_at"]
 
 FMT = "%Y-%m-%d %H:%M:%S"
 BOT_UTC_OFFSET_HOURS = 3          # время бота в пробных данных — московское
@@ -44,13 +50,30 @@ STAR_PACKS = [50, 100, 150, 250, 350, 500, 750, 1000, 1500, 2500]
 STAR_PRICE_RUB = 1.62
 PREMIUM_RUB = {3: 1190, 6: 1590, 12: 2890}
 GAMES = [("steam", None, None), ("roblox", "RU", "ROBUX 400 Roblox"), ("playstation", "TR", "PSN 250 TL")]
+BOT_WEIGHTS = {"stars": 70, "gram": 8, "steam": 22}      # как оплаты делятся между ботами
+BOT_USERS = {"gram": 300, "steam": 1500}                 # сколько людей пришло в другие боты
+USDT_RUB = 80.0
+GRAM_PACKS = [1, 2, 5, 10, 20, 50]
+GRAM_USDT = 1.05                  # цена одного Gram
+TRIBUTE_MARKUP = 1.112            # надбавка Tribute, её платит покупатель
+STEAM_TOPUPS = [100, 250, 500, 1000, 2000]
+# (товар, регион, название карты, закупочная цена ₽)
+CARDS = [
+    ("playstation", "TR", "TRY 250 PlayStation", 690), ("playstation", "IN", "INR 1000 PlayStation", 1150),
+    ("appstore", "US", "USD 10 App Store", 940), ("appstore", "TR", "TRY 100 App Store", 310),
+    ("xbox", "US", "USD 15 Xbox", 1390), ("roblox", "RU", "ROBUX 800 Roblox", 870),
+    ("nintendo", "US", "USD 20 Nintendo", 1850), ("gplay", "TR", "TRY 100 Google Play", 300),
+    ("netflix", "TR", "TRY 200 Netflix", 560), ("spotify", "US", "USD 10 Spotify", 930),
+]
+KIND = {feed.table: feed.kind for feed in FEEDS}
 
 
 class DemoSyncer:
     """Вместо настоящей синхронизации: всегда «на связи»."""
 
     def __init__(self):
-        self.status = {"phase": "live", "progress": 1.0, "step": "", "last_ok": time.time(), "error": None}
+        self.status = {"phase": "live", "progress": 1.0, "step": "", "last_ok": time.time(), "error": None,
+                       "bots": {bot: {"state": "live", "progress": 1.0, "error": None} for bot in BOT_USERS}}
 
 
 class DemoConfig:
@@ -62,12 +85,49 @@ class DemoConfig:
 
 
 class Feeder:
-    """Придумывает строки счетов и игровых заказов в формате API."""
+    """Придумывает строки заказов трёх ботов в формате API."""
 
     def __init__(self, seed=7):
         self.rnd = random.Random(seed)
         self.next_invoice = 1
         self.next_game = 1000001
+        self.next_gram = 1
+        self.next_steam = 1
+
+    def gram_screen(self, when, paid=True):
+        """Экран оплаты Gram-бота: две строки в одну секунду (Tribute и CryptoBot), оплачена не больше одной."""
+        rnd = self.rnd
+        user, amount, source = rnd.randint(1, USERS) * 7919, rnd.choice(GRAM_PACKS), rnd.choice(["bot", "bot", "miniapp"])
+        usdt = round(amount * GRAM_USDT, 2)
+        price = {"TRIBUTE": round(usdt * USDT_RUB * TRIBUTE_MARKUP), "CRYPTOBOT": round(usdt * USDT_RUB)}
+        winner = rnd.choice(["TRIBUTE", "TRIBUTE", "CRYPTOBOT"]) if paid else None
+        rows = []
+        for provider, rub in price.items():
+            done = provider == winner
+            rows.append([self.next_gram, user, False, amount, rub, usdt,
+                         "COMPLETED" if done else rnd.choice(["WAITING FOR PAYMENT", "EXPIRED"]), when.strftime(FMT),
+                         provider, source, "topup", round(rub * rnd.uniform(0.2, 0.3), 2) if done else None, None,
+                         "%08x" % rnd.getrandbits(32)])
+            self.next_gram += 1
+        return rows
+
+    def steam_order(self, when, paid=True):
+        """Заказ Steam-бота: пополнение Steam или гифт-карта, один экран — одна строка."""
+        rnd = self.rnd
+        if rnd.random() < 0.3:
+            product, region, voucher, cost = "steam", None, None, None
+            net = rnd.choice(STEAM_TOPUPS)
+            amount = round(net * 1.1)
+        else:
+            product, region, voucher, cost = rnd.choice(CARDS)
+            net, amount = cost, round(cost * rnd.uniform(1.08, 1.16))
+        row = [self.next_steam, rnd.randint(1, USERS) * 7919, False, product, region, voucher, net, amount, cost, False,
+               "Success" if paid else rnd.choice(["WaitingPayment", "Pending", "Expired"]),
+               rnd.choice(["antilopay", "antilopay", "cryptobot"]) if paid else None,
+               rnd.choice(["bot", "bot", "bot", "miniapp", "widget"]), when.strftime(FMT),
+               (when + dt.timedelta(seconds=50)).strftime(FMT) if paid else None]
+        self.next_steam += 1
+        return row
 
     def invoice(self, when, paid=True):
         rnd = self.rnd
@@ -116,18 +176,62 @@ def bot_now(store):
     return dt.datetime.strptime(store.now(), FMT)
 
 
+def sale(feeder, when, bot):
+    """Одна оплата в боте и брошенные попытки рядом с ней: {сырая таблица: строки}, оплаченная — первой."""
+    if bot == "gram":
+        screens = [feeder.gram_screen(when)] + [feeder.gram_screen(when, paid=False) for _ in range(UNPAID_PER_PAID)]
+        paid = next(row for row in screens[0] if row[GRAM_COLS.index("status")] == "COMPLETED")
+        return {"gram_invoices": [paid] + [row for screen in screens for row in screen if row is not paid]}
+    if bot == "steam":
+        return {"steam_games": [feeder.steam_order(when)]
+                + [feeder.steam_order(when, paid=False) for _ in range(UNPAID_PER_PAID)]}
+    if feeder.rnd.random() < GAME_SHARE:
+        return {"games": [feeder.game(when)]}
+    return {"invoices": [feeder.invoice(when)] + [feeder.invoice(when, paid=False) for _ in range(UNPAID_PER_PAID)]}
+
+
+def pick_bot(rnd):
+    return rnd.choices(list(BOT_WEIGHTS), list(BOT_WEIGHTS.values()))[0]
+
+
+def save(store, rows, fresh=False):
+    """Записывает строки по сырым таблицам. Возвращает ({вид заказа: id изменённых}, покупатели, дни)."""
+    savers = {
+        "invoices": lambda batch: store.upsert_invoices(INV_COLS, batch, fresh=fresh),
+        "games": lambda batch: store.upsert_games(GAME_COLS, batch),
+        "gram_invoices": lambda batch: store.upsert_gram(GRAM_COLS, batch),
+        "steam_games": lambda batch: store.upsert_steam(STEAM_COLS, batch),
+    }
+    changed, buyers, days = {}, set(), set()
+    for table, batch in rows.items():
+        ids, users, ds = savers[table](batch)
+        changed[KIND[table]] = ids
+        buyers |= users
+        days |= ds
+    return changed, buyers, days
+
+
+def seed_users(store, rnd, now):
+    def people(count):
+        rows = []
+        for i in range(1, count + 1):
+            reg = now - dt.timedelta(days=rnd.uniform(0, HISTORY_DAYS + 20), seconds=rnd.randint(0, 86399))
+            rows.append([i, i * 7919, rnd.choice([None, None, None, "777123", "mailing28"]), "ru", reg.strftime(FMT), False])
+        return rows
+
+    store.upsert_users(USER_COLS, people(USERS))
+    for bot, count in BOT_USERS.items():
+        store.upsert_users(USER_COLS, people(count), bot=bot)
+
+
 def seed(store, feeder):
     """История за HISTORY_DAYS дней до текущей минуты."""
     rnd = feeder.rnd
     now = bot_now(store)
     day0 = now.replace(hour=0, minute=0, second=0)
-    users = []
-    for i in range(1, USERS + 1):
-        reg = now - dt.timedelta(days=rnd.uniform(0, HISTORY_DAYS + 20), seconds=rnd.randint(0, 86399))
-        users.append([i, i * 7919, rnd.choice([None, None, None, "777123", "mailing28"]), "ru", reg.strftime(FMT), False])
-    store.upsert_users(USER_COLS, users)
+    seed_users(store, rnd, now)
 
-    invoices, games = [], []
+    rows = {}
     for back in range(HISTORY_DAYS, -1, -1):
         day = day0 - dt.timedelta(days=back)
         volume = int(ORDERS_PER_DAY * rnd.uniform(0.75, 1.25) * (1 + (HISTORY_DAYS - back) / (HISTORY_DAYS * 2.5)))
@@ -135,14 +239,9 @@ def seed(store, feeder):
             when = day + dt.timedelta(hours=hour, minutes=rnd.randint(0, 59), seconds=rnd.randint(0, 59))
             if when > now:
                 continue
-            if rnd.random() < GAME_SHARE:
-                games.append(feeder.game(when))
-                continue
-            invoices.append(feeder.invoice(when))
-            for _ in range(UNPAID_PER_PAID):
-                invoices.append(feeder.invoice(when, paid=False))
-    store.upsert_invoices(INV_COLS, invoices, fresh=True)
-    store.upsert_games(GAME_COLS, games)
+            for table, batch in sale(feeder, when, pick_bot(rnd)).items():
+                rows.setdefault(table, []).extend(batch)
+    save(store, rows, fresh=True)
     store.rebuild_all()
     store.set_meta("ready", "1")
     store.ready = True
@@ -150,15 +249,22 @@ def seed(store, feeder):
     store.bump()
 
 
-def add_payments(store, feeder, count):
-    """Записывает count новых оплат «прямо сейчас» — так же, как это делает настоящая синхронизация."""
+def add_payments(store, feeder, count, bot=None):
+    """Записывает count новых оплат «прямо сейчас» — так же, как это делает настоящая синхронизация.
+
+    bot — в каком боте оплаты (по умолчанию — случайно, как в жизни). Возвращает номера заказов, как на странице.
+    """
     now = bot_now(store)
-    rows = [feeder.invoice(now) for _ in range(count)]
-    ids, users, days = store.upsert_invoices(INV_COLS, rows)
-    store.derive(ids, [], users, days)
+    rows, new_ids = {}, []
+    for _ in range(count):
+        for table, batch in sale(feeder, now, bot or pick_bot(feeder.rnd)).items():
+            rows.setdefault(table, []).extend(batch)
+            new_ids.append("%s%d" % (ORDER_PREFIX[KIND[table]], batch[0][0]))
+    changed, buyers, days = save(store, rows)
+    store.derive(changed.get(0, []), changed.get(1, []), buyers, days, more=changed)
     store.db.commit()
     store.bump()
-    return [row[0] for row in rows]
+    return new_ids
 
 
 def feed_forever(store, feeder, syncer, every, stop):

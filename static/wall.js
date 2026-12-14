@@ -1,5 +1,6 @@
 /* Живой экран: глобус из точек, «кометы» на каждую оплату, монеты на круглой сумме, график темпа.
-   Глобус — украшение: стран в данных бота нет, место попадания кометы выбирается случайно. */
+   Глобус — украшение: стран в данных бота нет, место попадания кометы выбирается случайно.
+   Его можно крутить мышью или пальцем; двойной щелчок возвращает обычный наклон. */
 (() => {
   'use strict';
 
@@ -12,8 +13,13 @@
   const DOT_STEP_DEG = 2;            // шаг сетки точек на сфере
   const DOT_FILL = 0.28;             // радиус точки в долях шага
   const VIEW_TILT = 22 * RAD;        // смотрим на 22° северной широты
+  const TILT_LIMIT = 80 * RAD;       // дальше глобус не наклоняется: через полюс не переворачиваем
   const START_LON = 42;              // долгота в центре при открытии
   const TURN_SECONDS = 600;          // полный оборот глобуса
+  const SPIN = TAU / TURN_SECONDS;   // собственное вращение, радиан в секунду
+  const GLIDE_SECONDS = 1.2;         // за столько затухает бросок рукой
+  const PUSH_LIMIT = 7;              // радиан в секунду: сильнее бросок глобус не разгоняет
+  const PUSH_SAMPLE_MS = 90;         // скорость броска меряем по последним мгновениям движения
   const GLOBE_FILL = 0.94;           // глобус чуть меньше своего места: остаётся воздух по краям
   const IDLE_FRAME_MS = 1000 / 24;   // без комет хватает 24 кадров в секунду
   const MAX_PIXEL_RATIO = 2;
@@ -27,6 +33,7 @@
   const HIT_LABEL_IN = 0.1;          // доля времени на появление подписи
   const HIT_LABEL_HOLD = 0.6;        // до этой доли подпись горит в полную силу
   const HIT_MIN_DEPTH = 0.5;         // комета падает ближе к центру видимой стороны
+  const HITS_MAX = 160;              // при потоке комет (повтор дня) старые вспышки гаснут раньше
   const STAR_COUNT = 46;
   const COIN_COUNT = 90;
   const COIN_SPRITE = 64;
@@ -47,7 +54,9 @@
     space: null, ctx: null, slot: null, party: null, pctx: null, milestone: null,
     w: 0, h: 0, cx: 0, cy: 0, r: 0, font: 'sans-serif',
     dots: null, stars: [], comets: [], hits: [], pending: 0,
-    raf: 0, lastFrame: 0, born: performance.now(),
+    raf: 0, lastFrame: 0,
+    // Взгляд на глобус: yaw — поворот в момент since, tilt — наклон, push — скорость броска рукой.
+    view: { yaw: -START_LON * RAD, tilt: VIEW_TILT, since: performance.now(), push: 0 }, grab: null,
     coins: [], coinSprite: null, partyRaf: 0, partyEnd: 0, milestoneTimer: 0, marks: null,
   };
 
@@ -103,12 +112,28 @@
   }
 
   // ---------- геометрия ----------
-  const angleAt = (now) => -START_LON * RAD + (reduceMotion.matches ? 0 : (now - W.born) / 1000 * TAU / TURN_SECONDS);
+  /** Взгляд на глобус после сдвига указателя на (dx, dy) пикселей: точка под указателем идёт за ним.
+   *  @param {{yaw: number, tilt: number}} view @param {number} radius радиус глобуса на экране */
+  function dragged(view, dx, dy, radius) {
+    return { yaw: view.yaw + dx / radius, tilt: Math.max(-TILT_LIMIT, Math.min(TILT_LIMIT, view.tilt + dy / radius)) };
+  }
+
+  /** Поворот через seconds секунд после того, как глобус отпустили: своё вращение плюс затухающий бросок.
+   *  @param {number} push скорость броска, радиан в секунду */
+  const glide = (yaw, push, seconds) => yaw + seconds * SPIN + push * GLIDE_SECONDS * (1 - Math.exp(-seconds / GLIDE_SECONDS));
+
+  // Угол считается на любой момент — и чуть вперёд, чтобы комета целилась туда, где точка окажется.
+  function angleAt(now) {
+    const view = W.view;
+    if (W.grab || reduceMotion.matches) return view.yaw;
+    return glide(view.yaw, view.push, Math.max(0, now - view.since) / 1000);
+  }
+  const gliding = (now) => W.view.push !== 0 && now - W.view.since < GLIDE_SECONDS * 5000;
 
   // Положение точки суши на экране; depth > 0 — на видимой стороне.
   function project(index, angle) {
     const d = W.dots, i = index * 3;
-    const cosA = Math.cos(angle), sinA = Math.sin(angle), cosT = Math.cos(VIEW_TILT), sinT = Math.sin(VIEW_TILT);
+    const cosA = Math.cos(angle), sinA = Math.sin(angle), cosT = Math.cos(W.view.tilt), sinT = Math.sin(W.view.tilt);
     const x = d[i] * cosA + d[i + 2] * sinA, z1 = -d[i] * sinA + d[i + 2] * cosA;
     const y = d[i + 1] * cosT - z1 * sinT;
     return { x: W.cx + W.r * x, y: W.cy - W.r * y, depth: d[i + 1] * sinT + z1 * cosT };
@@ -162,7 +187,7 @@
   const DOT_SHADES = [0.26, 0.5, 0.76, 1];
   function drawLand(ctx, angle) {
     const d = W.dots, { cx, cy, r } = W;
-    const cosA = Math.cos(angle), sinA = Math.sin(angle), cosT = Math.cos(VIEW_TILT), sinT = Math.sin(VIEW_TILT);
+    const cosA = Math.cos(angle), sinA = Math.sin(angle), cosT = Math.cos(W.view.tilt), sinT = Math.sin(W.view.tilt);
     const base = r * DOT_STEP_DEG * RAD * DOT_FILL;
     const paths = DOT_SHADES.map(() => new Path2D());
     for (let i = 0; i < d.length; i += 3) {
@@ -254,14 +279,14 @@
       if (now - comet.at >= COMET_MS) W.hits.push({ dot: comet.dot, at: now, text: comet.text });
     }
     W.comets = W.comets.filter((comet) => now - comet.at < COMET_MS);
-    W.hits = W.hits.filter((hit) => now - hit.at < HIT_GLOW_MS);
+    W.hits = W.hits.filter((hit) => now - hit.at < HIT_GLOW_MS).slice(-HITS_MAX);
   }
 
   function frame(now) {
     W.raf = 0;
     if (document.hidden || reduceMotion.matches) return;
     W.raf = requestAnimationFrame(frame);
-    const busy = W.comets.length > 0 || W.hits.some((hit) => now - hit.at < HIT_LABEL_MS);
+    const busy = W.comets.length > 0 || !!W.grab || gliding(now) || W.hits.some((hit) => now - hit.at < HIT_LABEL_MS);
     if (busy || now - W.lastFrame >= IDLE_FRAME_MS) {
       W.lastFrame = now;
       step(now);
@@ -286,7 +311,6 @@
   }
 
   function launch(text) {
-    W.pending = Math.max(0, W.pending - 1);
     if (!W.dots || !W.dots.length || !W.r || document.hidden || reduceMotion.matches) return;
     const now = performance.now();
     const dot = pickDot(angleAt(now + COMET_MS));
@@ -299,8 +323,77 @@
   /** Показать оплату: комета летит к глобусу, в месте попадания вспыхивает подпись. @param {string} text */
   function hit(text) {
     if (!W.ctx || reduceMotion.matches || W.pending >= COMET_QUEUE_MAX) return;
-    setTimeout(launch, W.pending * COMET_GAP_MS, text);
+    setTimeout(() => { W.pending = Math.max(0, W.pending - 1); launch(text); }, W.pending * COMET_GAP_MS);
     W.pending += 1;
+  }
+
+  /** Комета сразу, без очереди — для повтора дня, где оплаты идут потоком. @param {string} text подпись или '' */
+  function shoot(text) {
+    if (W.ctx) launch(text);
+  }
+
+  // ---------- глобус можно крутить мышью или пальцем ----------
+  function overGlobe(event) {
+    const box = W.space.getBoundingClientRect();
+    return W.r > 0 && Math.hypot(event.clientX - box.left - W.cx, event.clientY - box.top - W.cy) <= W.r;
+  }
+  function redraw(now) {
+    if (reduceMotion.matches) draw(now); else run();
+  }
+
+  function grabStart(event) {
+    if (W.grab || event.button > 0 || !overGlobe(event)) return;   // один палец или основная кнопка мыши, и только по самому шару
+    const now = performance.now(), yaw = angleAt(now);
+    W.view = { yaw, tilt: W.view.tilt, since: now, push: 0 };
+    W.grab = { id: event.pointerId, x: event.clientX, y: event.clientY, trail: [{ at: now, yaw }] };
+    W.slot.setPointerCapture(event.pointerId);
+    W.slot.classList.add('grabbing');
+    event.preventDefault();                                   // иначе мышь начнёт выделять текст рядом
+  }
+
+  function grabMove(event) {
+    const grab = W.grab;
+    if (!grab) { W.slot.classList.toggle('can-grab', overGlobe(event)); return; }
+    if (event.pointerId !== grab.id) return;
+    if (event.pointerType === 'mouse' && event.buttons === 0) { grabEnd(event); return; }   // кнопку отпустили за окном
+    const now = performance.now();
+    const view = dragged(W.view, event.clientX - grab.x, event.clientY - grab.y, W.r);
+    const recent = grab.trail.filter((point) => now - point.at <= PUSH_SAMPLE_MS);
+    W.view = { yaw: view.yaw, tilt: view.tilt, since: now, push: 0 };
+    W.grab = { id: grab.id, x: event.clientX, y: event.clientY,
+      trail: (recent.length ? recent : grab.trail.slice(-1)).concat({ at: now, yaw: view.yaw }) };
+    redraw(now);
+  }
+
+  function grabEnd(event) {
+    const grab = W.grab;
+    if (!grab || event.pointerId !== grab.id) return;
+    const now = performance.now(), from = grab.trail[0], seconds = (now - from.at) / 1000;
+    // Бросок: глобус докручивается со скоростью последних мгновений. Держали на месте — стоит.
+    const thrown = event.type === 'pointerup' && !reduceMotion.matches && seconds > 0.01 && seconds < PUSH_SAMPLE_MS * 3 / 1000;
+    const push = thrown ? Math.max(-PUSH_LIMIT, Math.min(PUSH_LIMIT, (W.view.yaw - from.yaw) / seconds)) : 0;
+    W.grab = null;
+    W.view = { yaw: W.view.yaw, tilt: W.view.tilt, since: now, push };
+    W.slot.classList.remove('grabbing');
+    redraw(now);
+  }
+
+  function resetTilt(event) {
+    if (!overGlobe(event)) return;
+    const now = performance.now();
+    W.view = { yaw: angleAt(now), tilt: VIEW_TILT, since: now, push: 0 };
+    redraw(now);
+  }
+
+  function listenDrag() {
+    const slot = W.slot;
+    slot.addEventListener('pointerdown', grabStart);
+    slot.addEventListener('pointermove', grabMove);
+    slot.addEventListener('pointerup', grabEnd);
+    slot.addEventListener('pointercancel', grabEnd);
+    slot.addEventListener('lostpointercapture', grabEnd);    // жест забрала система — глобус не остаётся «в руке»
+    slot.addEventListener('pointerleave', () => { if (!W.grab) slot.classList.remove('can-grab'); });
+    slot.addEventListener('dblclick', resetTilt);
   }
 
   // ---------- праздник на круглой сумме ----------
@@ -507,6 +600,7 @@
       x: Math.random(), y: Math.random(), size: 0.5 + Math.random() * 0.9, speed: 0.4 + Math.random() * 1.3, phase: Math.random() * TAU,
     }));
     measure();
+    listenDrag();
     if ('ResizeObserver' in window) {
       const watch = new ResizeObserver(measure);
       watch.observe(W.space);
@@ -520,5 +614,5 @@
     run();
   }
 
-  window.BuddyWall = { mount, hit, celebrate, pace, odometer, watch, isLand, dayStep };
+  window.BuddyWall = { mount, hit, shoot, celebrate, pace, odometer, watch, isLand, dayStep, dragged, glide };
 })();

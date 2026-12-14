@@ -100,7 +100,9 @@
   const PRESETS = [['today', 'Сегодня'], ['yesterday', 'Вчера'], ['7d', '7 дней'], ['30d', '30 дней'], ['year', 'Год'], ['all', 'Всё время']];
   const GRAINS = [['hour', 'Часы', 'часам', 'предыдущему часу'], ['day', 'Дни', 'дням', 'предыдущему дню'],
     ['week', 'Недели', 'неделям', 'предыдущей неделе'], ['month', 'Месяцы', 'месяцам', 'предыдущему месяцу']];
-  const BYS = [['product', 'Товары'], ['channel', 'Где покупают'], ['method', 'Чем платят'], ['label', 'Откуда пришли']];
+  const BYS = [['product', 'Товары'], ['bot', 'Боты'], ['channel', 'Где покупают'], ['method', 'Чем платят'], ['label', 'Откуда пришли']];
+  const CONV_BYS = ['product', 'bot', 'channel'];             // по этим разрезам известны попытки покупки
+  const MAIN_BOT = 'stars';
   const METRICS = {
     rub: { label: 'Выручка', full: rub, axis: axisText },
     profit: { label: 'Прибыль', full: rub, axis: axisText },
@@ -110,12 +112,13 @@
     conv: { label: 'Конверсия в оплату', full: (v) => pct(v / 100), axis: (v) => NF1.format(v) + '%', percent: true },
   };
 
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const S = {
     meta: { labels: {}, gifts: {} }, now: null, first: null, version: null, live: null,
     trail: [{ preset: '30d' }], filter: null,
     metric: 'rub', grain: 'auto', view: 'chart', by: 'product', bsort: 'rub',
     tab: 'buyers', sort: 'rub', dir: 'desc', q: '', rows: [], total: 0,
-    ov: null, bd: null, seq: 0, feedIds: null, touch: null, sessionOk: false, metaOk: false, pending: null,
+    ov: null, bd: null, seq: 0, feedIds: null, away: true, hold: false, catching: false, mark: null, caught: new Set(), touch: null, sessionOk: false, metaOk: false, pending: null,
     tilePrev: {}, tilesKey: null, chartKey: null, breakKey: null,
   };
 
@@ -134,12 +137,15 @@
 
   const dimLabel = (dim, key) => (key == null ? '—' : ((S.meta.labels[dim] || {})[key] || String(key)));
 
+  // Где куплено: канал, а у заказов Gram-бота и Steam-бота — ещё и сам бот.
+  const whereText = (o) => dimLabel('channel', o.channel) + (o.bot && o.bot !== MAIN_BOT ? ' · ' + dimLabel('bot', o.bot) : '');
+
   function orderTitle(o) {
     if (o.title) return o.title;
     const q = o.qty;
     if (o.product === 'stars') return int(q) + ' ' + plural(q, 'звезда', 'звезды', 'звёзд') + (o.self === 0 ? ' · другу' : '');
     if (o.product === 'premium') return 'Premium на ' + q + ' мес.' + (o.self === 0 ? ' · другу' : '');
-    if (o.product === 'topup') return 'Gram · ' + q + ' TON';
+    if (o.product === 'topup') return o.bot === 'gram' ? int(q) + ' Gram' : 'Gram · ' + q + ' TON';
     if (o.product === 'gift') return ('Подарок ' + (S.meta.gifts[q] || '')).trim();
     return dimLabel('product', o.product);
   }
@@ -378,7 +384,7 @@
 
   // ---------- счётчик и лента ----------
   function countUp(node, from, to, fmt) {
-    if (from == null || from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) { node.textContent = fmt(to); return; }
+    if (from == null || from === to || reduceMotion.matches) { node.textContent = fmt(to); return; }
     const start = performance.now(), dur = 1100;
     const step = (t) => {
       const k = Math.min(1, (t - start) / dur), e = 1 - Math.pow(1 - k, 3);
@@ -390,6 +396,7 @@
 
   // ---------- живой экран: счётчик дня, плитки, темп, лента ----------
   const Wall = window.BuddyWall;                             // глобус, кометы, монеты — в wall.js
+  const Replay = window.BuddyReplay;                         // «звездопад за день» — в replay.js
   const HEAT_SECONDS = 60;                                   // сколько остывает свежая строка (как --heat-time в style.css)
   const HEAT_HOT_SECONDS = 20;                               // первые секунды строка горит в полную силу
   const FEED_ROW_PX = 50;                                    // шаг строки ленты на широком экране: высота 44 + отступ 6
@@ -409,9 +416,11 @@
   function renderHero(live) {
     const today = live.today, before = live.yesterday_same_time, total = live.total;
     const now = ts(live.now);
-    Wall.odometer($('heroNum'), today.rub);
-    $('today').replaceChildren(...[deltaNode(delta(today.rub, before.rub)),
-      h('span', { text: before.rub ? 'ко вчера на это же время · ' + rub(before.rub) : 'вчера к этому часу оплат не было' })].filter(Boolean));
+    if (!Replay.running && !S.hold) {                         // пока летят оплаты дня или пропущенные, большим счётчиком управляет Replay
+      Wall.odometer($('heroNum'), today.rub);
+      $('today').replaceChildren(...[deltaNode(delta(today.rub, before.rub)),
+        h('span', { text: before.rub ? 'ко вчера на это же время · ' + rub(before.rub) : 'вчера к этому часу оплат не было' })].filter(Boolean));
+    }
 
     // Во время обновления страница может минуту говорить со старым сервером: плиток дня и темпа у него ещё нет.
     if (live.day) renderDay(live.day);
@@ -463,7 +472,7 @@
     return h('li', { class: fresh ? 'fresh' : null }, item);
   }
 
-  function renderFeed(feed) {
+  function renderFeed(feed, quiet) {
     const list = $('feed'), seen = S.feedIds, nowMs = ts(S.now).getTime();
     const rows = feed.slice(0, feedCount());
     if (!rows.length) { list.replaceChildren(h('li', { class: 'empty', text: 'Оплат пока нет' })); return; }
@@ -473,8 +482,55 @@
     const again = focused && [...list.querySelectorAll('.feed-item')].find((item) => item.dataset.order === focused);
     if (again) again.focus({ preventScroll: true });
     // Каждая новая оплата — комета к глобусу (сначала ранние, чтобы порядок совпал с лентой).
-    if (seen && !document.hidden) feed.filter((o) => !seen.has(o.id)).reverse().forEach((o) => Wall.hit('+' + rub(o.rub)));
+    // После открытия страницы новые оплаты показывает catchUp — все разом, а не только те, что уместились в ленту.
+    if (seen && !document.hidden && !quiet) {
+      feed.filter((o) => !seen.has(o.id) && !S.caught.has(o.id)).reverse().forEach((o) => Wall.hit('+' + rub(o.rub)));
+    }
     S.feedIds = new Set(feed.map((o) => o.id));
+  }
+
+  // ---------- оплаты, пришедшие, пока страницу не открывали ----------
+  // На устройстве помним, до какой оплаты дошли (правила отметки — в replay.js).
+  const SEEN_KEY = 'buddySeen';
+  const MISSED_WAIT_MS = 8000;                                  // дольше ответа о пропущенных оплатах не ждём
+  function saveMark(feed) {
+    const mark = Replay.markOf(feed);
+    if (!mark) return;
+    S.mark = mark;                                              // если память устройства недоступна, отметка живёт, пока открыта страница
+    try { localStorage.setItem(SEEN_KEY, JSON.stringify(mark)); } catch (err) { /* при следующем открытии покажем оплаты с начала дня */ }
+  }
+  const loadMark = (now) => S.mark || Replay.readMark(remembered(SEEN_KEY), now);
+  const expire = (ms) => new Promise((unused, fail) => { setTimeout(() => fail(new Error('timeout')), ms); });
+
+  /** Страницу открыли или к ней вернулись: все оплаты, пришедшие за это время, прилетают кометами,
+   *  а счётчик дня (его придержал applyLive) дорастает до нынешней выручки.
+   *  Отметку «досмотрели до сюда» двигает endCatchUp — только когда показ закончился при открытой странице. */
+  async function catchUp(live, mark) {
+    S.catching = true;
+    let shown = false;
+    try {
+      const data = await Promise.race([get('missed', { since: mark.at }), expire(MISSED_WAIT_MS)]);
+      if (document.hidden) return;                              // ушли, не дождавшись, — покажем при возвращении
+      const orders = (data.orders || []).filter((order) => !mark.ids.includes(String(order[0])));
+      S.caught = new Set(orders.map((order) => order[0]));
+      shown = Replay.missed({ orders: orders.map((order) => [order[1], order[2]]), today: live.today.rub }, endCatchUp);
+      if (shown) S.away = false;
+      else if (Replay.running) S.away = true;                   // идёт звездопад за день — пропущенное покажем после него
+    } catch (err) {
+      // Сервер не ответил: показываем хотя бы то, что попало в ленту, обычными кометами — и дальше работаем как всегда.
+      live.feed.filter((o) => Replay.isUnseen(mark, o)).reverse().forEach((o) => Wall.hit('+' + rub(o.rub)));
+    } finally {
+      S.hold = false;
+      if (!shown) {
+        endCatchUp();
+        if (!Replay.running && !document.hidden && S.live) renderHero(S.live);
+      }
+    }
+  }
+  function endCatchUp() {
+    S.catching = false;
+    if (document.hidden || S.away || !S.live) return;           // показ прервали — отметка остаётся, покажем заново
+    saveMark(S.live.feed);
   }
 
   // ---------- период, крошки, фильтр ----------
@@ -529,7 +585,8 @@
       ['orders', k.orders, int, delta(k.orders, p.orders), 'средний чек ' + rub(k.avg)],
       ['buyers', k.buyers, int, delta(k.buyers, p.buyers), k.new_buyers != null ? 'из них новых ' + int(k.new_buyers) : ''],
       ['new_users', k.new_users, int, delta(k.new_users, p.new_users),
-        k.new_users == null ? (S.filter ? 'не зависит от фильтра' : 'нет данных за этот период') : 'пришли в бота'],
+        k.new_users == null ? (S.filter ? 'не зависит от фильтра' : 'нет данных за этот период')
+          : (S.filter && S.filter.dim === 'bot' ? 'пришли в этого бота' : 'сумма по всем ботам')],
       ['conv', k.conv, pct, delta(k.conv, p.conv, 'pp'),
         k.attempts ? int(k.attempts_paid) + ' из ' + int(k.attempts) + ' попыток' : 'нет данных'],
     ];
@@ -679,7 +736,7 @@
     if (S.bsort === 'change' && bd.has_prev) rows.sort((a, b) => (b.rub - b.prev_rub) - (a.rub - a.prev_rub));
     const total = rows.reduce((acc, r) => acc + r.rub, 0);
     const max = Math.max(1, ...rows.map((r) => r.rub));
-    const showConv = S.by === 'product' || S.by === 'channel';
+    const showConv = CONV_BYS.includes(S.by);
     const host = $('breakdown');
     if (!rows.length) { host.replaceChildren(h('p', { class: 'empty', text: 'За этот период оплат нет.' })); return; }
 
@@ -745,7 +802,7 @@
       h('td', { class: 'l' }, orderTitle(o), o.state === 2 ? h('span', { class: 'badge bad', text: 'возврат или не выдан' }) : null),
       h('td', { text: rub(o.rub) }),
       h('td', { text: o.state === 2 ? '—' : rub(o.profit) }),
-      h('td', { class: 'l', text: dimLabel('channel', o.channel) }),
+      h('td', { class: 'l', text: whereText(o) }),
       h('td', { class: 'l', text: dimLabel('method', o.method) }),
     ];
   }
@@ -753,7 +810,7 @@
   // На телефоне вместо широкой таблицы — строки, как в ленте.
   function payRow(o, withUser) {
     const bad = o.state === 2;
-    const sub = [whenText(o.ts), withUser ? 'ID ' + o.user_id : null, dimLabel('channel', o.channel), dimLabel('method', o.method)];
+    const sub = [whenText(o.ts), withUser ? 'ID ' + o.user_id : null, whereText(o), dimLabel('method', o.method)];
     return h('li', {}, h(withUser ? 'button' : 'div', {
       class: 'row-item iconed', type: withUser ? 'button' : null, onclick: withUser ? () => openUser(o.user_id) : null,
     },
@@ -930,6 +987,19 @@
     }
   }
 
+  // Gram-бот и Steam-бот грузятся отдельно от бота звёзд: говорим, если кто-то из них отстал.
+  function botsNote(bots) {
+    const list = Object.entries(bots || {});
+    const names = (items) => items.map(([key]) => dimLabel('bot', key)).join(', ');
+    const failed = list.filter(([, bot]) => bot.state === 'error');
+    if (failed.length) return { kind: 'warn', text: names(failed) + ': нет свежих данных', hint: failed.map(([, bot]) => bot.error).join(' ') };
+    const loading = list.filter(([, bot]) => bot.state === 'loading' || bot.state === 'wait');
+    if (!loading.length) return null;
+    const percent = Math.round(100 * loading.reduce((sum, [, bot]) => sum + (bot.progress || 0), 0) / loading.length);
+    return { kind: 'ok', text: 'Догружаю историю: ' + names(loading) + ' · ' + percent + '%',
+      hint: 'Продажи этих ботов появятся в цифрах, когда история загрузится. Бот звёзд уже считается.' };
+  }
+
   function setSync(kind, text, hint) {
     $('sync').className = 'sync ' + kind;
     $('sync').title = hint || '';
@@ -965,11 +1035,25 @@
     S.now = live.now; S.first = live.first; S.live = live;
     clockSkew = ts(live.now).getTime() - Date.now();
     drawClock();
+    // Страницу только что открыли или к ней вернулись: пропущенные оплаты покажет catchUp, а не лента.
+    const back = S.away && !document.hidden && !S.catching;
+    const mark = back ? loadMark(live.now) : null;
+    const unseen = !!mark && !reduceMotion.matches && live.feed.some((o) => Replay.isUnseen(mark, o));
+    if (back) S.away = false;
+    // Счётчик дня ждёт: в фоне — возвращения на страницу, а после него — прилёта пропущенных оплат.
+    if (unseen || document.hidden) S.hold = true;
+    else if (back) S.hold = false;
     renderHero(live);
-    renderFeed(live.feed);
+    renderFeed(live.feed, back);
+    if (unseen) catchUp(live, mark);
+    else if (!document.hidden && !S.catching) saveMark(live.feed);   // пока летят пропущенные, отметку двигает только endCatchUp
     if (sync.error) setSync('err', sync.error);
     else if (sync.age != null && sync.age > Math.max(180, sync.poll * 5)) setSync('err', 'Нет свежих данных уже ' + Math.round(sync.age / 60) + ' мин');
-    else setSync('ok', 'Онлайн', 'Новые оплаты подтягиваются каждые ' + sync.poll + ' с. Часы — время бота.');
+    else {
+      const note = botsNote(sync.bots);
+      if (note) setSync(note.kind, note.text, note.hint);
+      else setSync('ok', 'Онлайн', 'Новые оплаты подтягиваются каждые ' + sync.poll + ' с. Часы — время бота.');
+    }
     if (S.version !== sync.version || dayChanged) {
       S.version = sync.version;
       reload();
@@ -1124,7 +1208,7 @@
     if (S.live) renderFeed(S.live.feed);
     if (S.ov) renderList();
   });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) S.away = true; else tick(); });
 
   window.addEventListener('popstate', (ev) => {
     const state = ev.state || {};
@@ -1136,6 +1220,11 @@
   if (history.state) history.replaceState(null, '');   // страницу перезагрузили с открытой карточкой
 
   Wall.mount({ space: $('space'), slot: $('globeSlot'), party: $('party'), milestone: $('milestone') });
+  Replay.mount({
+    button: $('replayBtn'), icon: $('replayIco'), text: $('replayText'), label: $('heroLabel'), sub: $('today'), hero: $('heroNum'),
+    status: $('replayStatus'), load: () => get('replay'), shoot: Wall.shoot, odometer: Wall.odometer,
+    restore: () => { if (S.live && !document.hidden) renderHero(S.live); },   // в фоне счётчик не трогаем: вернутся — дорастёт на глазах
+  });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   tick();
 })();

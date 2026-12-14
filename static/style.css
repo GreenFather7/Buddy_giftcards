@@ -102,6 +102,8 @@ button { cursor: pointer; }
 .dot { position: relative; width: 8px; height: 8px; border-radius: 50%; background: var(--axis); flex: none; }
 .sync.ok .dot { background: var(--good); box-shadow: 0 0 10px var(--good); }
 .sync.ok .dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 1px solid var(--good); animation: ping 2s ease-out infinite; }
+.sync.warn .dot { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
+.sync.warn { color: var(--amber-hi); border-color: rgba(247, 169, 40, .6); }
 .sync.err .dot { background: var(--bad); box-shadow: 0 0 10px var(--bad); }
 .sync.err { color: var(--bad-text); border-color: rgba(251, 113, 133, .6); }
 @keyframes ping { to { transform: scale(3.4); opacity: 0; } }
@@ -120,7 +122,8 @@ button { cursor: pointer; }
   min-height: max(560px, calc(100dvh - 74px));
 }
 .wall-space { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; pointer-events: none; }
-.wall-head { grid-area: head; min-width: 0; padding-top: 4px; }
+/* шапка лежит поверх глобуса, но не мешает его крутить: нажатия проходят сквозь неё, кроме кнопки */
+.wall-head { grid-area: head; position: relative; z-index: 1; min-width: 0; padding-top: 4px; pointer-events: none; }
 .wall-label { font-size: 16px; font-weight: 600; opacity: .88; }
 .hero-num {
   display: inline-flex; align-items: baseline; white-space: nowrap; margin: 2px 0 4px;
@@ -134,6 +137,21 @@ button { cursor: pointer; }
 .odo-cur { margin-left: .16em; font-weight: 700; font-size: .56em; opacity: .92; }
 .wall-sub { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-height: 24px; color: var(--text-2); font-size: 14.5px; }
 .wall-sub .delta { font-size: 17px; }
+/* «звездопад за день»: все оплаты дня пролетают к глобусу в ускоренном времени */
+.replay-btn {
+  display: inline-flex; align-items: center; gap: 9px; margin-top: 10px; padding: 7px 15px 7px 12px;
+  border: 1.5px solid var(--border-hot); border-radius: 999px; background: rgba(247, 169, 40, .1);
+  color: var(--amber-hi); font-size: 13.5px; font-weight: 700; white-space: nowrap;
+  transition: background .2s, box-shadow .3s, transform .15s var(--ease);
+}
+.replay-btn { pointer-events: auto; }
+.replay-btn[hidden] { display: none; }
+.replay-btn:hover { background: rgba(247, 169, 40, .2); box-shadow: 0 0 22px rgba(247, 169, 40, .25); }
+.replay-btn:active { transform: scale(.97); }
+.replay-btn.on { background: var(--accent); border-color: transparent; color: var(--on-accent); box-shadow: 0 0 26px rgba(247, 169, 40, .4); }
+.replay-btn[aria-disabled="true"] { opacity: .6; cursor: progress; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.replay-ico { font-size: 10px; line-height: 1; }
 
 .wall-side { grid-area: side; display: grid; grid-template-rows: auto auto 1fr; gap: 10px; min-width: 0; }
 .wall-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -170,7 +188,10 @@ button { cursor: pointer; }
 .wall-total { align-self: end; padding: 2px 2px 0; color: var(--text-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wall-total b { color: var(--text); font-weight: 700; }
 
-.globe-slot { grid-column: 2; grid-row: 1 / 3; min-height: 0; margin: 58px 0 6px; pointer-events: none; }
+/* место глобуса: сам шар нарисован на общем холсте, а здесь его можно схватить и повернуть */
+.globe-slot { grid-column: 2; grid-row: 1 / 3; min-height: 0; margin: 58px 0 6px; touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+.globe-slot.can-grab { cursor: grab; }
+.globe-slot.grabbing { cursor: grabbing; }
 
 /* лента: свежая строка горит янтарём и остывает */
 .feed {
@@ -496,6 +517,7 @@ button.brow[aria-pressed="true"] { background: var(--series-soft); }
   .card-head.wrap > div:first-child, .controls { width: 100%; }
   .card-head .seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 100%; }
   #bys { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #bys button:last-child:nth-child(odd) { grid-column: 1 / -1; }      /* нечётная кнопка не оставляет дыру */
   .seg button, .seg.small button { min-height: 40px; padding: 8px 6px; }
 
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -521,4 +543,5 @@ button.brow[aria-pressed="true"] { background: var(--series-soft); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+  .replay-btn { display: none; }       /* кометы выключены — повтор дня показывать нечем */
 }

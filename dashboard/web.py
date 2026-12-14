@@ -27,7 +27,9 @@ LABELS = {
         "xbox": "Xbox", "roblox": "Roblox", "nintendo": "Nintendo", "gplay": "Google Play",
         "netflix": "Netflix", "spotify": "Spotify",
     },
-    "channel": {"bot": "Бот", "miniapp": "Мини-апп", "site": "Сайт", "widget": "Виджет (старый)"},
+    "bot": {"stars": "Бот звёзд", "gram": "Gram-бот", "steam": "Steam-бот"},
+    "channel": {"bot": "Бот", "miniapp": "Мини-апп", "site": "Сайт", "widget": "Виджет (старый)",
+                "manual": "Ручной счёт админа"},
     "method": {
         "ANTILOPAY": "СБП · Antilopay", "PAYPEAR": "СБП · PayPear", "PARSERPAY": "СБП · ParserPay",
         "LAVA": "СБП · Lava", "WATA": "СБП · Wata", "TRIBUTE": "Карта · Tribute",
@@ -37,7 +39,7 @@ LABELS = {
 }
 
 
-DATA_PATHS = ("/api/overview", "/api/breakdown", "/api/buyers", "/api/payments", "/api/user")
+DATA_PATHS = ("/api/overview", "/api/breakdown", "/api/buyers", "/api/payments", "/api/user", "/api/replay", "/api/missed")
 
 SESSION_COOKIE = "buddy_session"
 SESSION_DAYS = 90        # вход помнится столько дней с последнего открытия
@@ -149,6 +151,7 @@ def make_handler(config, store, syncer):
             "step": st["step"], "error": st["error"],
             "age": None if age is None else round(age), "poll": config.poll_seconds,
             "version": store.version,
+            "bots": st.get("bots") or {},     # Gram-бот и Steam-бот: загружается, работает или сбой
         }
 
     def period(q):
@@ -178,6 +181,10 @@ def make_handler(config, store, syncer):
         con = store.reader()
         try:
             now = store.now()
+            if path == "/api/replay":
+                return queries.replay(con, now)
+            if path == "/api/missed":
+                return queries.missed(con, now, queries.fmt_ts(queries.parse_ts(q["since"])))
             if path == "/api/overview":
                 a, b = period(q)
                 return queries.overview(con, a, b, q.get("g", "auto"), now, dim, val)
@@ -343,8 +350,10 @@ def make_handler(config, store, syncer):
                     return
                 q = {k: v[-1] for k, v in urllib.parse.parse_qs(url.query).items()}
                 key = path + "?" + urllib.parse.urlencode(sorted(q.items()))
-                ttl = 4 if path == "/api/live" else 300
-                body = cache.get(key, store.version, ttl)
+                # Живой экран и повтор дня зависят от текущей минуты; у пропущенных оплат отметка у каждого
+                # устройства своя — такие ответы не копим, чтобы не вытеснять из памяти остальные.
+                ttl = 4 if path in ("/api/live", "/api/replay") else 0 if path == "/api/missed" else 300
+                body = cache.get(key, store.version, ttl) if ttl else None
                 if body is None:
                     try:
                         obj = api(path, q)
@@ -359,7 +368,8 @@ def make_handler(config, store, syncer):
                         self._json(404, {"error": "нет такого адреса"})
                         return
                     body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-                    cache.put(key, store.version, body)
+                    if ttl:
+                        cache.put(key, store.version, body)
                 self._send(200, body, "application/json; charset=utf-8")
                 return
             rel = "index.html" if path in ("", "/") else path.lstrip("/")
