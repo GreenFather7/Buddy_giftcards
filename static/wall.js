@@ -1,0 +1,524 @@
+/* Живой экран: глобус из точек, «кометы» на каждую оплату, монеты на круглой сумме, график темпа.
+   Глобус — украшение: стран в данных бота нет, место попадания кометы выбирается случайно. */
+(() => {
+  'use strict';
+
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  const RAD = Math.PI / 180;
+  const TAU = Math.PI * 2;
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+  // ---------- настройки ----------
+  const DOT_STEP_DEG = 2;            // шаг сетки точек на сфере
+  const DOT_FILL = 0.28;             // радиус точки в долях шага
+  const VIEW_TILT = 22 * RAD;        // смотрим на 22° северной широты
+  const START_LON = 42;              // долгота в центре при открытии
+  const TURN_SECONDS = 600;          // полный оборот глобуса
+  const GLOBE_FILL = 0.94;           // глобус чуть меньше своего места: остаётся воздух по краям
+  const IDLE_FRAME_MS = 1000 / 24;   // без комет хватает 24 кадров в секунду
+  const MAX_PIXEL_RATIO = 2;
+  const COMET_MS = 1300;
+  const COMET_GAP_MS = 320;          // пауза между кометами, если оплат пришло несколько
+  const COMET_QUEUE_MAX = 8;
+  const COMET_TAIL = 0.26;           // длина хвоста в долях пути
+  const HIT_GLOW_MS = 9000;
+  const HIT_RING_MS = 900;
+  const HIT_LABEL_MS = 3400;
+  const HIT_LABEL_IN = 0.1;          // доля времени на появление подписи
+  const HIT_LABEL_HOLD = 0.6;        // до этой доли подпись горит в полную силу
+  const HIT_MIN_DEPTH = 0.5;         // комета падает ближе к центру видимой стороны
+  const STAR_COUNT = 46;
+  const COIN_COUNT = 90;
+  const COIN_SPRITE = 64;
+  const COIN_GRAVITY = 240;          // пикселей в секунду за секунду
+  const COIN_SPREAD_MS = 2400;       // монеты сыплются не разом, а в течение этого времени
+  const COIN_START_Y = -40;          // монета появляется чуть выше края экрана
+  const PARTY_FADE_MS = 600;         // в конце монеты плавно гаснут
+  const PARTY_MS = 4600;
+  const MILESTONE_MS = 4200;
+  const MILESTONE_FADE_MS = 600;
+  const PACE_HOURS = 24;
+  const DAY_STEPS = 8;               // за день набегает примерно столько круглых сумм
+  const DAY_STEP_MIN = 10000;        // ₽: мельче не празднуем
+  const TOTAL_STEP = 1000000;        // ₽: круглые суммы за всё время
+  const ODO_DELAY_MS = 45;           // каждый следующий разряд счётчика трогается чуть позже
+
+  const W = {
+    space: null, ctx: null, slot: null, party: null, pctx: null, milestone: null,
+    w: 0, h: 0, cx: 0, cy: 0, r: 0, font: 'sans-serif',
+    dots: null, stars: [], comets: [], hits: [], pending: 0,
+    raf: 0, lastFrame: 0, born: performance.now(),
+    coins: [], coinSprite: null, partyRaf: 0, partyEnd: 0, milestoneTimer: 0, marks: null,
+  };
+
+  // ---------- суша ----------
+  function inPolygon(poly, lon, lat) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2) {
+      const xi = poly[i], yi = poly[i + 1], xj = poly[j], yj = poly[j + 1];
+      if ((yi > lat) !== (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+
+  function boxed(polys) {
+    return polys.map((poly) => {
+      let w = 180, e = -180, s = 90, n = -90;
+      for (let i = 0; i < poly.length; i += 2) {
+        w = Math.min(w, poly[i]); e = Math.max(e, poly[i]);
+        s = Math.min(s, poly[i + 1]); n = Math.max(n, poly[i + 1]);
+      }
+      return { poly, w, e, s, n };
+    });
+  }
+  const within = (list, lon, lat) => list.some((b) => lon >= b.w && lon <= b.e && lat >= b.s && lat <= b.n && inPolygon(b.poly, lon, lat));
+
+  let shapes = null;
+  function landShapes() {
+    if (!shapes) {
+      const src = window.BUDDY_LAND || { land: [], seas: [], antarctic: -90 };
+      shapes = { land: boxed(src.land), seas: boxed(src.seas), antarctic: src.antarctic };
+    }
+    return shapes;
+  }
+
+  /** Суша ли в этой точке. @param {number} lon долгота, восток — плюс @param {number} lat широта, север — плюс */
+  function isLand(lon, lat) {
+    const map = landShapes();
+    return lat < map.antarctic || (within(map.land, lon, lat) && !within(map.seas, lon, lat));
+  }
+
+  // Точки суши на сфере: единичные векторы подряд (x, y, z).
+  function buildDots() {
+    const out = [];
+    for (let lat = -90 + DOT_STEP_DEG / 2; lat < 90; lat += DOT_STEP_DEG) {
+      const cosLat = Math.cos(lat * RAD), sinLat = Math.sin(lat * RAD);
+      const ring = Math.max(1, Math.round(360 * cosLat / DOT_STEP_DEG));
+      for (let k = 0; k < ring; k++) {
+        const lon = -180 + (k + 0.5) * 360 / ring;
+        if (isLand(lon, lat)) out.push(cosLat * Math.sin(lon * RAD), sinLat, cosLat * Math.cos(lon * RAD));
+      }
+    }
+    return new Float32Array(out);
+  }
+
+  // ---------- геометрия ----------
+  const angleAt = (now) => -START_LON * RAD + (reduceMotion.matches ? 0 : (now - W.born) / 1000 * TAU / TURN_SECONDS);
+
+  // Положение точки суши на экране; depth > 0 — на видимой стороне.
+  function project(index, angle) {
+    const d = W.dots, i = index * 3;
+    const cosA = Math.cos(angle), sinA = Math.sin(angle), cosT = Math.cos(VIEW_TILT), sinT = Math.sin(VIEW_TILT);
+    const x = d[i] * cosA + d[i + 2] * sinA, z1 = -d[i] * sinA + d[i + 2] * cosA;
+    const y = d[i + 1] * cosT - z1 * sinT;
+    return { x: W.cx + W.r * x, y: W.cy - W.r * y, depth: d[i + 1] * sinT + z1 * cosT };
+  }
+
+  function measure() {
+    if (!W.space) return;
+    const box = W.space.getBoundingClientRect(), slot = W.slot.getBoundingClientRect();
+    const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+    W.w = box.width; W.h = box.height;
+    W.space.width = Math.round(box.width * ratio);
+    W.space.height = Math.round(box.height * ratio);
+    W.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    W.cx = slot.left - box.left + slot.width / 2;
+    W.cy = slot.top - box.top + slot.height / 2;
+    W.r = Math.min(slot.width, slot.height) / 2 * GLOBE_FILL;
+    if (reduceMotion.matches) draw(performance.now());
+  }
+
+  // ---------- рисование ----------
+  function drawStars(ctx, now) {
+    ctx.fillStyle = '#fff';
+    for (const star of W.stars) {
+      ctx.globalAlpha = reduceMotion.matches ? 0.18 : 0.08 + 0.24 * (0.5 + 0.5 * Math.sin(now / 1000 * star.speed + star.phase));
+      ctx.beginPath();
+      ctx.arc(star.x * W.w, star.y * W.h, star.size, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawSphere(ctx) {
+    const { cx, cy, r } = W;
+    const halo = ctx.createRadialGradient(cx, cy, r * 0.96, cx, cy, r * 1.4);
+    halo.addColorStop(0, 'rgba(200, 180, 230, .16)');
+    halo.addColorStop(1, 'rgba(200, 180, 230, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath(); ctx.arc(cx, cy, r * 1.4, 0, TAU); ctx.fill();
+
+    const body = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.38, r * 0.1, cx, cy, r);
+    body.addColorStop(0, '#1e1a25');
+    body.addColorStop(0.7, '#0f0d13');
+    body.addColorStop(1, '#08070b');
+    ctx.fillStyle = body;
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, .14)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  const DOT_SHADES = [0.26, 0.5, 0.76, 1];
+  function drawLand(ctx, angle) {
+    const d = W.dots, { cx, cy, r } = W;
+    const cosA = Math.cos(angle), sinA = Math.sin(angle), cosT = Math.cos(VIEW_TILT), sinT = Math.sin(VIEW_TILT);
+    const base = r * DOT_STEP_DEG * RAD * DOT_FILL;
+    const paths = DOT_SHADES.map(() => new Path2D());
+    for (let i = 0; i < d.length; i += 3) {
+      const z1 = -d[i] * sinA + d[i + 2] * cosA;
+      const depth = d[i + 1] * sinT + z1 * cosT;
+      if (depth <= 0) continue;
+      const x = cx + r * (d[i] * cosA + d[i + 2] * sinA), y = cy - r * (d[i + 1] * cosT - z1 * sinT);
+      const size = Math.max(0.6, base * (0.5 + 0.5 * depth));
+      const path = paths[Math.min(DOT_SHADES.length - 1, Math.floor(Math.pow(depth, 1.2) * DOT_SHADES.length))];
+      path.moveTo(x + size, y);
+      path.arc(x, y, size, 0, TAU);
+    }
+    ctx.fillStyle = '#f4f1f8';
+    paths.forEach((path, i) => { ctx.globalAlpha = DOT_SHADES[i] * 0.92; ctx.fill(path); });
+    ctx.globalAlpha = 1;
+  }
+
+  function drawHits(ctx, now, angle) {
+    const { r } = W;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    for (const hit of W.hits) {
+      const age = now - hit.at, p = project(hit.dot, angle);
+      if (p.depth <= 0.02 || age < 0 || age >= HIT_GLOW_MS) continue;
+      const fade = Math.pow(1 - age / HIT_GLOW_MS, 1.4), glow = r * 0.085;
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glow);
+      g.addColorStop(0, 'rgba(255, 246, 228, ' + fade + ')');
+      g.addColorStop(0.35, 'rgba(247, 169, 40, ' + fade * 0.5 + ')');
+      g.addColorStop(1, 'rgba(247, 169, 40, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(p.x, p.y, glow, 0, TAU); ctx.fill();
+      if (age < HIT_RING_MS) {
+        const k = age / HIT_RING_MS;
+        ctx.strokeStyle = 'rgba(255, 255, 255, ' + (1 - k) * 0.85 + ')';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(p.x, p.y, r * (0.02 + 0.12 * k), 0, TAU); ctx.stroke();
+      }
+      if (age < HIT_LABEL_MS && hit.text) {
+        const k = age / HIT_LABEL_MS;
+        ctx.globalAlpha = k < HIT_LABEL_IN ? k / HIT_LABEL_IN : k < HIT_LABEL_HOLD ? 1 : (1 - k) / (1 - HIT_LABEL_HOLD);
+        ctx.font = '700 ' + Math.max(14, Math.round(r * 0.058)) + 'px ' + W.font;
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = 'rgba(11, 10, 15, .85)';
+        ctx.strokeText(hit.text, p.x, p.y - r * 0.05 - 26 * k);
+        ctx.fillStyle = '#fff';
+        ctx.fillText(hit.text, p.x, p.y - r * 0.05 - 26 * k);
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+
+  function drawComets(ctx, now, angle) {
+    ctx.lineCap = 'round';
+    for (const comet of W.comets) {
+      const k = Math.min(1, Math.max(0, (now - comet.at) / COMET_MS)), e = Math.pow(k, 1.7);
+      const target = project(comet.dot, angle);
+      const at = (f) => ({ x: comet.fromX + (target.x - comet.fromX) * f, y: comet.fromY + (target.y - comet.fromY) * f });
+      const head = at(e), tail = at(Math.max(0, e - COMET_TAIL));
+      const trail = ctx.createLinearGradient(tail.x, tail.y, head.x, head.y);
+      trail.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      trail.addColorStop(1, 'rgba(255, 255, 255, .95)');
+      ctx.strokeStyle = trail;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(tail.x, tail.y); ctx.lineTo(head.x, head.y); ctx.stroke();
+      const glow = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, 8);
+      glow.addColorStop(0, 'rgba(255, 255, 255, 1)');
+      glow.addColorStop(0.3, 'rgba(255, 236, 200, .55)');
+      glow.addColorStop(1, 'rgba(255, 236, 200, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath(); ctx.arc(head.x, head.y, 8, 0, TAU); ctx.fill();
+    }
+  }
+
+  function draw(now) {
+    const ctx = W.ctx;
+    if (!ctx || !W.w || !W.r) return;
+    const angle = angleAt(now);
+    ctx.clearRect(0, 0, W.w, W.h);
+    drawStars(ctx, now);
+    drawSphere(ctx);
+    if (W.dots) drawLand(ctx, angle);
+    if (W.dots) drawHits(ctx, now, angle);
+    if (W.dots) drawComets(ctx, now, angle);
+  }
+
+  // ---------- кадры ----------
+  function step(now) {
+    for (const comet of W.comets) {
+      if (now - comet.at >= COMET_MS) W.hits.push({ dot: comet.dot, at: now, text: comet.text });
+    }
+    W.comets = W.comets.filter((comet) => now - comet.at < COMET_MS);
+    W.hits = W.hits.filter((hit) => now - hit.at < HIT_GLOW_MS);
+  }
+
+  function frame(now) {
+    W.raf = 0;
+    if (document.hidden || reduceMotion.matches) return;
+    W.raf = requestAnimationFrame(frame);
+    const busy = W.comets.length > 0 || W.hits.some((hit) => now - hit.at < HIT_LABEL_MS);
+    if (busy || now - W.lastFrame >= IDLE_FRAME_MS) {
+      W.lastFrame = now;
+      step(now);
+      if (W.space.offsetParent !== null) draw(now);      // раздел скрыт (другая вкладка на телефоне) — не рисуем
+    }
+  }
+  function run() {
+    if (!W.raf && W.ctx && !document.hidden && !reduceMotion.matches) W.raf = requestAnimationFrame(frame);
+  }
+
+  // ---------- комета на оплату ----------
+  function pickDot(angle) {
+    const count = W.dots.length / 3;
+    let fallback = -1;
+    for (let tries = 0; tries < 80; tries++) {
+      const index = Math.floor(Math.random() * count);
+      const depth = project(index, angle).depth;
+      if (depth > HIT_MIN_DEPTH) return index;
+      if (depth > 0.1) fallback = index;
+    }
+    return fallback;
+  }
+
+  function launch(text) {
+    W.pending = Math.max(0, W.pending - 1);
+    if (!W.dots || !W.dots.length || !W.r || document.hidden || reduceMotion.matches) return;
+    const now = performance.now();
+    const dot = pickDot(angleAt(now + COMET_MS));
+    if (dot < 0) return;
+    const from = (-160 + Math.random() * 140) * RAD, far = W.r * (1.9 + Math.random() * 0.9);
+    W.comets.push({ dot, at: now, text, fromX: W.cx + Math.cos(from) * far, fromY: W.cy + Math.sin(from) * far });
+    run();
+  }
+
+  /** Показать оплату: комета летит к глобусу, в месте попадания вспыхивает подпись. @param {string} text */
+  function hit(text) {
+    if (!W.ctx || reduceMotion.matches || W.pending >= COMET_QUEUE_MAX) return;
+    setTimeout(launch, W.pending * COMET_GAP_MS, text);
+    W.pending += 1;
+  }
+
+  // ---------- праздник на круглой сумме ----------
+  function coinSprite() {
+    const size = COIN_SPRITE, half = size / 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const gold = ctx.createRadialGradient(half * 0.7, half * 0.6, 2, half, half, half);
+    gold.addColorStop(0, '#fff0b8');
+    gold.addColorStop(0.55, '#f7a928');
+    gold.addColorStop(1, '#b9690c');
+    ctx.fillStyle = gold;
+    ctx.beginPath(); ctx.arc(half, half, half - 1, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(122, 62, 0, .55)';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(half, half, half - 7, 0, TAU); ctx.stroke();
+    ctx.fillStyle = 'rgba(112, 56, 0, .9)';
+    ctx.font = '800 ' + Math.round(size * 0.5) + 'px ' + W.font;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('₽', half, half + 2);
+    return canvas;
+  }
+
+  // Положение монеты считаем от времени её появления: редкие кадры не замедляют падение.
+  function partyFrame(now) {
+    const ctx = W.pctx;
+    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    if (now >= W.partyEnd || document.hidden) {
+      W.coins = [];
+      W.party.hidden = true;
+      W.partyRaf = 0;
+      return;
+    }
+    ctx.globalAlpha = Math.min(1, (W.partyEnd - now) / PARTY_FADE_MS);
+    for (const coin of W.coins) {
+      const t = (now - coin.at) / 1000;
+      if (t < 0) continue;
+      const y = COIN_START_Y + coin.vy * t + COIN_GRAVITY * t * t / 2;
+      const flat = Math.max(0.08, Math.abs(Math.cos(coin.spin + coin.turn * t)));
+      ctx.drawImage(W.coinSprite, coin.x + coin.vx * t - coin.size * flat / 2, y - coin.size / 2, coin.size * flat, coin.size);
+    }
+    ctx.globalAlpha = 1;
+    W.partyRaf = requestAnimationFrame(partyFrame);
+  }
+
+  function startParty() {
+    if (!W.party) return;
+    const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+    const width = window.innerWidth, start = performance.now();
+    W.party.hidden = false;
+    W.party.width = Math.round(width * ratio);
+    W.party.height = Math.round(window.innerHeight * ratio);
+    W.pctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    if (!W.coinSprite) W.coinSprite = coinSprite();
+    W.coins = Array.from({ length: COIN_COUNT }, () => ({
+      at: start + Math.random() * COIN_SPREAD_MS, x: Math.random() * width,
+      vx: (Math.random() - 0.5) * 90, vy: 260 + Math.random() * 300,
+      size: 16 + Math.random() * 26, spin: Math.random() * TAU, turn: 3 + Math.random() * 7,
+    }));
+    W.partyEnd = start + PARTY_MS;
+    if (!W.partyRaf) W.partyRaf = requestAnimationFrame(partyFrame);
+  }
+
+  /** Круглая сумма на весь экран и дождь из монет. @param {string} amount @param {string} label */
+  function celebrate(amount, label) {
+    const box = W.milestone;
+    if (!box) return;
+    box.hidden = false;                                     // сначала показать, потом вписать — так текст прочтёт экранный диктор
+    box.querySelector('.milestone-label').textContent = label;
+    box.querySelector('.milestone-num').textContent = amount;
+    void box.offsetWidth;                                   // чтобы появление сыграло заново
+    box.classList.add('show');
+    clearTimeout(W.milestoneTimer);
+    W.milestoneTimer = setTimeout(() => {
+      box.classList.remove('show');
+      W.milestoneTimer = setTimeout(() => { box.hidden = true; }, MILESTONE_FADE_MS);
+    }, MILESTONE_MS);
+    if (!reduceMotion.matches) startParty();
+  }
+
+  // ---------- большой счётчик: каждая цифра — барабан, который прокручивается до нужной ----------
+  const NF = new Intl.NumberFormat('ru-RU');
+  const money = (n) => NF.format(Math.round(n || 0)) + ' ₽';
+  const ODO = new WeakMap();
+
+  function span(cls, text) {
+    const node = document.createElement('span');
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+  function drum() {
+    const cell = span('odo-digit'), strip = span('odo-strip');
+    for (const digit of '0123456789') strip.append(span('', digit));
+    cell.append(strip);
+    return cell;
+  }
+
+  /** @param {HTMLElement} node @param {number} value сумма в рублях */
+  function odometer(node, value) {
+    const chars = Array.from(NF.format(Math.round(value || 0))).reverse();   // справа налево: разряды стоят на месте
+    node.setAttribute('role', 'img');
+    node.setAttribute('aria-label', money(value));
+    let odo = ODO.get(node);
+    if (!odo) {
+      odo = { cells: [], cur: span('odo-cur', '₽') };
+      node.replaceChildren(odo.cur);
+      ODO.set(node, odo);
+    }
+    const cells = odo.cells;
+    chars.forEach((ch, i) => {
+      const digit = ch >= '0' && ch <= '9';
+      let cell = cells[i];
+      if (!cell || cell.digit !== digit) {
+        const el = digit ? drum() : span('odo-sep');
+        if (cell) cell.el.replaceWith(el); else node.insertBefore(el, i ? cells[i - 1].el : odo.cur);
+        cell = cells[i] = { el, digit, strip: digit ? el.firstChild : null };
+        if (digit) cell.strip.style.transitionDelay = Math.min(i, 10) * ODO_DELAY_MS + 'ms';
+      }
+      if (digit) {
+        void cell.strip.offsetHeight;                          // зафиксировать старое положение, чтобы прокрутка была видна
+        cell.strip.style.transform = 'translateY(' + (-Number(ch)) + 'em)';
+      }
+    });
+    while (cells.length > chars.length) cells.pop().el.remove();
+  }
+
+  // ---------- круглые суммы ----------
+  function niceStep(raw) {
+    const pow = Math.pow(10, Math.floor(Math.log10(raw))), lead = raw / pow;
+    return (lead < 1.5 ? 1 : lead < 3.5 ? 2 : lead < 7.5 ? 5 : 10) * pow;
+  }
+
+  /** Шаг круглых сумм за день — от вчерашнего итога. @param {number} yesterday выручка за вчера, ₽ */
+  const dayStep = (yesterday) => Math.max(DAY_STEP_MIN, niceStep(Math.max(1, yesterday) / DAY_STEPS));
+
+  /** Следит за выручкой и празднует, когда она переходит круглую сумму.
+   *  @param {{day: string, today: number, yesterday: number, total: number}} sums */
+  function watch(sums) {
+    const prev = W.marks, sameDay = !!prev && prev.day === sums.day;
+    const step = sameDay ? prev.step : dayStep(sums.yesterday);     // шаг держится весь день, даже если вчерашний итог уточнился
+    const today = Math.floor(sums.today / step), total = Math.floor(sums.total / TOTAL_STEP);
+    W.marks = { day: sums.day, step, today: sameDay ? Math.max(prev.today, today) : today, total: prev ? Math.max(prev.total, total) : total };
+    if (!prev || document.hidden) return;
+    if (total > prev.total) celebrate(money(total * TOTAL_STEP), 'Выручка за всё время');
+    else if (sameDay && today > prev.today) celebrate(money(today * step), 'Выручка за сегодня');
+  }
+
+  // ---------- график темпа: сегодня против вчера ----------
+  function svg(tag, attrs, text) {
+    const node = document.createElementNS(SVGNS, tag);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  /** Накопленная выручка по часам.
+   *  @param {HTMLElement} host
+   *  @param {{today: number[], yesterday: number[], hour: number, label: string}} data  hour — сколько часов суток прошло */
+  function pace(host, data) {
+    const width = 320, height = 104, left = 4, right = 316, top = 8, bottom = 78;
+    const hours = (list) => Array.from({ length: PACE_HOURS }, (unused, i) => Number(list && list[i]) || 0);
+    const today = hours(data.today), yesterday = hours(data.yesterday);
+    const total = (list) => list.reduce((sum, v) => sum + v, 0);
+    const top24 = Math.max(1, total(yesterday), total(today)) * 1.08;
+    const px = (hour) => left + (right - left) * hour / PACE_HOURS;
+    const py = (value) => bottom - (bottom - top) * value / top24;
+    const point = (hour, value) => px(hour).toFixed(1) + ',' + py(value).toFixed(1);
+
+    let sum = 0;
+    const before = [point(0, 0)].concat(yesterday.map((v, h) => point(h + 1, sum += v)));
+    const fullHours = Math.min(PACE_HOURS, Math.floor(data.hour));
+    sum = 0;
+    const now = [point(0, 0)];
+    for (let h = 0; h < fullHours; h++) now.push(point(h + 1, sum += today[h]));
+    const reached = total(today), nowX = px(Math.min(PACE_HOURS, Math.max(data.hour, fullHours)));
+    now.push(nowX.toFixed(1) + ',' + py(reached).toFixed(1));
+
+    const root = svg('svg', { viewBox: '0 0 ' + width + ' ' + height, role: 'img', 'aria-label': data.label });
+    root.append(
+      svg('line', { class: 'pace-base', x1: left, x2: right, y1: bottom, y2: bottom }),
+      svg('path', { class: 'pace-prev', d: 'M' + before.join('L') }),
+      svg('path', { class: 'pace-area', d: 'M' + now.join('L') + 'L' + nowX.toFixed(1) + ',' + bottom + 'L' + left + ',' + bottom + 'Z' }),
+      svg('path', { class: 'pace-now', d: 'M' + now.join('L') }),
+      svg('circle', { class: 'pace-halo', cx: nowX.toFixed(1), cy: py(reached).toFixed(1), r: 7 }),
+      svg('circle', { class: 'pace-dot', cx: nowX.toFixed(1), cy: py(reached).toFixed(1), r: 3.4 }));
+    [[0, 'start'], [6, 'middle'], [12, 'middle'], [18, 'middle'], [24, 'end']].forEach(([hour, anchor]) => {
+      root.append(svg('text', { x: px(hour), y: height - 6, 'text-anchor': anchor }, String(hour).padStart(2, '0') + ':00'));
+    });
+    host.replaceChildren(root);
+  }
+
+  // ---------- запуск ----------
+  /** @param {{space: HTMLCanvasElement, slot: HTMLElement, party: HTMLCanvasElement, milestone: HTMLElement}} nodes */
+  function mount(nodes) {
+    W.space = nodes.space; W.slot = nodes.slot; W.party = nodes.party; W.milestone = nodes.milestone;
+    W.ctx = W.space.getContext('2d');
+    W.pctx = W.party.getContext('2d');
+    if (!W.ctx || !W.pctx) { W.ctx = null; return; }        // без canvas остаётся экран без глобуса
+    W.font = getComputedStyle(document.body).fontFamily;
+    W.stars = Array.from({ length: STAR_COUNT }, () => ({
+      x: Math.random(), y: Math.random(), size: 0.5 + Math.random() * 0.9, speed: 0.4 + Math.random() * 1.3, phase: Math.random() * TAU,
+    }));
+    measure();
+    if ('ResizeObserver' in window) {
+      const watch = new ResizeObserver(measure);
+      watch.observe(W.space);
+      watch.observe(W.slot);
+    }
+    window.addEventListener('resize', measure);
+    document.addEventListener('visibilitychange', run);
+    reduceMotion.addEventListener('change', () => { measure(); run(); });
+    // Точки суши считаем после первого кадра, чтобы страница открылась без задержки.
+    setTimeout(() => { W.dots = buildDots(); if (reduceMotion.matches) draw(performance.now()); }, 0);
+    run();
+  }
+
+  window.BuddyWall = { mount, hit, celebrate, pace, odometer, watch, isLand, dayStep };
+})();

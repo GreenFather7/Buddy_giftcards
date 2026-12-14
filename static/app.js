@@ -115,7 +115,7 @@
     trail: [{ preset: '30d' }], filter: null,
     metric: 'rub', grain: 'auto', view: 'chart', by: 'product', bsort: 'rub',
     tab: 'buyers', sort: 'rub', dir: 'desc', q: '', rows: [], total: 0,
-    ov: null, bd: null, seq: 0, feedIds: null, shownRub: null, touch: null, sessionOk: false, metaOk: false, pending: null,
+    ov: null, bd: null, seq: 0, feedIds: null, touch: null, sessionOk: false, metaOk: false, pending: null,
     tilePrev: {}, tilesKey: null, chartKey: null, breakKey: null,
   };
 
@@ -231,6 +231,7 @@
   const ttRow = (name, value) => h('div', { class: 'tt-row' }, h('span', { text: name }), h('span', { text: value }));
 
   // ---------- столбики ----------
+  const BAR_TOP = '#ffd27a', BAR_BOTTOM = '#e0861a';     // янтарь, как в style.css
   function niceScale(maxVal, whole) {
     if (!(maxVal > 0)) return { max: 1, ticks: [0] };
     let best = null;
@@ -265,7 +266,7 @@
     const root = s('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': o.label || '', class: o.animate ? 'anim' : null });
     const gid = 'grad-' + (host.id || 'chart');
     root.append(s('defs', {}, s('linearGradient', { id: gid, gradientUnits: 'userSpaceOnUse', x1: 0, x2: 0, y1: m.t, y2: m.t + mainH },
-      s('stop', { offset: '0', 'stop-color': '#67e8f9' }), s('stop', { offset: '1', 'stop-color': '#3b82f6' }))));
+      s('stop', { offset: '0', 'stop-color': BAR_TOP }), s('stop', { offset: '1', 'stop-color': BAR_BOTTOM }))));
     const barsLayer = s('g', { class: 'bars' });
     const stagger = (el, i) => { if (o.animate) el.style.animationDelay = Math.round(i / Math.max(1, items.length) * 420) + 'ms'; };
     const pw = W - m.l - m.r, band = pw / Math.max(n, 1), bw = Math.max(1, Math.min(24, band - 2));
@@ -387,64 +388,41 @@
     requestAnimationFrame(step);
   }
 
-  // Большой счётчик: каждая цифра — барабан, который прокручивается до нужного значения.
-  function odometer(node, value) {
-    const chars = Array.from(int(value)).reverse();          // справа налево: разряды стоят на месте
-    node.setAttribute('aria-label', rub(value));
-    node.setAttribute('role', 'img');
-    if (!node.cells) {
-      node.cells = [];
-      node.cur = h('span', { class: 'odo-cur', 'aria-hidden': 'true', text: '₽' });
-      node.replaceChildren(node.cur);
-    }
-    const cells = node.cells;
-    chars.forEach((ch, i) => {
-      const digit = ch >= '0' && ch <= '9';
-      let cell = cells[i];
-      if (!cell || cell.digit !== digit) {
-        const el = digit
-          ? h('span', { class: 'odo-digit', 'aria-hidden': 'true' }, h('span', { class: 'odo-strip' }, '0123456789'.split('').map((d) => h('span', { text: d }))))
-          : h('span', { class: 'odo-sep', 'aria-hidden': 'true' });
-        if (cell) cell.el.replaceWith(el); else node.insertBefore(el, i ? cells[i - 1].el : node.cur);
-        cell = cells[i] = { el, digit, strip: digit ? el.firstChild : null };
-        if (digit) cell.strip.style.transitionDelay = Math.min(i, 10) * 45 + 'ms';
-      }
-      if (digit) {
-        void cell.strip.offsetHeight;                          // зафиксировать старое положение, чтобы прокрутка была видна
-        cell.strip.style.transform = 'translateY(' + (-Number(ch)) + 'em)';
-      }
-    });
-    while (cells.length > chars.length) cells.pop().el.remove();
+  // ---------- живой экран: счётчик дня, плитки, темп, лента ----------
+  const Wall = window.BuddyWall;                             // глобус, кометы, монеты — в wall.js
+  const HEAT_SECONDS = 60;                                   // сколько остывает свежая строка (как --heat-time в style.css)
+  const HEAT_HOT_SECONDS = 20;                               // первые секунды строка горит в полную силу
+  const FEED_ROW_PX = 50;                                    // шаг строки ленты на широком экране: высота 44 + отступ 6
+  const FEED_ROWS = { min: 5, max: 24, stacked: 8, phone: 12 };
+  const wide = matchMedia('(min-width: 1081px)');            // лента стоит справа во всю высоту экрана
+
+  function renderDay(day) {
+    $('dayOrders').textContent = int(day.orders);
+    $('dayAvg').textContent = rub(day.avg);
+    $('dayProfit').textContent = rub(day.profit);
+    $('dayProfitNote').textContent = day.margin == null ? '' : 'маржа ' + pct(day.margin);
+    $('dayBuyers').textContent = int(day.buyers);
+    $('dayUsers').textContent = day.new_users == null ? '—' : int(day.new_users);
+    $('dayConv').textContent = day.attempts ? pct(day.conv) : '—';
   }
 
-  let plusTimer = 0;
   function renderHero(live) {
-    const t = live.total;
-    const grew = S.shownRub != null && t.rub > S.shownRub ? t.rub - S.shownRub : 0;
-    odometer($('heroNum'), t.rub);
-    if (grew) {
-      const plus = $('heroPlus'), card = $('heroNum').closest('.counter');
-      plus.textContent = '+' + rub(grew);
-      plus.classList.add('show');
-      clearTimeout(plusTimer);
-      plusTimer = setTimeout(() => plus.classList.remove('show'), 7000);
-      card.classList.remove('pulse');
-      void card.offsetWidth;
-      card.classList.add('pulse');
-    }
-    S.shownRub = t.rub;
-    $('totProfit').textContent = shortRub(t.profit);
-    $('totOrders').textContent = int(t.orders);
-    $('totBuyers').textContent = int(t.buyers);
-    $('totUsers').textContent = short(t.users);
+    const today = live.today, before = live.yesterday_same_time, total = live.total;
+    const now = ts(live.now);
+    Wall.odometer($('heroNum'), today.rub);
+    $('today').replaceChildren(...[deltaNode(delta(today.rub, before.rub)),
+      h('span', { text: before.rub ? 'ко вчера на это же время · ' + rub(before.rub) : 'вчера к этому часу оплат не было' })].filter(Boolean));
 
-    const d = delta(live.today.rub, live.yesterday_same_time.rub);
-    $('today').replaceChildren(
-      h('span', {}, 'Сегодня: ', h('b', { text: rub(live.today.rub) })),
-      h('span', { class: 'muted', text: int(live.today.orders) + ' ' + plural(live.today.orders, 'оплата', 'оплаты', 'оплат')
-        + ' · прибыль ' + rub(live.today.profit) }),
-      d ? h('span', {}, deltaNode(d), h('span', { class: 'muted', text: ' ко вчера на это же время (' + rub(live.yesterday_same_time.rub) + ')' })) : null,
-    );
+    // Во время обновления страница может минуту говорить со старым сервером: плиток дня и темпа у него ещё нет.
+    if (live.day) renderDay(live.day);
+    $('paceNote').textContent = 'вчера за день ' + shortRub(live.yesterday.rub);
+    if (live.pace) Wall.pace($('pace'), {
+      today: live.pace.today, yesterday: live.pace.yesterday, hour: (now - day0(now)) / 36e5,
+      label: 'Выручка с начала дня: сегодня ' + rub(today.rub) + ', вчера к этому часу ' + rub(before.rub),
+    });
+    $('total').replaceChildren('За всё время ', h('b', { text: shortRub(total.rub) }),
+      ' · ' + int(total.orders) + ' ' + plural(total.orders, 'оплата', 'оплаты', 'оплат'));
+    Wall.watch({ day: live.now.slice(0, 10), today: today.rub, yesterday: live.yesterday.rub, total: total.rub });
   }
 
   const profitText = (p) => (p >= 0 ? '+' : '−') + rub(Math.abs(p || 0));
@@ -452,22 +430,50 @@
     roblox: '🧱', appstore: '🍏', gplay: '▶️', netflix: '🎬', spotify: '🎧' };
   const productIcon = (o) => h('span', { class: 'feed-ico', 'aria-hidden': 'true', text: ICONS[o.product] || '💳' });
 
+  // Сколько строк ленты помещается: на широком экране — по высоте колонки.
+  function feedCount() {
+    if (isPhone()) return FEED_ROWS.phone;
+    if (!wide.matches) return FEED_ROWS.stacked;
+    const fit = Math.floor(($('feed').clientHeight + 6) / FEED_ROW_PX);
+    return Math.max(FEED_ROWS.min, Math.min(FEED_ROWS.max, fit));
+  }
+  function agoText(age, when) {
+    if (age < 60) return 'только что';
+    if (age < 3600) return Math.floor(age / 60) + ' мин назад';
+    return whenText(when);
+  }
+
+  // Строка ленты. Свежая горит янтарём и остывает: возраст передаём в оформление (--age).
+  function feedRow(o, nowMs, fresh) {
+    const when = o.seen || o.ts, age = Math.max(0, (nowMs - ts(when).getTime()) / 1000);
+    const title = orderTitle(o);
+    const item = h('button', {
+      class: 'feed-item', type: 'button', onclick: () => openUser(o.user_id),
+      'aria-label': 'Покупатель ' + o.user_id + ', ' + title + ', ' + rub(o.rub) + ', прибыль ' + rub(o.profit),
+    },
+    productIcon(o),
+    h('span', { class: 'feed-title', text: title }),
+    h('span', { class: 'feed-sub', text: agoText(age, when) + (o.profit ? ' · прибыль ' + rub(o.profit) : '') }),
+    h('span', { class: 'feed-sum', text: rub(o.rub) }));
+    item.dataset.order = String(o.id);
+    if (age < HEAT_SECONDS) {
+      item.dataset.heat = age < HEAT_HOT_SECONDS ? 'hot' : 'warm';
+      item.style.setProperty('--age', String(Math.round(age)));
+    }
+    return h('li', { class: fresh ? 'fresh' : null }, item);
+  }
+
   function renderFeed(feed) {
-    const list = $('feed');
-    const seen = S.feedIds;
-    const rows = feed.slice(0, isPhone() ? 12 : 6);
+    const list = $('feed'), seen = S.feedIds, nowMs = ts(S.now).getTime();
+    const rows = feed.slice(0, feedCount());
     if (!rows.length) { list.replaceChildren(h('li', { class: 'empty', text: 'Оплат пока нет' })); return; }
-    list.replaceChildren(...rows.map((o) => h('li', {},
-      h('button', {
-        class: 'feed-item' + (seen && !seen.has(o.id) ? ' fresh' : ''), type: 'button',
-        onclick: () => openUser(o.user_id),
-        'aria-label': 'Покупатель ' + o.user_id + ', ' + orderTitle(o) + ', ' + rub(o.rub),
-      },
-      productIcon(o),
-      h('span', { class: 'feed-main' },
-        h('span', { class: 'feed-title', text: orderTitle(o) }),
-        h('span', { class: 'feed-sub', text: whenText(o.seen || o.ts) + ' · ID ' + o.user_id + ' · ' + dimLabel('channel', o.channel) })),
-      h('span', { class: 'feed-sum' }, rub(o.rub), h('small', { text: profitText(o.profit) }))))));
+    const focused = list.contains(document.activeElement) ? document.activeElement.dataset.order : null;
+    list.replaceChildren(...rows.map((o) => feedRow(o, nowMs, !!seen && !seen.has(o.id))));
+    // Лента пересобирается при каждом обновлении — возвращаем фокус на ту же оплату.
+    const again = focused && [...list.querySelectorAll('.feed-item')].find((item) => item.dataset.order === focused);
+    if (again) again.focus({ preventScroll: true });
+    // Каждая новая оплата — комета к глобусу (сначала ранние, чтобы порядок совпал с лентой).
+    if (seen && !document.hidden) feed.filter((o) => !seen.has(o.id)).reverse().forEach((o) => Wall.hit('+' + rub(o.rub)));
     S.feedIds = new Set(feed.map((o) => o.id));
   }
 
@@ -924,10 +930,20 @@
     }
   }
 
-  function setSync(kind, text) {
+  function setSync(kind, text, hint) {
     $('sync').className = 'sync ' + kind;
+    $('sync').title = hint || '';
     $('syncText').textContent = text;
   }
+
+  // Часы в шапке идут по времени бота: сервер присылает его при каждом опросе.
+  let clockSkew = null;
+  function drawClock() {
+    if (clockSkew == null || document.hidden) return;
+    const d = new Date(Date.now() + clockSkew);
+    $('clock').textContent = hm(d) + ':' + two(d.getUTCSeconds());
+  }
+  setInterval(drawClock, 1000);
 
   function applyLive(live) {
     const sync = live.sync;
@@ -947,11 +963,13 @@
     if ($('app').hidden) { $('app').hidden = false; playEnter(); }
     const dayChanged = S.now && S.now.slice(0, 10) !== live.now.slice(0, 10);
     S.now = live.now; S.first = live.first; S.live = live;
+    clockSkew = ts(live.now).getTime() - Date.now();
+    drawClock();
     renderHero(live);
     renderFeed(live.feed);
     if (sync.error) setSync('err', sync.error);
     else if (sync.age != null && sync.age > Math.max(180, sync.poll * 5)) setSync('err', 'Нет свежих данных уже ' + Math.round(sync.age / 60) + ' мин');
-    else setSync('ok', window.innerWidth > 640 ? 'Онлайн · новые оплаты подтягиваются каждые ' + sync.poll + ' с · время бота ' + hm(ts(live.now)) : 'Онлайн · ' + hm(ts(live.now)));
+    else setSync('ok', 'Онлайн', 'Новые оплаты подтягиваются каждые ' + sync.poll + ' с. Часы — время бота.');
     if (S.version !== sync.version || dayChanged) {
       S.version = sync.version;
       reload();
@@ -1097,7 +1115,10 @@
   let resizeTimer = 0;
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { if (S.ov) renderChart(); }, 150);
+    resizeTimer = setTimeout(() => {
+      if (S.ov) renderChart();
+      if (S.live) renderFeed(S.live.feed);                   // на широком экране число строк зависит от высоты
+    }, 150);
   });
   phone.addEventListener('change', () => {
     if (S.live) renderFeed(S.live.feed);
@@ -1114,6 +1135,7 @@
   });
   if (history.state) history.replaceState(null, '');   // страницу перезагрузили с открытой карточкой
 
+  Wall.mount({ space: $('space'), slot: $('globeSlot'), party: $('party'), milestone: $('milestone') });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   tick();
 })();

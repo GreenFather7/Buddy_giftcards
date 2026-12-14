@@ -142,6 +142,29 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(self.store.upsert_invoices(
             INV_COLS, [inv(1, 10, "COMPLETED", "2026-06-01 10:00:00", rub=100, profit=10)])[0], [])
 
+    def test_live_has_hourly_pace_and_today_figures(self):
+        con = self.load([
+            inv(1, 10, "COMPLETED", "2026-06-02 00:30:00", rub=100, profit=10),
+            inv(2, 20, "COMPLETED", "2026-06-02 09:15:00", rub=300, profit=30, recipient="bb"),
+            inv(3, 20, "WAITING FOR PAYMENT", "2026-06-02 09:40:00", recipient="cc"),
+            inv(4, 10, "COMPLETED", "2026-06-01 09:59:59", rub=50, profit=5),
+            inv(5, 10, "COMPLETED", "2026-06-01 23:10:00", rub=70, profit=7, recipient="dd"),
+            inv(6, 20, "REFUNDED", "2026-06-02 08:00:00", rub=900, recipient="ee"),
+        ])
+        live = queries.live(con, "2026-06-02 10:00:00")
+        pace = live["pace"]
+        # выручка по часам: сегодня и вчера, всегда 24 значения
+        self.assertEqual((len(pace["today"]), len(pace["yesterday"])), (24, 24))
+        self.assertEqual((pace["today"][0], pace["today"][9], sum(pace["today"])), (100, 300, 400))
+        self.assertEqual((pace["yesterday"][9], pace["yesterday"][23], sum(pace["yesterday"])), (50, 70, 120))
+        self.assertEqual(live["today"]["rub"], 400)                       # возврат в выручку не входит
+        self.assertEqual(live["yesterday_same_time"]["rub"], 50)
+        # цифры дня для плиток живого экрана — те же правила, что и в разделе «График»
+        day = live["day"]
+        self.assertEqual((day["orders"], day["avg"], day["profit"], day["buyers"]), (2, 200, 40, 2))
+        self.assertEqual((day["attempts"], day["attempts_paid"], day["conv"]), (4, 3, 0.75))
+        self.assertEqual(day["new_users"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

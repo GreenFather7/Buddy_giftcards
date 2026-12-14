@@ -398,8 +398,24 @@ def user(con, user_id):
 
 # ---- живой блок ---------------------------------------------------------------
 
+HOURS_IN_DAY = 24
+
+
+def _hourly_rub(con, day_start):
+    """Выручка по часам одних суток: всегда 24 значения (пустой час — 0), с копейками —
+    чтобы сумма по часам сходилась с итогом дня."""
+    hours = [0] * HOURS_IN_DAY
+    day_end = day_start + dt.timedelta(days=1)
+    for hour, rub in con.execute(
+            "SELECT CAST(substr(ts,12,2) AS INTEGER), COALESCE(SUM(rub),0) FROM orders "
+            "WHERE ts>=? AND ts<? AND state=1 GROUP BY 1", (fmt_ts(day_start), fmt_ts(day_end))):
+        if 0 <= hour < HOURS_IN_DAY:
+            hours[hour] = round(rub, 2)
+    return hours
+
+
 def live(con, now):
-    """Счётчик за всё время, сегодня против вчера к этому же часу и лента оплат."""
+    """Живой экран: счётчики, сегодня против вчера к этому же часу, темп по часам и лента оплат."""
     n, rub, profit, stars = con.execute(
         "SELECT COUNT(*), COALESCE(SUM(rub),0), COALESCE(SUM(profit),0), "
         "COALESCE(SUM(CASE WHEN product='stars' THEN qty END),0) FROM orders WHERE state=1").fetchone()
@@ -429,5 +445,8 @@ def live(con, now):
         "today": slice_(day0, dnow + dt.timedelta(seconds=1)),
         "yesterday_same_time": slice_(day0 - one, dnow - one),
         "yesterday": slice_(day0 - one, day0),
+        # Цифры сегодняшнего дня для плиток — те же правила, что и в разделе «График».
+        "day": kpi(con, fmt_ts(day0), fmt_ts(day0 + one)),
+        "pace": {"today": _hourly_rub(con, day0), "yesterday": _hourly_rub(con, day0 - one)},
         "feed": feed,
     }

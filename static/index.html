@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#05060d">
+<meta name="theme-color" content="#2a2433">
 <meta name="color-scheme" content="dark">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -17,7 +17,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body data-view="now">
-<div class="bg" aria-hidden="true"><i></i><i></i><i></i></div>
+<div class="bg" aria-hidden="true"></div>
 
 <main id="loading" class="loading" hidden>
   <div class="card loading-card">
@@ -44,8 +44,11 @@
 
 <div id="app" class="page" hidden>
   <header class="top">
-    <div class="brand"><img src="icons/icon.svg" alt="" width="30" height="30">Buddy <span>статистика</span></div>
-    <div class="sync" id="sync" aria-live="polite"><span class="dot"></span><span id="syncText">подключаюсь…</span></div>
+    <div class="brand"><img src="icons/icon.svg" alt="" width="28" height="28">Buddy</div>
+    <div class="top-right">
+      <div class="sync" id="sync" aria-live="polite"><span class="dot"></span><span id="syncText">подключаюсь…</span></div>
+      <time class="clock" id="clock" aria-label="Время бота">--:--:--</time>
+    </div>
   </header>
 
   <aside class="card install" id="install" data-v="now" hidden>
@@ -55,24 +58,34 @@
     <button class="icon-btn" id="installClose" type="button" aria-label="Скрыть подсказку">✕</button>
   </aside>
 
-  <section class="hero" data-v="now">
-    <div class="card counter">
-      <div class="eyebrow">Выручка за всё время <span class="live-tag">онлайн</span></div>
-      <div class="hero-line">
-        <div class="hero-num" id="heroNum">—</div>
-        <div class="hero-plus" id="heroPlus" aria-hidden="true"></div>
-      </div>
-      <dl class="hero-stats">
-        <div><dt>Прибыль</dt><dd id="totProfit">—</dd></div>
-        <div><dt>Оплат</dt><dd id="totOrders">—</dd></div>
-        <div><dt>Покупателей</dt><dd id="totBuyers">—</dd></div>
-        <div><dt>Пользователей</dt><dd id="totUsers">—</dd></div>
-      </dl>
-      <div class="today" id="today"></div>
+  <!-- Живой экран: счётчик дня, глобус-украшение с кометами на каждую оплату, лента оплат -->
+  <section class="wall" data-v="now" aria-label="Сейчас">
+    <canvas class="wall-space" id="space" aria-hidden="true"></canvas>
+    <div class="wall-head">
+      <h2 class="wall-label">Выручка сегодня</h2>
+      <div class="hero-num" id="heroNum">—</div>
+      <p class="wall-sub" id="today"></p>
     </div>
-    <div class="card feed">
+    <div class="wall-side">
+      <dl class="wall-tiles">
+        <div class="wt"><dt>Оплат</dt><dd id="dayOrders">—</dd></div>
+        <div class="wt"><dt>Средний чек</dt><dd id="dayAvg">—</dd></div>
+        <div class="wt wide"><dt>Прибыль сегодня</dt><dd id="dayProfit">—</dd><dd class="wt-note" id="dayProfitNote"></dd></div>
+        <div class="wt row"><dt>Покупателей сегодня</dt><dd id="dayBuyers">—</dd></div>
+        <div class="wt row"><dt>Новых пользователей</dt><dd id="dayUsers">—</dd></div>
+        <div class="wt row"><dt>Конверсия в оплату</dt><dd id="dayConv">—</dd></div>
+      </dl>
+      <div class="pace">
+        <div class="pace-head"><h3>Темп</h3><span id="paceNote"></span></div>
+        <div class="pace-chart" id="pace"></div>
+        <p class="pace-legend"><i class="key" aria-hidden="true"></i>сегодня<i class="key prev" aria-hidden="true"></i>вчера</p>
+      </div>
+      <p class="wall-total" id="total"></p>
+    </div>
+    <div class="globe-slot" id="globeSlot" aria-hidden="true"></div>
+    <div class="feed">
       <div class="card-head">
-        <h2>Последние оплаты</h2>
+        <h2>Оплаты</h2>
         <button class="link" id="feedAll" type="button">Все оплаты</button>
       </div>
       <ol id="feed" class="feed-list"></ol>
@@ -179,6 +192,16 @@
 </aside>
 
 <div class="tooltip" id="tooltip" hidden role="status"></div>
+
+<!-- Круглая сумма: цифра на весь экран и монеты -->
+<div class="milestone" id="milestone" role="status" aria-live="polite" hidden>
+  <p class="milestone-label"></p>
+  <p class="milestone-num"></p>
+</div>
+<canvas class="party" id="party" aria-hidden="true" hidden></canvas>
+
+<script src="land.js"></script>
+<script src="wall.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
