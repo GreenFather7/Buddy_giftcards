@@ -116,6 +116,7 @@
     metric: 'rub', grain: 'auto', view: 'chart', by: 'product', bsort: 'rub',
     tab: 'buyers', sort: 'rub', dir: 'desc', q: '', rows: [], total: 0,
     ov: null, bd: null, seq: 0, feedIds: null, shownRub: null, touch: null, sessionOk: false, metaOk: false, pending: null,
+    tilePrev: {}, tilesKey: null, chartKey: null, breakKey: null,
   };
 
   function resolve(p) {
@@ -163,14 +164,26 @@
   const phone = matchMedia('(max-width: 640px)');
   const isPhone = () => phone.matches;
 
+  let enterTimer = 0;
+  function playEnter() {
+    const app = $('app');
+    app.classList.remove('enter');
+    void app.offsetWidth;
+    app.classList.add('enter');
+    clearTimeout(enterTimer);
+    enterTimer = setTimeout(() => app.classList.remove('enter'), 1200);
+  }
+
   function setView(view) {
     const same = document.body.dataset.view === view;
     document.body.dataset.view = view;
+    if (!same) playEnter();
     for (const b of $('tabbar').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.view === view));
     hideTip();
     window.scrollTo({ top: 0, behavior: same ? 'smooth' : 'auto' });
     // Пока раздел скрыт, у графика нет ширины — рисуем его заново, когда он на экране.
-    if (!same && view === 'trend' && S.ov) renderChart();
+    if (!same && view === 'trend' && S.ov) { S.chartKey = null; S.tilesKey = null; renderTiles(); renderChart(); }
+    if (!same && view === 'split' && S.bd) { S.breakKey = null; renderBreakdown(); }
   }
 
   // ---------- кнопка «Назад»: закрывает карточку и возвращает из открытого периода ----------
@@ -249,7 +262,12 @@
     const m = { l: 56, r: 6, t: 22, b: 26 };
     const mainH = o.height || 230, stripGap = 44, stripH = o.strip ? 76 : 0;
     const H = m.t + mainH + m.b + (o.strip ? stripGap + stripH + 6 : 0);
-    const root = s('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': o.label || '' });
+    const root = s('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': o.label || '', class: o.animate ? 'anim' : null });
+    const gid = 'grad-' + (host.id || 'chart');
+    root.append(s('defs', {}, s('linearGradient', { id: gid, gradientUnits: 'userSpaceOnUse', x1: 0, x2: 0, y1: m.t, y2: m.t + mainH },
+      s('stop', { offset: '0', 'stop-color': '#67e8f9' }), s('stop', { offset: '1', 'stop-color': '#3b82f6' }))));
+    const barsLayer = s('g', { class: 'bars' });
+    const stagger = (el, i) => { if (o.animate) el.style.animationDelay = Math.round(i / Math.max(1, items.length) * 420) + 'ms'; };
     const pw = W - m.l - m.r, band = pw / Math.max(n, 1), bw = Math.max(1, Math.min(24, band - 2));
     const vals = items.map((it) => (it.value == null ? 0 : it.value));
     const scale = niceScale(Math.max(0, ...vals), o.whole);
@@ -285,6 +303,7 @@
       }
     }
 
+    root.append(barsLayer);
     const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(pw / (o.minLabel || 54)))));
     let best = -1;
     items.forEach((it, i) => { if (it.value != null && it.value > 0 && (best < 0 || it.value > items[best].value)) best = i; });
@@ -294,14 +313,19 @@
       const g = s('g');
       const hit = s('rect', { class: 'band' + (o.pick ? ' pick' : ''), x: x0, y: m.t - 14, width: band, height: H - m.t + 12 });
       g.append(hit);
+      let barEl = null;
       if (it.value != null && it.value > 0) {
         const yTop = Math.min(y(it.value), base - 1.5);
-        g.append(s('path', { class: 'bar' + (it.partial ? ' partial' : ''), d: barPath(bx, yTop, bw, base), 'pointer-events': 'none' }));
+        barEl = s('path', { class: 'bar' + (it.partial ? ' partial' : ''), d: barPath(bx, yTop, bw, base), fill: 'url(#' + gid + ')', 'pointer-events': 'none' });
+        stagger(barEl, i);
+        barsLayer.append(barEl);
       }
       if (deltas && deltas[i] != null && deltas[i] !== 0 && dMax > 0) {
         const len = Math.max(1.5, Math.abs(deltas[i]) / dMax * half);
         const yEnd = deltas[i] > 0 ? mid - len : mid + len;
-        g.append(s('path', { class: deltas[i] > 0 ? 'up' : 'down', d: barPath(bx, yEnd, bw, mid), 'pointer-events': 'none' }));
+        const strip = s('path', { class: deltas[i] > 0 ? 'up' : 'down', d: barPath(bx, yEnd, bw, mid), 'pointer-events': 'none' });
+        stagger(strip, i);
+        g.append(strip);
       }
       if (i % every === 0 && it.axis) {
         const label = s('text', { x: x0 + band / 2, y: base + 17, 'text-anchor': 'middle', 'pointer-events': 'none' });
@@ -317,12 +341,13 @@
       }
       const open = (ev) => {
         g.classList.add('hot');
+        if (barEl) barEl.classList.add('hot');
         const box = hit.getBoundingClientRect();
         const px = ev && ev.clientX != null ? ev.clientX : box.left + box.width / 2;
         const py = ev && ev.clientY != null ? ev.clientY : box.top + 40;
         showTip(o.tip(i, deltas ? deltas[i] : null), px, py);
       };
-      const close = () => { g.classList.remove('hot'); hideTip(); };
+      const close = () => { g.classList.remove('hot'); if (barEl) barEl.classList.remove('hot'); hideTip(); };
       hit.addEventListener('pointermove', open);
       hit.addEventListener('pointerleave', close);
       hit.addEventListener('pointerdown', (ev) => { hit.dataset.touch = ev.pointerType === 'touch' ? '1' : ''; });
@@ -362,17 +387,50 @@
     requestAnimationFrame(step);
   }
 
+  // Большой счётчик: каждая цифра — барабан, который прокручивается до нужного значения.
+  function odometer(node, value) {
+    const chars = Array.from(int(value)).reverse();          // справа налево: разряды стоят на месте
+    node.setAttribute('aria-label', rub(value));
+    node.setAttribute('role', 'img');
+    if (!node.cells) {
+      node.cells = [];
+      node.cur = h('span', { class: 'odo-cur', 'aria-hidden': 'true', text: '₽' });
+      node.replaceChildren(node.cur);
+    }
+    const cells = node.cells;
+    chars.forEach((ch, i) => {
+      const digit = ch >= '0' && ch <= '9';
+      let cell = cells[i];
+      if (!cell || cell.digit !== digit) {
+        const el = digit
+          ? h('span', { class: 'odo-digit', 'aria-hidden': 'true' }, h('span', { class: 'odo-strip' }, '0123456789'.split('').map((d) => h('span', { text: d }))))
+          : h('span', { class: 'odo-sep', 'aria-hidden': 'true' });
+        if (cell) cell.el.replaceWith(el); else node.insertBefore(el, i ? cells[i - 1].el : node.cur);
+        cell = cells[i] = { el, digit, strip: digit ? el.firstChild : null };
+        if (digit) cell.strip.style.transitionDelay = Math.min(i, 10) * 45 + 'ms';
+      }
+      if (digit) {
+        void cell.strip.offsetHeight;                          // зафиксировать старое положение, чтобы прокрутка была видна
+        cell.strip.style.transform = 'translateY(' + (-Number(ch)) + 'em)';
+      }
+    });
+    while (cells.length > chars.length) cells.pop().el.remove();
+  }
+
   let plusTimer = 0;
   function renderHero(live) {
     const t = live.total;
     const grew = S.shownRub != null && t.rub > S.shownRub ? t.rub - S.shownRub : 0;
-    countUp($('heroNum'), S.shownRub, t.rub, rub);
+    odometer($('heroNum'), t.rub);
     if (grew) {
-      const plus = $('heroPlus');
+      const plus = $('heroPlus'), card = $('heroNum').closest('.counter');
       plus.textContent = '+' + rub(grew);
       plus.classList.add('show');
       clearTimeout(plusTimer);
       plusTimer = setTimeout(() => plus.classList.remove('show'), 7000);
+      card.classList.remove('pulse');
+      void card.offsetWidth;
+      card.classList.add('pulse');
     }
     S.shownRub = t.rub;
     $('totProfit').textContent = shortRub(t.profit);
@@ -390,6 +448,9 @@
   }
 
   const profitText = (p) => (p >= 0 ? '+' : '−') + rub(Math.abs(p || 0));
+  const ICONS = { stars: '⭐', premium: '👑', topup: '💎', gift: '🎁', steam: '🎮', playstation: '🎮', xbox: '🎮', nintendo: '🎮',
+    roblox: '🧱', appstore: '🍏', gplay: '▶️', netflix: '🎬', spotify: '🎧' };
+  const productIcon = (o) => h('span', { class: 'feed-ico', 'aria-hidden': 'true', text: ICONS[o.product] || '💳' });
 
   function renderFeed(feed) {
     const list = $('feed');
@@ -402,10 +463,10 @@
         onclick: () => openUser(o.user_id),
         'aria-label': 'Покупатель ' + o.user_id + ', ' + orderTitle(o) + ', ' + rub(o.rub),
       },
-      h('span', { class: 'feed-time', text: whenText(o.seen || o.ts) }),
+      productIcon(o),
       h('span', { class: 'feed-main' },
         h('span', { class: 'feed-title', text: orderTitle(o) }),
-        h('span', { class: 'feed-sub', text: 'ID ' + o.user_id + ' · ' + dimLabel('channel', o.channel) })),
+        h('span', { class: 'feed-sub', text: whenText(o.seen || o.ts) + ' · ID ' + o.user_id + ' · ' + dimLabel('channel', o.channel) })),
       h('span', { class: 'feed-sum' }, rub(o.rub), h('small', { text: profitText(o.profit) }))))));
     S.feedIds = new Set(feed.map((o) => o.id));
   }
@@ -443,27 +504,48 @@
   }
 
   // ---------- плитки ----------
+  // Мини-график хода показателя по завершённым отрезкам периода.
+  function sparkline(key) {
+    const pts = S.ov.series.filter((b) => !b.partial && b[key] != null).map((b) => b[key]);
+    if (pts.length < 3) return null;
+    const max = Math.max(...pts), min = Math.min(...pts), span = max - min || 1;
+    const line = 'M' + pts.map((v, i) => (i / (pts.length - 1) * 100).toFixed(1) + ',' + (27 - (v - min) / span * 24).toFixed(1)).join('L');
+    return s('svg', { class: 'spark', viewBox: '0 0 100 30', preserveAspectRatio: 'none', 'aria-hidden': 'true' },
+      s('path', { class: 'spark-area', d: line + 'L100,30L0,30Z' }),
+      s('path', { class: 'spark-line', d: line, pathLength: '1', 'vector-effect': 'non-scaling-stroke' }));
+  }
+
   function renderTiles() {
     const k = S.ov.kpi, p = S.ov.prev || {};
     const tiles = [
-      ['rub', shortRub(k.rub), delta(k.rub, p.rub), p.rub != null ? 'было ' + shortRub(p.rub) : ''],
-      ['profit', shortRub(k.profit), delta(k.profit, p.profit), k.margin != null ? 'маржа ' + pct(k.margin) : ''],
-      ['orders', int(k.orders), delta(k.orders, p.orders), 'средний чек ' + rub(k.avg)],
-      ['buyers', int(k.buyers), delta(k.buyers, p.buyers), k.new_buyers != null ? 'из них новых ' + int(k.new_buyers) : ''],
-      ['new_users', k.new_users == null ? '—' : int(k.new_users), delta(k.new_users, p.new_users),
+      ['rub', k.rub, shortRub, delta(k.rub, p.rub), p.rub != null ? 'было ' + shortRub(p.rub) : ''],
+      ['profit', k.profit, shortRub, delta(k.profit, p.profit), k.margin != null ? 'маржа ' + pct(k.margin) : ''],
+      ['orders', k.orders, int, delta(k.orders, p.orders), 'средний чек ' + rub(k.avg)],
+      ['buyers', k.buyers, int, delta(k.buyers, p.buyers), k.new_buyers != null ? 'из них новых ' + int(k.new_buyers) : ''],
+      ['new_users', k.new_users, int, delta(k.new_users, p.new_users),
         k.new_users == null ? (S.filter ? 'не зависит от фильтра' : 'нет данных за этот период') : 'пришли в бота'],
-      ['conv', pct(k.conv), delta(k.conv, p.conv, 'pp'),
+      ['conv', k.conv, pct, delta(k.conv, p.conv, 'pp'),
         k.attempts ? int(k.attempts_paid) + ' из ' + int(k.attempts) + ' попыток' : 'нет данных'],
     ];
-    $('tiles').replaceChildren(...tiles.map(([key, value, d, sub]) => h('button', {
-      class: 'tile', type: 'button', 'aria-pressed': String(S.metric === key),
-      title: 'Показать на графике: ' + METRICS[key].label,
-      onclick: () => { S.metric = key; renderTiles(); renderChart(); },
-    },
-    h('span', { class: 'tile-label', text: METRICS[key].label }),
-    h('span', { class: 'tile-value', text: value }),
-    deltaNode(d) || h('span', { class: 'delta flat', text: ' ' }),
-    h('span', { class: 'tile-sub', text: sub }))));
+    const pd = period();
+    const tilesKey = [pd.from, pd.to, S.filter && S.filter.dim + S.filter.val].join('|');
+    $('tiles').classList.toggle('anim', tilesKey !== S.tilesKey);
+    S.tilesKey = tilesKey;
+    $('tiles').replaceChildren(...tiles.map(([key, raw, fmt, d, sub]) => {
+      const value = h('span', { class: 'tile-value', text: raw == null ? '—' : fmt(raw) });
+      if (raw != null) countUp(value, S.tilePrev[key] || 0, raw, fmt);
+      S.tilePrev[key] = raw;
+      return h('button', {
+        class: 'tile', type: 'button', 'aria-pressed': String(S.metric === key),
+        title: 'Показать на графике: ' + METRICS[key].label,
+        onclick: () => { S.metric = key; renderTiles(); renderChart(); },
+      },
+      h('span', { class: 'tile-label', text: METRICS[key].label }),
+      value,
+      deltaNode(d) || h('span', { class: 'delta flat', text: ' ' }),
+      h('span', { class: 'tile-sub', text: sub }),
+      sparkline(key));
+    }));
 
     const notes = [];
     if (S.ov.prev) notes.push('Стрелки — изменение к предыдущему такому же периоду (' + rangeText(S.ov.prev.from, S.ov.prev.to) + ').');
@@ -544,7 +626,11 @@
       chart.replaceChildren(h('p', { class: 'empty', text: 'За этот период данных нет.' }));
       return;
     }
+    const chartKey = [p.from, p.to, grain, S.metric, S.filter && S.filter.dim + S.filter.val].join('|');
+    const animate = chartKey !== S.chartKey;
+    S.chartKey = chartKey;
     drawBars(chart, items, {
+      animate,
       label: $('chartTitle').textContent,
       axis: meta.axis, whole: meta.whole || meta.percent,
       cap: (v) => (meta.percent ? meta.full(v) : short(v) + (S.metric === 'rub' || S.metric === 'profit' ? ' ₽' : '')),
@@ -596,12 +682,19 @@
       h('span', { class: 'opt2', text: 'Доля' }), h('span', { class: 'opt', text: 'Оплат' }), h('span', { class: 'opt2', text: 'Прибыль' }),
       h('span', { class: 'opt', text: 'Конверсия' }), h('span', { class: 'd', text: bd.has_prev ? 'Изменение выручки' : '' }));
 
+    const pd = period();
+    const breakKey = [S.by, S.bsort, pd.from, pd.to, S.filter && S.filter.dim + S.filter.val].join('|');
+    const animate = breakKey !== S.breakKey;
+    S.breakKey = breakKey;
+    const fills = [];
     const body = rows.map((r) => {
       const name = r.key == null ? 'Остальные (' + r.others + ')' : dimLabel(S.by, r.key);
       const d = bd.has_prev ? delta(r.rub, r.prev_rub) : null;
       const diff = bd.has_prev ? r.rub - r.prev_rub : 0;
       const fill = h('i');
-      fill.style.width = Math.max(0, r.rub / max * 100) + '%';
+      const width = Math.max(0, r.rub / max * 100) + '%';
+      fill.style.width = animate ? '0%' : width;
+      fills.push([fill, width]);
       const cells = [
         h('span', { text: name, title: name }),
         h('span', { class: 'track' }, fill),
@@ -622,6 +715,7 @@
       }, cells);
     });
     host.replaceChildren(head, ...body);
+    if (animate) requestAnimationFrame(() => requestAnimationFrame(() => { for (const [el, width] of fills) el.style.width = width; }));
   }
 
   // ---------- покупатели и оплаты ----------
@@ -655,8 +749,9 @@
     const bad = o.state === 2;
     const sub = [whenText(o.ts), withUser ? 'ID ' + o.user_id : null, dimLabel('channel', o.channel), dimLabel('method', o.method)];
     return h('li', {}, h(withUser ? 'button' : 'div', {
-      class: 'row-item', type: withUser ? 'button' : null, onclick: withUser ? () => openUser(o.user_id) : null,
+      class: 'row-item iconed', type: withUser ? 'button' : null, onclick: withUser ? () => openUser(o.user_id) : null,
     },
+    productIcon(o),
     h('span', { class: 'feed-main' },
       h('span', { class: 'feed-title' }, orderTitle(o), bad ? h('span', { class: 'badge bad', text: 'возврат или не выдан' }) : null),
       h('span', { class: 'feed-sub', text: sub.filter(Boolean).join(' · ') })),
@@ -787,7 +882,7 @@
         const d = ts(mth.k + '-01');
         return { value: mth.rub, axis: MON_NOM[d.getUTCMonth()] + (d.getUTCMonth() === 0 || i === 0 ? ' ' + String(d.getUTCFullYear()).slice(2) : '') };
       }), {
-        height: 150, axis: axisText, cap: (v) => short(v) + ' ₽', minLabel: 48, label: 'Выручка от покупателя по месяцам',
+        animate: true, height: 150, axis: axisText, cap: (v) => short(v) + ' ₽', minLabel: 48, label: 'Выручка от покупателя по месяцам',
         tip: (i) => {
           const mth = filled[i], d = ts(mth.k + '-01');
           return [h('div', { class: 'tt-title', text: MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear() }),
@@ -849,14 +944,14 @@
       return;
     }
     $('loading').hidden = true;
-    $('app').hidden = false;
+    if ($('app').hidden) { $('app').hidden = false; playEnter(); }
     const dayChanged = S.now && S.now.slice(0, 10) !== live.now.slice(0, 10);
     S.now = live.now; S.first = live.first; S.live = live;
     renderHero(live);
     renderFeed(live.feed);
     if (sync.error) setSync('err', sync.error);
     else if (sync.age != null && sync.age > Math.max(180, sync.poll * 5)) setSync('err', 'Нет свежих данных уже ' + Math.round(sync.age / 60) + ' мин');
-    else setSync('ok', 'Онлайн · ' + (window.innerWidth > 640 ? 'новые оплаты подтягиваются каждые ' + sync.poll + ' с · ' : '') + 'время бота ' + hm(ts(live.now)));
+    else setSync('ok', window.innerWidth > 640 ? 'Онлайн · новые оплаты подтягиваются каждые ' + sync.poll + ' с · время бота ' + hm(ts(live.now)) : 'Онлайн · ' + hm(ts(live.now)));
     if (S.version !== sync.version || dayChanged) {
       S.version = sync.version;
       reload();
