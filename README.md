@@ -42,6 +42,13 @@
 папка `/opt/buddy-stats`, свой пользователь `buddy-stats`, своя служба `buddy-stats`, потолок
 памяти 1 ГБ и низкий приоритет. Наружу она сама не открывается — слушает только `127.0.0.1`.
 
+Перед установкой можно осмотреть сервер: `deploy/check-server.sh` только читает и печатает
+короткий отчёт (система, память, занятые порты, сайты в nginx) без паролей и ключей.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/GreenFather7/Buddy_giftcards/claude/quirky-feynman-eqtwjn/deploy/check-server.sh | bash -s ваш.домен
+```
+
 1. Зайдите на сервер под root и выполните:
 
    ```bash
