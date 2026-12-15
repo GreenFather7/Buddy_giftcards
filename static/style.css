@@ -195,9 +195,6 @@ button { cursor: pointer; }
 .pace-dot { fill: #fff; }
 .pace-halo { fill: var(--amber); transform-box: fill-box; transform-origin: center; animation: halo 2.2s ease-out infinite; }
 @keyframes halo { from { transform: scale(.55); opacity: .6; } to { transform: scale(1.7); opacity: 0; } }
-.pace-legend { display: flex; align-items: center; gap: 6px; margin-top: 2px; color: var(--text-2); font-size: 12px; }
-.pace-legend .key { width: 18px; border-top: 2px solid #fff; }
-.pace-legend .key.prev { margin-left: 10px; border-top: 2px dotted var(--text-2); }
 .wall-total { align-self: end; padding: 2px 2px 0; color: var(--text-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wall-total b { color: var(--text); font-weight: 700; }
 
@@ -757,13 +754,11 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wall .pace-head h3 { font-size: 10px; font-weight: 500; letter-spacing: .26em; text-transform: uppercase; color: rgba(255, 255, 255, .42); }
 .wall .pace-head span { font-size: 12px; color: rgba(255, 255, 255, .45); }
 .wall .pace-chart svg { max-height: 118px; }
-.wall .pace-legend { font-size: 11px; color: rgba(255, 255, 255, .45); }
 .wall .wt:not(:has(#dayOrders, #dayProfit, #dayBuyers)), .wall .wall-total { display: none; }
 .wall .pace { flex: 1 1 260px; max-width: 440px; background: none; border: 0; box-shadow: none; padding: 0; }
 .wall .pace-head h3 { font-size: 10px; font-weight: 500; letter-spacing: .26em; text-transform: uppercase; color: rgba(255, 255, 255, .42); }
 .wall .pace-head span { font-size: 12px; color: rgba(255, 255, 255, .45); }
 .wall .pace-chart svg { max-height: 118px; }
-.wall .pace-legend { font-size: 11px; color: rgba(255, 255, 255, .45); }
 
 /* последние оплаты справа — всегда на виду, на всю высоту, внизу мягко тают; свежая сумма светится янтарём */
 .wall .feed {
