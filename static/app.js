@@ -409,7 +409,7 @@
   const AI_EVERY_MS = 60000;                                 // отчёт smartAIbot сервер обновляет раз в 5 минут
   const HEAT_SECONDS = 60;                                   // сколько остывает свежая строка (как --heat-time в style.css)
   const HEAT_HOT_SECONDS = 20;                               // первые секунды строка горит в полную силу
-  const FEED_SHOWN = 3;                                      // главный экран: только три последние оплаты (весь список — «Покупатели»)
+  const FEED_ROWS = 12;                                      // строк в ленте: видны три, наведёшь мышку — все (style.css)
 
   function renderDay(day) {
     $('dayOrders').textContent = int(day.orders);
@@ -465,7 +465,7 @@
     return whenText(when);
   }
 
-  // Строка ленты в две линии: сверху — что купили и сумма, снизу — кто, «новый» и когда. Без значков и рамок.
+  // Строка ленты в две линии: значок товара, сверху — что купили и сумма, снизу — кто, «новый» и когда. Без рамок.
   // Нажатие на строку открывает карточку покупателя (кнопка на всю строку), на аватарку с именем — чат в Telegram.
   // Свежая оплата светится янтарём и остывает: возраст передаём в оформление (--age).
   function feedRow(o, nowMs, fresh) {
@@ -480,6 +480,7 @@
     open.dataset.order = String(o.id);
     const item = h('div', { class: 'feed-item' },
       open,
+      productIcon(o),
       h('span', { class: 'feed-title', text: orderTitle(o, true) }),
       h('span', { class: 'feed-sum', text: rub(o.rub) }),
       h('span', { class: 'feed-sub' }, who, who ? h('span', { class: 'sep', text: '·' }) : null, newBadge(o), agoText(age, when)));
@@ -492,7 +493,7 @@
 
   function renderFeed(feed, quiet) {
     const list = $('feed'), seen = S.feedIds, nowMs = ts(S.now).getTime();
-    const rows = feed.slice(0, FEED_SHOWN);
+    const rows = feed.slice(0, FEED_ROWS);
     if (!rows.length) { list.replaceChildren(h('li', { class: 'empty', text: 'Оплат пока нет' })); return; }
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.order : null;
     list.replaceChildren(...rows.map((o) => feedRow(o, nowMs, !!seen && !seen.has(o.id))));

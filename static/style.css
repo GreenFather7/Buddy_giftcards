@@ -758,22 +758,57 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wall .wt dt { font-size: 10px; font-weight: 500; letter-spacing: .28em; text-transform: uppercase; color: rgba(255, 255, 255, .42); }
 .wall .wt:not(:has(#dayProfit)), .wall .wt .wt-note, .wall .pace, .wall .wall-total { display: none; }
 
-/* три последние оплаты: без рамок и значков, каждая следующая бледнее; свежая сумма светится янтарём */
+/* три последние оплаты: без рамок и значков, каждая следующая бледнее; свежая сумма светится янтарём.
+   На компьютере навёл мышку — лента раскрывается полностью на тёмном стекле (строк в ней до 12). */
 .wall .feed {
-  position: absolute; right: 0; top: 10%; width: 300px; height: auto; z-index: 2;
+  position: absolute; right: 0; top: 10%; width: 390px; height: auto; z-index: 2;
   background: none; border: 0; box-shadow: none; padding: 0; contain: none; display: block;
 }
 .wall .feed-list { overflow: visible; gap: 4px; }
-.wall .feed-list li:nth-child(2) { opacity: .6; }
-.wall .feed-list li:nth-child(3) { opacity: .34; }
-.wall .feed-item { grid-template-columns: minmax(0, 1fr) auto; height: 56px; padding: 0; background: none; color: var(--text); }
+.wall .feed-list li:nth-child(2) { opacity: .84; }
+.wall .feed-list li:nth-child(3) { opacity: .66; }
+.wall .feed-list li:nth-child(n+4) { display: none; }
+@media (hover: hover) and (pointer: fine) and (min-width: 1081px) {
+  .wall .feed { transition: background .25s, box-shadow .25s, padding .25s; border-radius: var(--r-panel); }
+  .wall .feed:hover, .wall .feed:focus-within {
+    margin: -14px -16px 0 0; padding: 14px 16px 10px; z-index: 5; max-height: calc(100% - 10%); overflow-y: auto;
+    background: rgba(9, 7, 6, .78); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .06), 0 30px 60px -20px rgba(0, 0, 0, .9);
+  }
+  .wall .feed:hover .feed-list li, .wall .feed:focus-within .feed-list li { display: block; opacity: 1; }
+  .wall .feed:hover .feed-list li:nth-child(n+4), .wall .feed:focus-within .feed-list li:nth-child(n+4) {
+    animation: feed-open .3s var(--ease) both;
+  }
+}
+@keyframes feed-open { from { opacity: 0; transform: translateY(-6px); } }
+.wall .feed-item { grid-template-columns: 40px minmax(0, 1fr) auto; column-gap: 14px; height: 70px; padding: 0; background: none; color: var(--text); }
 .wall .feed-item:hover { background: none; }
 .wall .feed-item:hover .feed-title { text-decoration: underline; text-decoration-color: rgba(255, 255, 255, .3); text-underline-offset: 3px; }
 .wall .feed-item::before { display: none; }
 .wall .feed-item[data-heat] { animation: none; color: var(--text); }
-.wall .feed-item .feed-title { grid-column: 1; grid-row: 1; font-size: 14px; font-weight: 400; }
-.wall .feed-item .feed-sum { grid-column: 2; grid-row: 1; font-size: 19px; font-weight: 300; }
-.wall .feed-item .feed-sub { grid-column: 1 / -1; grid-row: 2; font-size: 12px; color: rgba(255, 255, 255, .45); opacity: 1; }
+.wall .feed-item .feed-title { grid-column: 2; grid-row: 1; font-size: 17px; font-weight: 500; }
+.wall .feed-item .feed-sum { grid-column: 3; grid-row: 1; font-size: 22px; font-weight: 300; }
+.wall .feed-item .feed-sub { grid-column: 2 / -1; grid-row: 2; font-size: 13.5px; color: rgba(255, 255, 255, .55); opacity: 1; }
+.wall .feed-sub .ava { width: 20px; height: 20px; font-size: 11px; }
+/* значки товаров в одном стиле: одинаковый тёмный круг, внутри знак в цвете бренда (у подарка — сам подарок) */
+.wall .feed-item .feed-ico {
+  grid-column: 1; grid-row: 1 / 3; width: 40px; height: 40px; border-radius: 50%;
+  background: radial-gradient(120% 120% at 30% 20%, rgba(255, 255, 255, .12), rgba(255, 255, 255, .04));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12); color: #fff;
+}
+.wall .feed-ico .logo { width: 56%; height: 56%; }
+.wall .feed-item .feed-ico .present { font-size: 22px; }
+.wall .feed-ico[data-logo="ton"] { color: #2fa8f2; }
+.wall .feed-ico[data-logo="appstore"] { color: #2b9df4; }
+.wall .feed-ico[data-logo="steam"] { color: #c7d5e0; }
+.wall .feed-ico[data-logo="playstation"] { color: #4c8dff; }
+.wall .feed-ico[data-logo="xbox"] { color: #3fc43f; }
+.wall .feed-ico[data-logo="nintendo"] { color: #ff4552; }
+.wall .feed-ico[data-logo="roblox"] { color: #fff; }
+.wall .feed-ico[data-logo="netflix"] { color: #e50914; }
+.wall .feed-ico[data-logo="spotify"] { color: #1ed760; }
+.wall .feed-ico[data-logo="gift"] { color: #ff7f8e; }
+.wall .feed-ico[data-logo="other"] { color: var(--text-2); }
 .wall .feed-item[data-heat] .feed-sum { color: #ffbd6e; text-shadow: 0 0 18px rgba(255, 150, 50, .55); }
 .wall .feed-sub .badge.new,
 .wall .feed-item[data-heat="hot"] .badge.new { background: none; border: 0; padding: 0; margin: 0 8px 0 0; color: #ffbd6e;
@@ -794,7 +829,7 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   100% { opacity: .75; filter: none; }
 }
 
-/* планшет и телефон: всё в столбик — число, глобус, оплаты, прибыль */
+/* планшет и телефон: всё в столбик — число, глобус, прибыль и весь список последних оплат (листается вниз) */
 @media (max-width: 1080px) {
   .wall { display: flex; flex-direction: column; min-height: 0; }
   .wall-space { bottom: 0; height: 100%; }
@@ -802,12 +837,18 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   .wall-sub { justify-content: center; margin: 0 auto; }
   .hero-num { justify-content: center; }
   .wall .globe-slot { position: relative; left: auto; right: auto; top: auto; bottom: auto; order: 2; height: min(40vh, 92vw); margin: 2vh 0 0; }
-  .wall .feed { position: relative; right: auto; top: auto; order: 3; width: min(520px, 100%); margin: 3vh auto 0; }
-  .wall-side { position: relative; left: auto; bottom: auto; transform: none; order: 4; margin: 3vh 0 5vh; }
+  .wall-side { position: relative; left: auto; bottom: auto; transform: none; order: 3; margin: 2vh 0 0; }
+  .wall .feed { position: relative; right: auto; top: auto; order: 4; width: min(560px, 100%); margin: 3vh auto 4vh; }
+  .wall .feed-list li:nth-child(n) { display: block; opacity: 1; }
 }
 @media (max-width: 640px) {
   .hero-num { font-size: 60px; }
+  .wall::before { left: -12px; right: -12px; }               /* не шире экрана: у страницы здесь поля по 12 точек */
   .wall .feed { margin-left: 2px; margin-right: 2px; }
+  .wall .feed-item { grid-template-columns: 38px minmax(0, 1fr) auto; column-gap: 12px; height: 64px; }
+  .wall .feed-item .feed-ico { width: 38px; height: 38px; }
+  .wall .feed-item .feed-title { font-size: 16px; }
+  .wall .feed-item .feed-sum { font-size: 20px; }
   .tabbar button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }  /* меню — только значки */
   .tabbar { padding-top: 10px; background: rgba(6, 5, 5, .94); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
   .tabbar svg { stroke-width: 1.6; }
