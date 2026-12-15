@@ -43,6 +43,7 @@
       img.alt = '';
       img.decoding = 'async';
       img.src = 'api/avatar?id=' + encodeURIComponent(key);
+      img.addEventListener('load', () => img.classList.add('ok'));       // фото проявляется плавно поверх буквы
       img.addEventListener('error', () => { noPhoto.add(key); img.remove(); });
       box.append(img);
     }

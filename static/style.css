@@ -216,8 +216,14 @@ button { cursor: pointer; }
 }
 .feed .card-head { align-items: baseline; margin-bottom: 10px; padding: 0 4px; }
 .feed-list { list-style: none; display: grid; gap: 6px; align-content: start; flex: 1 1 0; min-height: 0; overflow: hidden; }
-.feed-list li.fresh { animation: drop .55s var(--ease) both; }
-@keyframes drop { from { opacity: 0; transform: translateY(-12px) scale(.98); } }
+.feed-list li.fresh { animation: feed-in .75s var(--ease) both; }
+@keyframes feed-in {
+  0% { opacity: 0; transform: translateY(-18px) scale(.96); filter: blur(6px); }
+  60% { opacity: 1; filter: blur(0); }
+  100% { opacity: 1; transform: none; filter: none; }
+}
+.feed-list li.swap { animation: feed-swap .5s ease both; }
+@keyframes feed-swap { from { opacity: .35; } }
 /* строка ленты в две линии: [значок] что купили — сумма / когда, «новый» — прибыль */
 .feed-item {
   position: relative; isolation: isolate; width: 100%; height: 54px;
@@ -510,7 +516,8 @@ button.brow[aria-pressed="true"] { background: var(--series-soft); }
   display: inline-grid; place-items: center; font-size: 10px; font-weight: 800; line-height: 1; color: #fff;
   background: #65aadd; box-shadow: 0 0 0 1px rgba(255, 255, 255, .12);
 }
-.ava img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ava img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .35s ease; }
+.ava img.ok { opacity: 1; }
 .ava[data-tone="1"] { background: #e17076; }
 .ava[data-tone="2"] { background: #faa774; }
 .ava[data-tone="3"] { background: #a695e7; }
@@ -773,7 +780,6 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wall .feed-item .feed-title { grid-column: 2; grid-row: 1; font-size: 17px; font-weight: 500; }
 .wall .feed-item .feed-sum { grid-column: 3; grid-row: 1; font-size: 22px; font-weight: 300; }
 .wall .feed-item .feed-sub { grid-column: 2 / -1; grid-row: 2; font-size: 13.5px; color: rgba(255, 255, 255, .55); opacity: 1; }
-.wall .feed-sub .ava { width: 20px; height: 20px; font-size: 11px; }
 /* значки товаров в одном стиле: одинаковый тёмный круг, внутри знак в цвете бренда (у подарка — сам подарок) */
 .wall .feed-item .feed-ico {
   grid-column: 1; grid-row: 1 / 3; width: 52px; height: 52px; border-radius: 50%;
@@ -783,16 +789,10 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wall .feed-ico .logo { width: 56%; height: 56%; }
 .wall .feed-ico img.logo { width: 66%; height: 66%; }      /* оригинальные звезда и кристалл Gram — с полями внутри файла */
 .wall .feed-item .feed-ico .present { font-size: 28px; }
-/* круг покупателя: фото или буква, на уголке — значок товара на тёмной подложке (вырез под цвет фона) */
-.wall .feed-item .feed-face { position: relative; overflow: visible; background: none; box-shadow: none; }
-.wall .feed-face > .ava { width: 100%; height: 100%; font-size: 21px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12); }
-.wall .feed-item .feed-face .corner {
-  position: absolute; right: -5px; bottom: -5px; width: 26px; height: 26px; grid-row: auto;
-  background: #1e1a18; box-shadow: 0 0 0 3px var(--page), inset 0 0 0 1px rgba(255, 255, 255, .14);
-}
-.wall .feed-face .corner .logo { width: 62%; height: 62%; }
-.wall .feed-face .corner img.logo { width: 72%; height: 72%; }
-.wall .feed-item .feed-face .corner .present { font-size: 15px; }
+/* вторая строка: маленькая аватарка покупателя ровно на линии с именем и временем; левый край — как у названия */
+.wall .feed-item .feed-sub { height: 24px; line-height: 24px; align-items: center; }
+.wall .feed-sub .who { gap: 8px; align-items: center; }
+.wall .feed-sub .ava { width: 24px; height: 24px; font-size: 11px; }
 
 .wall .feed-ico[data-logo="appstore"] { color: #2b9df4; }
 .wall .feed-ico[data-logo="steam"] { color: #c7d5e0; }
@@ -804,6 +804,7 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wall .feed-ico[data-logo="spotify"] { color: #1ed760; }
 .wall .feed-ico[data-logo="gift"] { color: #ff7f8e; }
 .wall .feed-ico[data-logo="other"] { color: var(--text-2); }
+.wall .feed-item .feed-sum { transition: color 1.6s ease, text-shadow 1.6s ease; }
 .wall .feed-item[data-heat] .feed-sum { color: #ffbd6e; text-shadow: 0 0 18px rgba(255, 150, 50, .55); }
 .wall .feed-sub .badge.new,
 .wall .feed-item[data-heat="hot"] .badge.new { background: none; border: 0; padding: 0; margin: 0 8px 0 0; color: #ffbd6e;
@@ -845,8 +846,6 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   .wall .feed { margin-left: 2px; margin-right: 2px; }
   .wall .feed-item { grid-template-columns: 50px minmax(0, 1fr) auto; column-gap: 14px; height: 76px; }
   .wall .feed-item .feed-ico { width: 50px; height: 50px; }
-  .wall .feed-face > .ava { font-size: 20px; }
-  .wall .feed-item .feed-face .corner { width: 24px; height: 24px; }
   .wall .feed-item .feed-title { font-size: 16px; }
   .wall .feed-item .feed-sum { font-size: 20px; }
   .wall .wt dd { font-size: 22px; }

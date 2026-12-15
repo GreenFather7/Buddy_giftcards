@@ -469,22 +469,26 @@
     return whenText(when);
   }
 
-  // Круг строки ленты — сам покупатель (фото из Telegram или буква), на его уголке — значок товара.
-  // Пока имени покупателя не знаем — в круге товар.
-  function feedFace(o) {
-    if (!o.who) return productIcon(o);
-    const corner = productIcon(o);
-    corner.classList.add('corner');
-    return h('span', { class: 'feed-ico feed-face' }, People.avatar(o.who, o.user_id, 'face'), corner);
+  // «Сколько назад» и свечение свежей оплаты — их обновляем в уже показанной строке, не пересоздавая её.
+  function setRowTime(li, o, nowMs) {
+    const when = o.seen || o.ts, age = Math.max(0, (nowMs - ts(when).getTime()) / 1000);
+    const item = li.firstElementChild;
+    li.querySelector('.ago').textContent = agoText(age, when);
+    if (age < HEAT_SECONDS) {
+      item.dataset.heat = age < HEAT_HOT_SECONDS ? 'hot' : 'warm';
+      item.style.setProperty('--age', String(Math.round(age)));
+    } else {
+      delete item.dataset.heat;
+      item.style.removeProperty('--age');
+    }
   }
 
-  // Строка ленты в две линии: круг покупателя, сверху — что купили и сумма, снизу — кто, «новый» и когда. Без рамок.
+  // Строка ленты в две линии: большой круг — товар; сверху — что купили и сумма, снизу — маленькая аватарка
+  // покупателя ровно на линии с его именем, «новый» и когда. Без рамок.
   // Нажатие на строку открывает карточку покупателя (кнопка на всю строку), на аватарку с именем — чат в Telegram.
-  // Свежая оплата светится янтарём и остывает: возраст передаём в оформление (--age).
   function feedRow(o, nowMs, fresh) {
-    const when = o.seen || o.ts, age = Math.max(0, (nowMs - ts(when).getTime()) / 1000);
     const title = orderTitle(o);
-    const who = People.whoLink(o.who, o.user_id, false);      // аватарка уже в круге — у имени только текст
+    const who = People.whoLink(o.who, o.user_id);
     const open = h('button', {
       class: 'feed-open', type: 'button', onclick: () => openUser(o.user_id, o.who),
       'aria-label': (o.first ? 'Новый покупатель ' : 'Покупатель ') + People.displayName(o.who, o.user_id) + ', ' + title
@@ -493,26 +497,64 @@
     open.dataset.order = String(o.id);
     const item = h('div', { class: 'feed-item' },
       open,
-      feedFace(o),
+      productIcon(o),
       h('span', { class: 'feed-title', text: orderTitle(o, true) }),
       h('span', { class: 'feed-sum', text: rub(o.rub) }),
-      h('span', { class: 'feed-sub' }, who, who ? h('span', { class: 'sep', text: '·' }) : null, newBadge(o), agoText(age, when)));
-    if (age < HEAT_SECONDS) {
-      item.dataset.heat = age < HEAT_HOT_SECONDS ? 'hot' : 'warm';
-      item.style.setProperty('--age', String(Math.round(age)));
-    }
-    return h('li', { class: fresh ? 'fresh' : null }, item);
+      h('span', { class: 'feed-sub' }, who, who ? h('span', { class: 'sep', text: '·' }) : null, newBadge(o), h('span', { class: 'ago' })));
+    const li = h('li', { class: fresh ? 'fresh' : null }, item);
+    li.dataset.order = String(o.id);
+    setRowTime(li, o, nowMs);
+    return li;
   }
+
+  // Строки ленты живут между обновлениями: уже показанная оплата не пересоздаётся, поэтому фото, аватарки и значки
+  // не мигают. Пересоздаём строку, только если в ней что-то поменялось (например, узнали имя покупателя).
+  const feedNodes = new Map();                                // номер оплаты → { li, sig }
+  const rowSig = (o) => JSON.stringify([o.rub, o.profit, o.state, o.title, o.qty, o.product, o.first, o.self,
+    o.who ? [o.who.name, o.who.username] : null]);
+  const FEED_SLIDE_MS = 520;
 
   function renderFeed(feed, quiet) {
     const list = $('feed'), seen = S.feedIds, nowMs = ts(S.now).getTime();
     const rows = feed.slice(0, FEED_ROWS);
-    if (!rows.length) { list.replaceChildren(h('li', { class: 'empty', text: 'Оплат пока нет' })); return; }
+    if (!rows.length) { feedNodes.clear(); list.replaceChildren(h('li', { class: 'empty', text: 'Оплат пока нет' })); return; }
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.order : null;
-    list.replaceChildren(...rows.map((o) => feedRow(o, nowMs, !!seen && !seen.has(o.id))));
-    // Лента пересобирается при каждом обновлении — возвращаем фокус на ту же оплату.
+    // Где стояли строки до обновления — чтобы сдвинуть их на новое место плавно, а не скачком.
+    const before = new Map();
+    if (!reduceMotion.matches) {
+      for (const [id, node] of feedNodes) if (node.li.isConnected) before.set(id, node.li.getBoundingClientRect().top);
+    }
+    const keep = new Set();
+    const items = rows.map((o) => {
+      const id = String(o.id), sig = rowSig(o), old = feedNodes.get(id);
+      keep.add(id);
+      if (old && old.sig === sig) {
+        old.li.classList.remove('fresh', 'swap');
+        setRowTime(old.li, o, nowMs);
+        return old.li;
+      }
+      const li = feedRow(o, nowMs, !old && !!seen && !seen.has(o.id));
+      if (old) li.classList.add('swap');                     // строка обновилась (пришло имя) — мягко проявляем
+      feedNodes.set(id, { li, sig });
+      return li;
+    });
+    for (const id of [...feedNodes.keys()]) if (!keep.has(id)) feedNodes.delete(id);
+    // Ставим строки по порядку, трогая только то, что не на месте: остальные остаются в документе как были.
+    items.forEach((li, i) => { if (list.children[i] !== li) list.insertBefore(li, list.children[i] || null); });
+    while (list.children.length > items.length) list.lastElementChild.remove();
+    // Сдвинувшиеся строки (новая оплата сверху толкнула их вниз) доезжают до нового места плавно.
+    for (const li of items) {
+      const top = before.get(li.dataset.order);
+      if (top == null) continue;
+      const dy = top - li.getBoundingClientRect().top;
+      if (Math.abs(dy) > 0.5 && li.animate) {
+        li.animate([{ transform: 'translateY(' + dy.toFixed(1) + 'px)' }, { transform: 'translateY(0)' }],
+          { duration: FEED_SLIDE_MS, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+      }
+    }
+    // Если строку с фокусом всё же пришлось переставить — возвращаем фокус на ту же оплату.
     const again = focused && [...list.querySelectorAll('.feed-open')].find((item) => item.dataset.order === focused);
-    if (again) again.focus({ preventScroll: true });
+    if (again && document.activeElement !== again) again.focus({ preventScroll: true });
     // Каждая новая оплата — комета к глобусу (сначала ранние, чтобы порядок совпал с лентой).
     // После открытия страницы новые оплаты показывает catchUp — все разом, а не только те, что уместились в ленту.
     if (seen && !document.hidden && !quiet) {
