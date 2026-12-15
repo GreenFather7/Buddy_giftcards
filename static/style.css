@@ -756,12 +756,14 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   position: absolute; left: 0; right: 430px; bottom: 26px; transform: none; z-index: 2;
   display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 22px clamp(28px, 3.5vw, 64px);
 }
-.wall .wall-tiles { display: flex; gap: clamp(26px, 3vw, 56px); }
-.wall .wt { background: none; border: 0; box-shadow: none; padding: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
-.wall .wt dd { order: 1; font-size: 26px; font-weight: 300; letter-spacing: -.01em; }
-.wall .wt .wt-note { order: 2; display: none; }
-.wall .wt .wt-note.new { display: block; padding: 0; color: #ffbd6e; font-size: 12.5px; font-weight: 500; }
-.wall .wt dt { order: 3; font-size: 10px; font-weight: 500; letter-spacing: .26em; text-transform: uppercase; color: rgba(255, 255, 255, .42); }
+.wall .wall-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, auto)); align-items: start; gap: 0 clamp(30px, 3.4vw, 60px); }
+/* три ровные колонки: числа на одной линии, под ними подписи на одной линии, «из них новых» — третьей строкой */
+.wall .wt, .wall .wt.wide, .wall .wt.row { grid-column: auto; background: none; border: 0; box-shadow: none; padding: 0;
+  display: flex; flex-direction: column; justify-content: flex-start; align-items: flex-start; gap: 4px; min-width: 0; }
+.wall .wt dd { order: 1; font-size: 26px; font-weight: 300; line-height: 1.1; letter-spacing: -.01em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wall .wt dt { order: 2; font-size: 10px; font-weight: 500; line-height: 1.3; letter-spacing: .24em; text-transform: uppercase; color: rgba(255, 255, 255, .42); white-space: nowrap; }
+.wall .wt .wt-note { order: 3; display: none; }
+.wall .wt .wt-note.new { display: block; padding: 0; color: #ffbd6e; font-size: 12.5px; font-weight: 500; line-height: 1.3; white-space: nowrap; }
 .wall .wt:not(:has(#dayOrders, #dayProfit, #dayBuyers)), .wall .wall-total { display: none; }
 .wall .pace { flex: 1 1 260px; max-width: 440px; background: none; border: 0; box-shadow: none; padding: 0; }
 .wall .pace-head h3 { font-size: 10px; font-weight: 500; letter-spacing: .26em; text-transform: uppercase; color: rgba(255, 255, 255, .42); }
@@ -837,7 +839,7 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
     position: relative; left: auto; right: auto; bottom: auto; order: 3; width: min(560px, 100%); margin: 2vh auto 0;
     flex-direction: column; align-items: stretch; gap: 22px;
   }
-  .wall .wall-tiles { justify-content: space-around; gap: 12px; }
+  .wall .wall-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 8px; }
   .wall .wt { align-items: center; text-align: center; }
   .wall .pace { flex: none; max-width: none; }
   .wall .feed { position: relative; right: auto; top: auto; bottom: auto; order: 4; width: min(560px, 100%); margin: 3vh auto 4vh;
