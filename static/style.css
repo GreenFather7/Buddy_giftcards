@@ -109,6 +109,21 @@ button { cursor: pointer; }
 .sync.err { color: var(--bad-text); border-color: rgba(251, 113, 133, .6); }
 @keyframes ping { to { transform: scale(3.4); opacity: 0; } }
 .clock { flex: none; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+/* звук оплат: динамик с волнами — включён, с крестиком — выключен, мигает — ждёт касания страницы */
+.sound-btn {
+  flex: none; width: 34px; height: 34px; display: grid; place-items: center; padding: 0; border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, .28); background: none; color: var(--text); cursor: pointer;
+  transition: border-color .2s, background .2s, color .2s;
+}
+.sound-btn:hover { border-color: rgba(255, 255, 255, .6); background: rgba(255, 255, 255, .06); }
+.sound-btn:focus-visible { outline: 2px solid var(--amber-hi); outline-offset: 2px; }
+.sound-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sound-btn .spk { fill: currentColor; }
+.sound-btn[aria-pressed="true"] { color: var(--amber-hi); border-color: rgba(247, 169, 40, .55); }
+.sound-btn[aria-pressed="true"] .mute, .sound-btn[aria-pressed="false"] .wave { display: none; }
+.sound-btn[aria-pressed="false"] { color: var(--text-2); }
+.sound-btn.locked { animation: nudge 1.6s ease-in-out infinite; }
+@keyframes nudge { 50% { box-shadow: 0 0 0 5px rgba(247, 169, 40, .18); } }
 
 /* ── живой экран: счётчик дня поверх глобуса, слева плитки, справа лента ── */
 .wall {
@@ -559,6 +574,8 @@ button.brow[aria-pressed="true"] { background: var(--series-soft); }
   .brand { font-size: 19px; }
   .top-right { gap: 10px; }
   .sync { font-size: 12px; padding: 3px 10px 3px 9px; }
+  .top-right { gap: 10px; }
+  .sound-btn { width: 30px; height: 30px; }
   .clock { font-size: 14px; }
 
   .wall { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "globe" "side" "feed"; gap: 12px; }
@@ -612,6 +629,9 @@ button.brow[aria-pressed="true"] { background: var(--series-soft); }
 @media (max-width: 360px) {
   .tabbar button { font-size: 10px; letter-spacing: -.02em; }
   .ai-tiles { grid-template-columns: minmax(0, 1fr); }
+  .top-right { gap: 7px; }                                   /* кнопка звука, «Онлайн» и часы помещаются в 320 точек */
+  .clock { font-size: 13px; }
+  .brand { font-size: 19px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

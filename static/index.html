@@ -46,6 +46,9 @@
   <header class="top">
     <div class="brand"><img src="icons/icon.svg" alt="" width="28" height="28">Buddy</div>
     <div class="top-right">
+      <button class="sound-btn" id="soundBtn" type="button" aria-pressed="true" aria-label="Выключить звук оплат">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="wave" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="mute" d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
+      </button>
       <div class="sync" id="sync" aria-live="polite"><span class="dot"></span><span id="syncText">подключаюсь…</span></div>
       <time class="clock" id="clock" aria-label="Время бота">--:--:--</time>
     </div>
@@ -226,6 +229,7 @@
 <script src="replay.js"></script>
 <script src="logos.js"></script>
 <script src="ai.js"></script>
+<script src="sound.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

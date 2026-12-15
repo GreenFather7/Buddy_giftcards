@@ -403,6 +403,7 @@
   const Replay = window.BuddyReplay;                         // «звездопад за день» — в replay.js
   const Logos = window.BuddyLogos;                           // логотипы товаров — в logos.js
   const AI = window.BuddyAI;                                 // раздел smartAIbot — в ai.js
+  const Sound = window.BuddySound;                           // звон монет и щелчки счётчика — в sound.js
   const AI_EVERY_MS = 60000;                                 // отчёт smartAIbot сервер обновляет раз в 5 минут
   const HEAT_SECONDS = 60;                                   // сколько остывает свежая строка (как --heat-time в style.css)
   const HEAT_HOT_SECONDS = 20;                               // первые секунды строка горит в полную силу
@@ -1251,7 +1252,8 @@
   });
   if (history.state) history.replaceState(null, '');   // страницу перезагрузили с открытой карточкой
 
-  Wall.mount({ space: $('space'), slot: $('globeSlot'), party: $('party'), milestone: $('milestone') });
+  Sound.mount($('soundBtn'));
+  Wall.mount({ space: $('space'), slot: $('globeSlot'), party: $('party'), milestone: $('milestone'), sound: Sound });
   Replay.mount({
     button: $('replayBtn'), icon: $('replayIco'), text: $('replayText'), label: $('heroLabel'), sub: $('today'), hero: $('heroNum'),
     status: $('replayStatus'), load: () => get('replay'), shoot: Wall.shoot, odometer: Wall.odometer,

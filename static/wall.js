@@ -51,7 +51,7 @@
   const ODO_DELAY_MS = 45;           // каждый следующий разряд счётчика трогается чуть позже
 
   const W = {
-    space: null, ctx: null, slot: null, grip: null, party: null, pctx: null, milestone: null,
+    space: null, ctx: null, slot: null, grip: null, party: null, pctx: null, milestone: null, sound: null,
     w: 0, h: 0, cx: 0, cy: 0, r: 0, font: 'sans-serif',
     dots: null, stars: [], comets: [], hits: [], pending: 0,
     raf: 0, lastFrame: 0,
@@ -277,7 +277,9 @@
   // ---------- кадры ----------
   function step(now) {
     for (const comet of W.comets) {
-      if (now - comet.at >= COMET_MS) W.hits.push({ dot: comet.dot, at: now, text: comet.text });
+      if (now - comet.at < COMET_MS) continue;
+      W.hits.push({ dot: comet.dot, at: now, text: comet.text });
+      if (W.sound) W.sound.coin(comet.text);                 // комета долетела — звенит монета
     }
     W.comets = W.comets.filter((comet) => now - comet.at < COMET_MS);
     W.hits = W.hits.filter((hit) => now - hit.at < HIT_GLOW_MS).slice(-HITS_MAX);
@@ -475,6 +477,7 @@
       W.milestoneTimer = setTimeout(() => { box.hidden = true; }, MILESTONE_FADE_MS);
     }, MILESTONE_MS);
     if (!reduceMotion.matches) startParty();
+    if (W.sound) W.sound.fanfare();
   }
 
   // ---------- большой счётчик: каждая цифра — барабан, который прокручивается до нужной ----------
@@ -502,10 +505,12 @@
     node.setAttribute('aria-label', money(value));
     let odo = ODO.get(node);
     if (!odo) {
-      odo = { cells: [], cur: span('odo-cur', '₽') };
+      odo = { cells: [], cur: span('odo-cur', '₽'), value: null };
       node.replaceChildren(odo.cur);
       ODO.set(node, odo);
     }
+    if (W.sound && odo.value != null && Math.round(value) > Math.round(odo.value)) W.sound.roll();   // барабаны провернулись вверх
+    odo.value = value;
     const cells = odo.cells;
     chars.forEach((ch, i) => {
       const digit = ch >= '0' && ch <= '9';
@@ -590,9 +595,11 @@
   }
 
   // ---------- запуск ----------
-  /** @param {{space: HTMLCanvasElement, slot: HTMLElement, party: HTMLCanvasElement, milestone: HTMLElement}} nodes */
+  /** @param {{space: HTMLCanvasElement, slot: HTMLElement, party: HTMLCanvasElement, milestone: HTMLElement,
+   *           sound: ?{coin: function(string), roll: function(), fanfare: function()}}} nodes */
   function mount(nodes) {
     W.space = nodes.space; W.slot = nodes.slot; W.party = nodes.party; W.milestone = nodes.milestone;
+    W.sound = nodes.sound || null;
     W.ctx = W.space.getContext('2d');
     W.pctx = W.party.getContext('2d');
     if (!W.ctx || !W.pctx) { W.ctx = null; return; }        // без canvas остаётся экран без глобуса
