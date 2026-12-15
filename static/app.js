@@ -473,9 +473,13 @@
   function setRowTime(li, o, nowMs) {
     const when = o.seen || o.ts, age = Math.max(0, (nowMs - ts(when).getTime()) / 1000);
     const item = li.firstElementChild;
-    li.querySelector('.ago').textContent = agoText(age, when);
-    if (age < HEAT_SECONDS) {
-      item.dataset.heat = age < HEAT_HOT_SECONDS ? 'hot' : 'warm';
+    const ago = li.agoNode || (li.agoNode = li.querySelector('.ago'));
+    const text = agoText(age, when);
+    if (ago.textContent !== text) ago.textContent = text;   // пишем в документ, только когда текст сменился
+    const heat = age < HEAT_SECONDS ? (age < HEAT_HOT_SECONDS ? 'hot' : 'warm') : '';
+    if ((item.dataset.heat || '') === heat) return;
+    if (heat) {
+      item.dataset.heat = heat;
       item.style.setProperty('--age', String(Math.round(age)));
     } else {
       delete item.dataset.heat;
@@ -515,6 +519,7 @@
   const rowSig = (o) => JSON.stringify([o.rub, o.profit, o.state, o.title, o.qty, o.product, o.first, o.self,
     o.who ? [o.who.name, o.who.username] : null]);
   const FEED_SLIDE_MS = 520;
+  const FEED_SLIDE_ROWS = 16;                                // плавно сдвигаем только верхние строки — их и видно
 
   // ---------- в приложении (лента столбиком) она листается до всех оплат за сегодня ----------
   // Живой экран присылает последние 30 оплат; остальные сегодняшние подгружаются страницами, когда долистали до конца.
@@ -571,7 +576,9 @@
     // Где стояли строки до обновления — чтобы сдвинуть их на новое место плавно, а не скачком.
     const before = new Map();
     if (!reduceMotion.matches) {
-      for (const [id, node] of feedNodes) if (node.li.isConnected) before.set(id, node.li.getBoundingClientRect().top);
+      for (const li of [...list.children].slice(0, FEED_SLIDE_ROWS)) {
+        if (li.dataset.order) before.set(li.dataset.order, li.getBoundingClientRect().top);
+      }
     }
     const keep = new Set();
     const items = rows.map((o) => {
@@ -593,7 +600,7 @@
     items.forEach((li, i) => { if (list.children[i] !== li) list.insertBefore(li, list.children[i] || null); });
     while (list.children.length > items.length) list.lastElementChild.remove();
     // Сдвинувшиеся строки (новая оплата сверху толкнула их вниз) доезжают до нового места плавно.
-    for (const li of items) {
+    for (const li of items.slice(0, FEED_SLIDE_ROWS)) {
       const top = before.get(li.dataset.order);
       if (top == null) continue;
       const dy = top - li.getBoundingClientRect().top;

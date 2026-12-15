@@ -42,6 +42,7 @@
       const img = document.createElement('img');
       img.alt = '';
       img.decoding = 'async';
+      img.loading = 'lazy';                                    // фото в дальних строках — когда до них долистали
       img.src = 'api/avatar?id=' + encodeURIComponent(key);
       img.addEventListener('load', () => img.classList.add('ok'));       // фото проявляется плавно поверх буквы
       img.addEventListener('error', () => { noPhoto.add(key); img.remove(); });

@@ -775,6 +775,8 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   -webkit-mask-image: linear-gradient(#000 86%, transparent); mask-image: linear-gradient(#000 86%, transparent);
 }
 .wall .feed-list { overflow: visible; gap: 4px; }
+/* строки за краем экрана браузер не рисует, пока до них не долистали; ширину держим по ленте, иначе страница уезжает вбок */
+.wall .feed-list > li { content-visibility: auto; contain-intrinsic-size: auto 78px; min-width: 0; max-width: 100%; }
 .wall .feed-item { grid-template-columns: 52px minmax(0, 1fr) auto; column-gap: 16px; height: 78px; padding: 0; background: none; color: var(--text); }
 .wall .feed-item:hover { background: none; }
 .wall .feed-item:hover .feed-title { text-decoration: underline; text-decoration-color: rgba(255, 255, 255, .3); text-underline-offset: 3px; }
@@ -826,16 +828,19 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   box-shadow: 0 0 22px 3px rgba(255, 130, 40, .5), 0 0 60px 8px rgba(255, 130, 40, .16);
   opacity: .75;
 }
-.glow-line.flash { animation: glow-flash 1.4s ease-out; }
-@keyframes glow-flash {
-  0% { opacity: 1; filter: brightness(1.9); box-shadow: 0 0 30px 6px rgba(255, 150, 50, .9), 0 0 90px 18px rgba(255, 130, 40, .35); }
-  100% { opacity: .75; filter: none; }
+/* вспышка — яркий слой поверх, меняется только его прозрачность (видеокарта, без перерисовки тени) */
+.glow-line::after {
+  content: ""; position: absolute; inset: -1px 0; border-radius: 2px; opacity: 0; will-change: opacity;
+  background: linear-gradient(90deg, transparent, #ffb46a 15%, #fff1d6 50%, #ffb46a 85%, transparent);
+  box-shadow: 0 0 30px 6px rgba(255, 150, 50, .9), 0 0 90px 18px rgba(255, 130, 40, .35);
 }
+.glow-line.flash::after { animation: glow-flash 1.4s ease-out; }
+@keyframes glow-flash { 0% { opacity: 1; } 100% { opacity: 0; } }
 
 /* узкий ноутбук, планшет и телефон: всё в столбик — число, глобус, цифры дня, «Темп», весь список оплат */
 @media (max-width: 1279px) {
   .wall { display: flex; flex-direction: column; min-height: 0; }
-  .wall-space { bottom: 0; height: 100%; }
+  .wall-space { bottom: auto; height: 100vh; }               /* холст звёзд — только первый экран, не вся длинная лента */
   .wall-head { position: relative; top: 0; order: 1; text-align: center; padding-top: 4vh; }
   .wall-sub { justify-content: center; margin: 0 auto; }
   .hero-num { justify-content: center; }
@@ -858,7 +863,7 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   .wall .wt dd { font-size: 22px; }
   .wall .wt dt { font-size: 9px; letter-spacing: .18em; padding-left: .18em; }
   .tabbar button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }  /* меню — только значки */
-  .tabbar { padding-top: 10px; background: rgba(6, 5, 5, .94); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+  .tabbar { padding-top: 10px; background: rgba(6, 5, 5, .97); -webkit-backdrop-filter: none; backdrop-filter: none; }
   .tabbar svg { stroke-width: 1.6; }
   .glow-line { position: fixed; left: 16%; right: 16%; bottom: 0; z-index: 60; }   /* у самого края, под меню */
 }

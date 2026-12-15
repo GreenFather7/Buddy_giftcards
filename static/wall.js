@@ -38,6 +38,7 @@
   const HIT_MIN_DEPTH = 0.5;         // комета падает ближе к центру видимой стороны
   const HITS_MAX = 160;              // при потоке комет (повтор дня) старые вспышки гаснут раньше
   const STAR_COUNT = 46;
+  const GLOW_SPRITE = 64;            // свечение рисуем один раз в маленькую картинку и потом только ставим её
   const COIN_COUNT = 90;
   const COIN_SPRITE = 64;
   const COIN_GRAVITY = 240;          // пикселей в секунду за секунду
@@ -61,6 +62,7 @@
     // Взгляд на глобус: yaw — поворот в момент since, tilt — наклон, push — скорость броска рукой.
     view: { yaw: -START_LON * RAD, tilt: VIEW_TILT, since: performance.now(), push: 0 }, grab: null,
     coins: [], coinSprite: null, partyRaf: 0, partyEnd: 0, milestoneTimer: 0, marks: null,
+    onScreen: true, watched: false, hitGlow: null, cometGlow: null,
   };
 
   // ---------- суша ----------
@@ -144,7 +146,11 @@
 
   function measure() {
     if (!W.space) return;
-    const box = W.space.getBoundingClientRect(), slot = W.slot.getBoundingClientRect();
+    // В столбик холст — первый экран (style.css); если шар ниже (низкий экран, телефон боком), холст тянем до низа шара.
+    const slot = W.slot.getBoundingClientRect();
+    const want = Math.ceil(slot.bottom - W.space.getBoundingClientRect().top + slot.height * 0.25) + 'px';
+    if (W.space.style.minHeight !== want) W.space.style.minHeight = want;
+    const box = W.space.getBoundingClientRect();
     const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
     W.w = box.width; W.h = box.height;
     W.space.width = Math.round(box.width * ratio);
@@ -209,20 +215,29 @@
     ctx.globalAlpha = 1;
   }
 
+  function glowSprite(stops) {
+    const canvas = document.createElement('canvas'), half = GLOW_SPRITE / 2;
+    canvas.width = canvas.height = GLOW_SPRITE;
+    const ctx = canvas.getContext('2d');
+    const g = ctx.createRadialGradient(half, half, 0, half, half, half);
+    stops.forEach(([at, color]) => g.addColorStop(at, color));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, GLOW_SPRITE, GLOW_SPRITE);
+    return canvas;
+  }
+
   function drawHits(ctx, now, angle) {
-    const { r } = W;
+    const { r } = W, glow = r * 0.085;
+    if (!W.hitGlow) W.hitGlow = glowSprite([[0, 'rgba(255, 246, 228, 1)'], [0.35, 'rgba(247, 169, 40, .5)'], [1, 'rgba(247, 169, 40, 0)']]);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
+    ctx.font = '700 ' + Math.max(14, Math.round(r * 0.058)) + 'px ' + W.font;
     for (const hit of W.hits) {
       const age = now - hit.at, p = project(hit.dot, angle);
       if (p.depth <= 0.02 || age < 0 || age >= HIT_GLOW_MS) continue;
-      const fade = Math.pow(1 - age / HIT_GLOW_MS, 1.4), glow = r * 0.085;
-      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glow);
-      g.addColorStop(0, 'rgba(255, 246, 228, ' + fade + ')');
-      g.addColorStop(0.35, 'rgba(247, 169, 40, ' + fade * 0.5 + ')');
-      g.addColorStop(1, 'rgba(247, 169, 40, 0)');
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(p.x, p.y, glow, 0, TAU); ctx.fill();
+      ctx.globalAlpha = Math.pow(1 - age / HIT_GLOW_MS, 1.4);
+      ctx.drawImage(W.hitGlow, p.x - glow, p.y - glow, glow * 2, glow * 2);
+      ctx.globalAlpha = 1;
       if (age < HIT_RING_MS) {
         const k = age / HIT_RING_MS;
         ctx.strokeStyle = 'rgba(255, 255, 255, ' + (1 - k) * 0.85 + ')';
@@ -232,7 +247,6 @@
       if (age < HIT_LABEL_MS && hit.text) {
         const k = age / HIT_LABEL_MS;
         ctx.globalAlpha = k < HIT_LABEL_IN ? k / HIT_LABEL_IN : k < HIT_LABEL_HOLD ? 1 : (1 - k) / (1 - HIT_LABEL_HOLD);
-        ctx.font = '700 ' + Math.max(14, Math.round(r * 0.058)) + 'px ' + W.font;
         ctx.lineWidth = 4;
         ctx.strokeStyle = 'rgba(11, 10, 15, .85)';
         ctx.strokeText(hit.text, p.x, p.y - r * 0.05 - 26 * k);
@@ -244,6 +258,7 @@
   }
 
   function drawComets(ctx, now, angle) {
+    if (!W.cometGlow) W.cometGlow = glowSprite([[0, 'rgba(255, 255, 255, 1)'], [0.3, 'rgba(255, 236, 200, .55)'], [1, 'rgba(255, 236, 200, 0)']]);
     ctx.lineCap = 'round';
     for (const comet of W.comets) {
       const k = Math.min(1, Math.max(0, (now - comet.at) / COMET_MS)), e = Math.pow(k, 1.7);
@@ -256,12 +271,7 @@
       ctx.strokeStyle = trail;
       ctx.lineWidth = 1.6;
       ctx.beginPath(); ctx.moveTo(tail.x, tail.y); ctx.lineTo(head.x, head.y); ctx.stroke();
-      const glow = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, 8);
-      glow.addColorStop(0, 'rgba(255, 255, 255, 1)');
-      glow.addColorStop(0.3, 'rgba(255, 236, 200, .55)');
-      glow.addColorStop(1, 'rgba(255, 236, 200, 0)');
-      ctx.fillStyle = glow;
-      ctx.beginPath(); ctx.arc(head.x, head.y, 8, 0, TAU); ctx.fill();
+      ctx.drawImage(W.cometGlow, head.x - 8, head.y - 8, 16, 16);
     }
   }
 
@@ -296,7 +306,8 @@
     if (busy || now - W.lastFrame >= IDLE_FRAME_MS) {
       W.lastFrame = now;
       step(now);
-      if (W.space.offsetParent !== null) draw(now);      // раздел скрыт (другая вкладка на телефоне) — не рисуем
+      // Глобус за краем экрана (листают ленту) или раздел скрыт — не рисуем; кометы всё равно долетают и звенят.
+      if (W.watched ? W.onScreen : W.space.offsetParent !== null) draw(now);
     }
   }
   function run() {
@@ -628,6 +639,13 @@
     }));
     measure();
     listenDrag();
+    if ('IntersectionObserver' in window) {
+      W.watched = true;
+      new IntersectionObserver((entries) => {
+        W.onScreen = entries[entries.length - 1].isIntersecting;
+        if (W.onScreen) draw(performance.now());               // вернулись к глобусу — сразу свежий кадр
+      }).observe(W.space);
+    }
     if ('ResizeObserver' in window) {
       const watch = new ResizeObserver(measure);
       watch.observe(W.space);
