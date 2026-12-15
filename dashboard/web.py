@@ -169,6 +169,26 @@ class Cache:
             self._data[key] = (version, time.time(), body)
 
 
+SLOW_DAYS = 31        # периоды длиннее месяца…
+SLOW_EVERY = 300      # …пересчитываются не чаще раза в столько секунд
+
+
+def cache_version(path, q, version):
+    """С какой версией данных хранить ответ.
+
+    За длинный период новая оплата почти ничего не меняет, а считать долго (люди, смотревшие цену, за год —
+    секунды). Такие ответы обновляются раз в несколько минут, а не на каждую оплату.
+    """
+    if path in ("/api/overview", "/api/breakdown") and q.get("from") and q.get("to"):
+        try:
+            span = queries.parse_ts(q["to"]) - queries.parse_ts(q["from"])
+        except (ValueError, TypeError):
+            return version
+        if span.days > SLOW_DAYS:
+            return "slow-%d" % (time.time() // SLOW_EVERY)
+    return version
+
+
 def make_handler(config, store, syncer):
     cache = Cache()
     # Партнёры есть только при пароле: без него страница и так открыта (только с самого сервера).
@@ -528,7 +548,7 @@ def make_handler(config, store, syncer):
                 # Живой экран и повтор дня зависят от текущей минуты; у пропущенных оплат отметка у каждого
                 # устройства своя — такие ответы не копим, чтобы не вытеснять из памяти остальные.
                 ttl = 4 if path in ("/api/live", "/api/replay") else 0 if path in ("/api/missed", "/api/ai") else 300
-                version = data_version()
+                version = cache_version(path, q, data_version())
                 body = cache.get(key, version, ttl) if ttl else None
                 if body is None:
                     try:

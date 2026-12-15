@@ -175,7 +175,8 @@ class RulesTest(unittest.TestCase):
         # цифры дня для плиток живого экрана — те же правила, что и в разделе «График»
         day = live["day"]
         self.assertEqual((day["orders"], day["avg"], day["profit"], day["buyers"]), (2, 200, 40, 2))
-        self.assertEqual((day["attempts"], day["attempts_paid"], day["conv"]), (4, 3, 0.75))
+        self.assertEqual((day["attempts"], day["attempts_paid"], day["conv_attempts"]), (4, 3, 0.75))
+        self.assertEqual((day["people_paid"], day["conv"]), (day["people"], 1.0))     # по людям: каждый смотревший купил
         self.assertEqual(day["new_users"], 0)
 
 

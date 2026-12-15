@@ -109,8 +109,12 @@
     orders: { label: 'Оплаты', full: int, axis: axisText, whole: true },
     buyers: { label: 'Покупатели', full: int, axis: axisText, whole: true },
     new_users: { label: 'Новые пользователи', full: int, axis: axisText, whole: true },
-    conv: { label: 'Конверсия в оплату', full: (v) => pct(v / 100), axis: (v) => NF1.format(v) + '%', percent: true },
+    // Конверсия — по людям: из тех, кто смотрел цену (открывал экран оплаты), сколько купили.
+    conv: { label: 'Купили из смотревших', full: (v) => pct(v / 100), axis: (v) => NF1.format(v) + '%', percent: true },
+    left: { label: 'Смотрели и ушли', full: int, axis: axisText, whole: true },
   };
+  // Для «ушли» рост — плохо: стрелка вверх красная, вниз — зелёная.
+  const worseUp = (d) => (d && d.dir !== 'flat' ? { ...d, dir: d.dir === 'up' ? 'down' : 'up' } : d);
 
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const S = {
@@ -419,7 +423,7 @@
     $('dayBuyers').textContent = int(day.buyers);
     $('dayBuyersNew').textContent = day.new_buyers == null ? '' : 'из них новых ' + int(day.new_buyers);
     $('dayUsers').textContent = day.new_users == null ? '—' : int(day.new_users);
-    $('dayConv').textContent = day.attempts ? pct(day.conv) : '—';
+    $('dayConv').textContent = day.conv != null ? pct(day.conv) : '—';
   }
 
   function renderHero(live) {
@@ -596,6 +600,15 @@
       s('path', { class: 'spark-line', d: line, pathLength: '1', 'vector-effect': 'non-scaling-stroke' }));
   }
 
+  /** Подпись конверсии: сколько человек купили из смотревших и та же цифра по попыткам (экранам оплаты). */
+  function convNote(k) {
+    if (k.people != null) {
+      return int(k.people_paid) + ' из ' + int(k.people) + ' ' + plural(k.people, 'человека', 'человек', 'человек')
+        + (k.conv_attempts != null ? ' · по попыткам ' + pct(k.conv_attempts) : '');
+    }
+    return k.attempts ? int(k.attempts_paid) + ' из ' + int(k.attempts) + ' попыток' : 'нет данных';
+  }
+
   function renderTiles() {
     const k = S.ov.kpi, p = S.ov.prev || {};
     const tiles = [
@@ -606,8 +619,9 @@
       ['new_users', k.new_users, int, delta(k.new_users, p.new_users),
         k.new_users == null ? (S.filter ? 'не зависит от фильтра' : 'нет данных за этот период')
           : (S.filter && S.filter.dim === 'bot' ? 'пришли в этого бота' : 'сумма по всем ботам')],
-      ['conv', k.conv, pct, delta(k.conv, p.conv, 'pp'),
-        k.attempts ? int(k.attempts_paid) + ' из ' + int(k.attempts) + ' попыток' : 'нет данных'],
+      ['conv', k.conv, pct, delta(k.conv, p.conv, 'pp'), convNote(k)],
+      ['left', k.left, int, worseUp(delta(k.left, p.left)),
+        k.left == null ? 'нет данных' : 'одну цену — ' + int(k.left_one) + ' · несколько — ' + int(k.left - k.left_one)],
     ];
     const pd = period();
     const tilesKey = [pd.from, pd.to, S.filter && S.filter.dim + S.filter.val].join('|');
@@ -691,7 +705,7 @@
 
     if (S.view === 'table') {
       const cols = [['rub', 'Выручка', rub], ['profit', 'Прибыль', rub], ['orders', 'Оплаты', int], ['buyers', 'Покупатели', int],
-        ['new_users', 'Новые пользователи', int], ['conv', 'Конверсия', (v) => pct(v)]];
+        ['new_users', 'Новые пользователи', int], ['conv', 'Купили из смотревших', (v) => pct(v)], ['left', 'Смотрели и ушли', int]];
       table.replaceChildren(h('table', {},
         h('thead', {}, h('tr', {}, h('th', { text: 'Период' }), cols.map((c) => h('th', { text: c[1] })))),
         h('tbody', {}, rows.slice().reverse().map((b) => h('tr', {

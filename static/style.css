@@ -358,7 +358,8 @@ button { cursor: pointer; }
 .chip i { font-style: normal; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, .14); font-size: 12px; }
 
 /* плитки */
-.tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1280px) { .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }   /* 7 плиток: 4 + 3 */
 .tile {
   position: relative; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-tile); padding: 14px 16px 12px;
   display: grid; gap: 4px; align-content: start; box-shadow: var(--shadow); min-width: 0;
@@ -601,7 +602,7 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   .globe-slot { grid-area: globe; height: min(58vw, 460px); margin: -34px 0 0; }
   .feed { contain: none; }
   .feed-list { flex: none; overflow: visible; }
-  .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .brow { grid-template-columns: minmax(110px, 1.2fr) minmax(70px, 1fr) 100px 56px 110px minmax(140px, 1fr); }
   .brow .opt { display: none; }
 }
@@ -672,6 +673,7 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   .seg button, .seg.small button { min-height: 40px; padding: 8px 6px; }
 
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .tiles .tile:last-child:nth-child(odd) { grid-column: 1 / -1; }      /* седьмая плитка — во всю ширину, без дыры */
   .ai-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .ai-quiet { grid-template-columns: minmax(0, 1fr); gap: 18px; }
   .ai-asof { text-align: left; }

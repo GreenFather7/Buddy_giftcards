@@ -127,7 +127,13 @@ CREATE TABLE IF NOT EXISTS attempts(
   PRIMARY KEY(day, bot, product, channel)) WITHOUT ROWID"""
 USER_DAYS_TABLE = """
 CREATE TABLE IF NOT EXISTS user_days(day TEXT, bot TEXT, n INTEGER, PRIMARY KEY(day, bot)) WITHOUT ROWID"""
-SCHEMA += ATTEMPTS_TABLE + ";" + USER_DAYS_TABLE + ";" + PEOPLE_SCHEMA   # ники и имена — для поиска покупателей
+# Кто смотрел цену: человек, день и сколько экранов оплаты открыл / оплатил. Отсюда конверсия по людям:
+# сравнивая суммы, человек открывает несколько экранов, а покупатель он один.
+LOOKERS_TABLE = """
+CREATE TABLE IF NOT EXISTS lookers(
+  day TEXT, bot TEXT, product TEXT, channel TEXT, user_id INTEGER, n INTEGER, paid INTEGER,
+  PRIMARY KEY(day, bot, product, channel, user_id)) WITHOUT ROWID"""
+SCHEMA += ATTEMPTS_TABLE + ";" + USER_DAYS_TABLE + ";" + LOOKERS_TABLE + ";" + PEOPLE_SCHEMA   # ники и имена — для поиска покупателей
 
 NOT_ADMIN = "user_id NOT IN (SELECT user_id FROM users WHERE is_admin=1)"
 
@@ -221,6 +227,28 @@ ON CONFLICT(day,bot,product,channel) DO UPDATE SET n=n+excluded.n, paid=paid+exc
 }
 
 
+# Те же экраны оплаты, что в ATTEMPTS_SQL, но по людям.
+LOOKERS_SQL = {
+    "invoices": """
+INSERT INTO lookers(day, bot, product, channel, user_id, n, paid)
+SELECT d, '{bot}', product, channel, user_id, COUNT(*), SUM(p) FROM (
+  SELECT substr(date,1,10) AS d, user_id, product, channel, MAX(paid>0) AS p
+  FROM {table}
+  WHERE promo=0 AND date IS NOT NULL AND {not_admin} {extra}
+  GROUP BY {screen}
+) WHERE true GROUP BY d, product, channel, user_id
+ON CONFLICT(day,bot,product,channel,user_id) DO UPDATE SET n=n+excluded.n, paid=paid+excluded.paid
+""",
+    "games": """
+INSERT INTO lookers(day, bot, product, channel, user_id, n, paid)
+SELECT substr(created,1,10), '{bot}', product, channel, user_id, COUNT(*), SUM(paid>0)
+FROM {table} WHERE created IS NOT NULL AND {not_admin} {extra}
+GROUP BY 1, 3, 4, 5
+ON CONFLICT(day,bot,product,channel,user_id) DO UPDATE SET n=n+excluded.n, paid=paid+excluded.paid
+""",
+}
+
+
 BUYERS_SQL = ("INSERT INTO buyers(user_id,first_ts,last_ts,n,rub,profit) "
               "SELECT user_id, MIN(ts), MAX(ts), COUNT(*), SUM(rub), COALESCE(SUM(profit),0) "
               "FROM orders WHERE state=1")
@@ -234,6 +262,11 @@ def orders_sql(feed, extra=""):
 def attempts_sql(feed, extra=""):
     return ATTEMPTS_SQL[feed.shape].format(bot=feed.bot, table=feed.table, not_admin=feed.not_admin,
                                            screen=feed.screen, extra=extra)
+
+
+def lookers_sql(feed, extra=""):
+    return LOOKERS_SQL[feed.shape].format(bot=feed.bot, table=feed.table, not_admin=feed.not_admin,
+                                          screen=feed.screen, extra=extra)
 
 
 def norm_ts(value):
@@ -630,9 +663,24 @@ class Store:
     def _attempts_for_day(self, day):
         nxt = day + " 99"
         self.db.execute("DELETE FROM attempts WHERE day=?", (day,))
+        self.db.execute("DELETE FROM lookers WHERE day=?", (day,))
         for feed in FEEDS:
             col = DATE_COL[feed.shape]
-            self.db.execute(attempts_sql(feed, "AND %s>=? AND %s<?" % (col, col)), (day, nxt))
+            between = "AND %s>=? AND %s<?" % (col, col)
+            self.db.execute(attempts_sql(feed, between), (day, nxt))
+            self.db.execute(lookers_sql(feed, between), (day, nxt))
+
+    @property
+    def lookers_ready(self):
+        return self.get_meta("lookers_ready") == "1"
+
+    def fill_lookers(self):
+        """Люди, смотревшие цену, за всю историю — один раз после обновления, дальше они пишутся вместе с попытками."""
+        self.db.execute("DELETE FROM lookers")
+        for feed in FEEDS:
+            self.db.execute(lookers_sql(feed))
+        self.set_meta("lookers_ready", "1")
+        self.db.commit()
 
     def recount_user_days(self, days, bot="stars"):
         for day in days:
@@ -678,8 +726,11 @@ class Store:
         db.execute("DELETE FROM buyers")
         db.execute(BUYERS_SQL + " GROUP BY user_id")
         db.execute("DELETE FROM attempts")
+        db.execute("DELETE FROM lookers")
         for feed in FEEDS:
             db.execute(attempts_sql(feed))
+            db.execute(lookers_sql(feed))
+        self.set_meta("lookers_ready", "1")
         for bot in BOTS:
             self._rebuild_user_days(bot)
         db.commit()
@@ -696,7 +747,9 @@ class Store:
         db.execute("DELETE FROM buyers WHERE user_id IN (SELECT user_id FROM orders WHERE bot=?)", (bot,))
         db.execute(BUYERS_SQL + " AND user_id IN (SELECT user_id FROM orders WHERE bot=?) GROUP BY user_id", (bot,))
         db.execute("DELETE FROM attempts WHERE bot=?", (bot,))
+        db.execute("DELETE FROM lookers WHERE bot=?", (bot,))
         for feed in feeds:
             db.execute(attempts_sql(feed))
+            db.execute(lookers_sql(feed))
         self._rebuild_user_days(bot)
         db.commit()

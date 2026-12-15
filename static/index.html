@@ -80,7 +80,7 @@
         <div class="wt wide"><dt>Прибыль сегодня</dt><dd id="dayProfit">—</dd><dd class="wt-note" id="dayProfitNote"></dd></div>
         <div class="wt wide"><dt>Покупателей сегодня</dt><dd id="dayBuyers">—</dd><dd class="wt-note new" id="dayBuyersNew"></dd></div>
         <div class="wt row"><dt>Новых пользователей</dt><dd id="dayUsers">—</dd></div>
-        <div class="wt row"><dt>Конверсия в оплату</dt><dd id="dayConv">—</dd></div>
+        <div class="wt row" title="Из тех, кто сегодня смотрел цену (открывал экран оплаты), сколько купили"><dt>Купили из смотревших</dt><dd id="dayConv">—</dd></div>
       </dl>
       <div class="pace">
         <div class="pace-head"><h3>Темп</h3><span id="paceNote"></span></div>
@@ -174,7 +174,8 @@
 
   <footer class="foot muted">
     Время — как в базе бота. Заказы админов, промокоды и тестовые платежи не считаются.
-    Попытка покупки — один экран оплаты (несколько счетов одного экрана считаются одной попыткой).
+    Конверсия — сколько людей из тех, кто смотрел цену (открывал экран оплаты), купили; человек считается
+    один раз за период. По попыткам — то же по экранам оплаты: кто сравнивал суммы, открыл несколько экранов.
     <button class="link" id="partnersBtn" type="button" hidden>Партнёры</button>
     <button class="link" id="logout" type="button" hidden>Выйти</button>
   </footer>

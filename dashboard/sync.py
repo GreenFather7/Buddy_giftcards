@@ -95,6 +95,10 @@ class Syncer(threading.Thread):
         pause = self.poll_seconds
         self._refresh_green()
         try:
+            if self.store.ready and not self.store.lookers_ready:
+                started = time.time()
+                self.store.fill_lookers()           # один раз после обновления: люди, смотревшие цену, за всю историю
+                log.info("люди, смотревшие цену, посчитаны за всю историю за %.1f с", time.time() - started)
             self._refresh_settings()
             if self.store.ready:
                 self._tick()

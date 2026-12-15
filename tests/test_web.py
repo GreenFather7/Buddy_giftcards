@@ -169,6 +169,17 @@ class LoginTest(WebTest):
             self.assertEqual(self.call("GET", path)[0], 404, path)
 
 
+class CacheVersionTest(unittest.TestCase):
+    def test_long_periods_are_recounted_by_time_not_on_every_payment(self):
+        month = {"from": "2026-06-01 00:00:00", "to": "2026-06-30 00:00:00"}
+        year = {"from": "2025-06-01 00:00:00", "to": "2026-06-01 00:00:00"}
+        self.assertEqual(web.cache_version("/api/overview", month, 7), 7)
+        self.assertEqual(web.cache_version("/api/overview", year, 7), web.cache_version("/api/overview", year, 8))
+        self.assertNotEqual(web.cache_version("/api/overview", year, 7), 7)
+        self.assertEqual(web.cache_version("/api/live", year, 7), 7)
+        self.assertEqual(web.cache_version("/api/breakdown", {"from": "вчера", "to": "сегодня"}, 7), 7)
+
+
 class OpenTest(WebTest):
     """Без пароля (доступ только с самого сервера) вход не спрашивается."""
     password = ""

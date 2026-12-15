@@ -119,7 +119,8 @@ class BotsTest(unittest.TestCase):
         # Assert
         self.assertEqual((k["orders"], k["rub"], k["profit"], k["buyers"]), (2, 540, 135, 2))
         self.assertEqual((k["bad_orders"], k["bad_rub"]), (1, 460))
-        self.assertEqual((k["attempts"], k["attempts_paid"], k["conv"]), (4, 3, 0.75))
+        self.assertEqual((k["attempts"], k["attempts_paid"], k["conv_attempts"]), (4, 3, 0.75))
+        self.assertEqual((k["people"], k["people_paid"], k["conv"]), (2, 2, 1.0))   # по людям: оба купили
         paid = [r for r in rows if r["state"] == 1]
         self.assertEqual({(r["id"], r["bot"], r["product"], r["qty"], r["method"]) for r in paid},
                          {("G-1", "gram", "topup", 5, "TRIBUTE"), ("G-6", "gram", "topup", 1, "CRYPTOBOT")})

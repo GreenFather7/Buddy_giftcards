@@ -99,6 +99,34 @@ def _attempts(con, a, b, dim, val):
     return n, paid
 
 
+def _people_ready(con):
+    """Люди, смотревшие цену, уже посчитаны за всю историю (после обновления это делает синхронизация)."""
+    row = con.execute("SELECT value FROM meta WHERE key='lookers_ready'").fetchone()
+    return bool(row) and row[0] == "1"
+
+
+def _people(con, a, b, dim, val, key=None):
+    """Люди, смотревшие цену (открывали экран оплаты), по ключу key (столбик, товар…) или всего (ключ 0).
+
+    Человек считается один раз за период или столбик. Значение: (людей, купили, ушли после одной цены).
+    """
+    flt, params = _filter(dim, val)
+    d1, d2 = _attempt_days(a, b)
+    rows = con.execute(
+        "SELECT k, COUNT(*), COALESCE(SUM(p>0),0), COALESCE(SUM(p=0 AND n=1),0) FROM ("
+        "  SELECT %s AS k, user_id, SUM(n) AS n, SUM(paid) AS p FROM lookers"
+        "  WHERE day>=? AND day<=?%s GROUP BY k, user_id"
+        ") GROUP BY k" % (key or "0", flt), [d1, d2] + params)
+    return {row[0]: row[1:] for row in rows}
+
+
+def _people_conv(people, att):
+    """Конверсия по людям; пока люди не посчитаны — по попыткам, как раньше."""
+    if people is not None:
+        return _ratio(people[1], people[0]) if people[0] else None
+    return _ratio(att[1], att[0]) if (att and att[0]) else None
+
+
 def kpi(con, a, b, dim=None, val=None):
     """Главные цифры периода."""
     flt, params = _filter(dim, val)
@@ -126,6 +154,9 @@ def kpi(con, a, b, dim=None, val=None):
     else:
         new_users = _new_users(con, a, b, scope, starts)
     attempts, paid = _attempts(con, a, b, dim, val)
+    people = None
+    if attempts is not None and _people_ready(con):
+        people = _people(con, a, b, dim, val).get(0, (0, 0, 0))
     return {
         "orders": n, "rub": round(rub), "profit": round(profit), "buyers": buyers,
         "stars": stars, "avg": round(rub / n) if n else 0,
@@ -135,7 +166,11 @@ def kpi(con, a, b, dim=None, val=None):
         "new_buyers": new_buyers, "new_users": new_users,
         "users_from": reg_from if (reg_from and a < reg_from < b) else None,
         "attempts": attempts, "attempts_paid": paid,
-        "conv": _ratio(paid, attempts) if attempts else None,
+        # Конверсия — по людям: из смотревших цену сколько купили. По попыткам — для сравнения.
+        "conv": _people_conv(people, (attempts, paid)),
+        "conv_attempts": _ratio(paid, attempts) if attempts else None,
+        "people": people[0] if people else None, "people_paid": people[1] if people else None,
+        "left": people[0] - people[1] if people else None, "left_one": people[2] if people else None,
         "bad_orders": bad_n, "bad_rub": round(bad_rub),
     }
 
@@ -211,13 +246,16 @@ def series(con, a, b, grain, now, dim=None, val=None):
             "SELECT %s AS k, SUM(n) FROM user_days WHERE day>=? AND day<=? AND bot IN (%s) GROUP BY k"
             % (BUCKET_SQL[grain].format(c="day"), ",".join("?" * len(scope[0]))), (d1, d2) + tuple(scope[0])))
 
-    tries = {}
+    tries, people = {}, None
     can_conv = grain != "hour" and not (dim in ("method", "label") and val)
     if can_conv:
         d1, d2 = _attempt_days(a, b)
+        day_key = BUCKET_SQL[grain].format(c="day")
         tries = {row[0]: row[1:] for row in con.execute(
             "SELECT %s AS k, SUM(n), SUM(paid) FROM attempts WHERE day>=? AND day<=?%s GROUP BY k"
-            % (BUCKET_SQL[grain].format(c="day"), flt), [d1, d2] + params)}
+            % (day_key, flt), [d1, d2] + params)}
+        if _people_ready(con):
+            people = _people(con, a, b, dim, val, day_key)
 
     out = []
     cur = _floor(da, grain)
@@ -226,13 +264,16 @@ def series(con, a, b, grain, now, dim=None, val=None):
         key = _key(cur, grain)
         n, rub, profit, buyers = money.get(key, (0, 0, 0, 0))
         att = tries.get(key)
+        ppl = (people.get(key) or (0, 0, 0)) if people is not None else None
         out.append({
             "k": key,
             "from": fmt_ts(max(cur, da)), "to": fmt_ts(min(nxt, db_)),
             "orders": n, "rub": round(rub or 0), "profit": round(profit or 0), "buyers": buyers,
             "new_users": users.get(key, 0) if scope and fmt_ts(nxt) > reg_from else None,
-            "conv": _ratio(att[1], att[0]) if (att and att[0]) else None,
+            "conv": _people_conv(ppl, att),
             "attempts": att[0] if att else (0 if can_conv else None),
+            "people": ppl[0] if ppl else (0 if people is not None else None),
+            "left": ppl[0] - ppl[1] if ppl else (0 if people is not None else None),
             # Период ещё идёт: столбик неполный, сравнивать его с прошлым рано.
             "partial": cur <= dnow < nxt,
         })
@@ -279,12 +320,14 @@ def breakdown(con, by, a, b, now, dim=None, val=None, top=14):
     has_prev = bool(first) and (end - length) > parse_ts(first)
     prev = grouped(fmt_ts(da - length), fmt_ts(end - length)) if has_prev else {}
 
-    tries = {}
+    tries, people = {}, None
     if by in ("product", "channel", "bot") and not (dim in ("method", "label") and val):
         d1, d2 = _attempt_days(a, fmt_ts(end))
         tries = {row[0]: row[1:] for row in con.execute(
             "SELECT %s, SUM(n), SUM(paid) FROM attempts WHERE day>=? AND day<=?%s GROUP BY 1"
             % (by, flt), [d1, d2] + params)}
+        if _people_ready(con):
+            people = _people(con, a, fmt_ts(end), dim, val, by)
 
     keys = set(cur) | set(prev)
     rows = []
@@ -292,14 +335,16 @@ def breakdown(con, by, a, b, now, dim=None, val=None, top=14):
         n, rub, profit, buyers = cur.get(key, (0, 0, 0, 0))
         pn, prub, pprofit, _ = prev.get(key, (0, 0, 0, 0))
         att = tries.get(key)
+        ppl = people.get(key) if people is not None else None
         rows.append({
             "key": key, "orders": n, "rub": round(rub or 0), "profit": round(profit or 0),
             "buyers": buyers,
             "prev_rub": round(prub or 0) if has_prev else None,
             "prev_orders": pn if has_prev else None,
             "prev_profit": round(pprofit or 0) if has_prev else None,
-            "conv": _ratio(att[1], att[0]) if (att and att[0]) else None,
+            "conv": _people_conv(ppl, att) if people is None or ppl else None,
             "attempts": att[0] if att else None,
+            "people": ppl[0] if ppl else None,
         })
     rows.sort(key=lambda r: (-r["rub"], -(r["prev_rub"] or 0)))
     rest = rows[top:]
