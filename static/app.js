@@ -520,6 +520,7 @@
     o.who ? [o.who.name, o.who.username] : null]);
   const FEED_SLIDE_MS = 520;
   const FEED_SLIDE_ROWS = 16;                                // плавно сдвигаем только верхние строки — их и видно
+  let feedInView = true;                                     // верх ленты на экране (следит IntersectionObserver ниже)
 
   // ---------- в приложении (лента столбиком) она листается до всех оплат за сегодня ----------
   // Живой экран присылает последние 30 оплат; остальные сегодняшние подгружаются страницами, когда долистали до конца.
@@ -574,8 +575,9 @@
     if (!rows.length) { feedNodes.clear(); list.replaceChildren(h('li', { class: 'empty', text: 'Оплат пока нет' })); return; }
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.order : null;
     // Где стояли строки до обновления — чтобы сдвинуть их на новое место плавно, а не скачком.
+    // Ленту сейчас не видно (смотрят на глобус) — не меряем: замер пересчитывает всю длинную страницу ровно в момент кометы.
     const before = new Map();
-    if (!reduceMotion.matches) {
+    if (!reduceMotion.matches && feedInView) {
       for (const li of [...list.children].slice(0, FEED_SLIDE_ROWS)) {
         if (li.dataset.order) before.set(li.dataset.order, li.getBoundingClientRect().top);
       }
@@ -1410,6 +1412,9 @@
     tiles: $('aiTiles'), legend: $('aiLegend'), quiet: $('aiQuiet') });
   // Долистали ленту почти до конца — подгружаем следующие оплаты за сегодня.
   if ('IntersectionObserver' in window) {
+    // Полоска у самого низа (под нижним меню телефона) не в счёт — там строк всё равно не разглядеть.
+    new IntersectionObserver((entries) => { feedInView = entries[entries.length - 1].isIntersecting; },
+      { rootMargin: '0px 0px -100px 0px' }).observe($('feed'));
     new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) loadMoreToday(); },
       { rootMargin: '0px 0px ' + NEAR_END_PX + 'px 0px' }).observe($('feedMore'));
   }

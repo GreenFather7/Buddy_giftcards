@@ -40,6 +40,11 @@
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; background: var(--page); scrollbar-color: #4a4159 transparent; }
+/* Тянут страницу вниз за верхний край — там тот же чёрный, что у страницы (а не цвет, который телефон взял при установке). */
+body::before {
+  content: ""; position: fixed; left: 0; right: 0; top: -100vh; bottom: -100vh; z-index: -1;
+  background: var(--page); pointer-events: none;
+}
 body {
   margin: 0;
   min-height: 100dvh;
@@ -118,8 +123,12 @@ button { cursor: pointer; }
 .sound-btn[aria-pressed="true"] { color: var(--amber-hi); border-color: rgba(247, 169, 40, .55); }
 .sound-btn[aria-pressed="true"] .mute, .sound-btn[aria-pressed="false"] .wave { display: none; }
 .sound-btn[aria-pressed="false"] { color: var(--text-2); }
-.sound-btn.locked { animation: nudge 1.6s ease-in-out infinite; }
-@keyframes nudge { 50% { box-shadow: 0 0 0 5px rgba(247, 169, 40, .18); } }
+.sound-btn.locked { position: relative; }
+.sound-btn.locked::after {
+  content: ""; position: absolute; inset: -6.5px; border-radius: 50%; pointer-events: none;
+  box-shadow: 0 0 0 5px rgba(247, 169, 40, .18); opacity: 0; animation: nudge 1.6s ease-in-out infinite;
+}
+@keyframes nudge { 50% { opacity: 1; } }
 
 /* ── живой экран: счётчик дня поверх глобуса, слева плитки, справа лента ── */
 .wall {
@@ -133,7 +142,7 @@ button { cursor: pointer; }
   gap: 14px 22px;
   min-height: max(560px, calc(100dvh - 74px));
 }
-.wall-space { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; pointer-events: none; }
+.wall-space { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; pointer-events: none; will-change: transform; }
 /* шапка лежит поверх глобуса, но не мешает его крутить: нажатия проходят сквозь неё, кроме кнопки */
 .wall-head { grid-area: head; position: relative; z-index: 1; min-width: 0; padding-top: 4px; pointer-events: none; }
 .wall-label { font-size: 16px; font-weight: 600; opacity: .88; }
@@ -193,8 +202,7 @@ button { cursor: pointer; }
 .pace-area { fill: rgba(247, 169, 40, .16); }
 .pace-now { fill: none; stroke: #fff; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .pace-dot { fill: #fff; }
-.pace-halo { fill: var(--amber); transform-box: fill-box; transform-origin: center; animation: halo 2.2s ease-out infinite; }
-@keyframes halo { from { transform: scale(.55); opacity: .6; } to { transform: scale(1.7); opacity: 0; } }
+.pace-halo { fill: var(--amber); opacity: .22; }
 .wall-total { align-self: end; padding: 2px 2px 0; color: var(--text-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wall-total b { color: var(--text); font-weight: 700; }
 
@@ -218,9 +226,9 @@ button { cursor: pointer; }
 .feed-list { list-style: none; display: grid; gap: 6px; align-content: start; flex: 1 1 0; min-height: 0; overflow: hidden; }
 .feed-list li.fresh { animation: feed-in .75s var(--ease) both; }
 @keyframes feed-in {
-  0% { opacity: 0; transform: translateY(-18px) scale(.96); filter: blur(6px); }
-  60% { opacity: 1; filter: blur(0); }
-  100% { opacity: 1; transform: none; filter: none; }
+  0% { opacity: 0; transform: translateY(-18px) scale(.96); }
+  60% { opacity: 1; }
+  100% { opacity: 1; transform: none; }
 }
 .feed-list li.swap { animation: feed-swap .5s ease both; }
 .feed-list li.paged { animation: feed-swap .45s ease both; }
@@ -730,8 +738,7 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wall .globe-slot { position: absolute; left: 22%; right: 22%; top: 4%; bottom: 30%; margin: 0; }
 .wall .globe-slot::after {
   content: ""; position: absolute; left: 18%; right: 18%; bottom: -3%; height: 12%; z-index: -1; pointer-events: none;
-  background: radial-gradient(closest-side, rgba(255, 150, 60, .42), rgba(255, 120, 40, .12) 55%, transparent);
-  filter: blur(6px);
+  background: radial-gradient(closest-side, rgba(255, 150, 60, .4), rgba(255, 120, 40, .12) 55%, transparent);
 }
 
 .wall-head { position: absolute; left: 0; top: 9%; z-index: 2; padding: 0; }

@@ -62,7 +62,7 @@
     // Взгляд на глобус: yaw — поворот в момент since, tilt — наклон, push — скорость броска рукой.
     view: { yaw: -START_LON * RAD, tilt: VIEW_TILT, since: performance.now(), push: 0 }, grab: null,
     coins: [], coinSprite: null, partyRaf: 0, partyEnd: 0, milestoneTimer: 0, marks: null,
-    onScreen: true, watched: false, hitGlow: null, cometGlow: null,
+    onScreen: true, watched: false, hitGlow: null, cometGlow: null, back: null, ratio: 1,
   };
 
   // ---------- суша ----------
@@ -152,21 +152,37 @@
     if (W.space.style.minHeight !== want) W.space.style.minHeight = want;
     const box = W.space.getBoundingClientRect();
     const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
-    W.w = box.width; W.h = box.height;
+    W.w = box.width; W.h = box.height; W.ratio = ratio;
     W.space.width = Math.round(box.width * ratio);
     W.space.height = Math.round(box.height * ratio);
     W.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     W.cx = slot.left - box.left + slot.width / 2;
     W.cy = slot.top - box.top + slot.height / 2;
     W.r = Math.min(slot.width, slot.height) / 2 * GLOBE_FILL;
+    W.back = backdrop();
     if (W.grip) W.grip.style.setProperty('--grip', (2 * W.r).toFixed(1) + 'px');
     if (reduceMotion.matches) draw(performance.now());
   }
 
   // ---------- рисование ----------
+  // Шар с ореолом не меняется — рисуем его один раз в отдельную картинку, а в каждом кадре только кладём её целиком.
+  function backdrop() {
+    if (!W.w || !W.r) return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = W.space.width; canvas.height = W.space.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.setTransform(W.ratio, 0, 0, W.ratio, 0, 0);
+    drawSphere(ctx);
+    return canvas;
+  }
+
   function drawStars(ctx, now) {
     ctx.fillStyle = '#fff';
+    const inside = W.r * W.r;
     for (const star of W.stars) {
+      const dx = star.x * W.w - W.cx, dy = star.y * W.h - W.cy;
+      if (dx * dx + dy * dy < inside) continue;               // за шаром звезды не видно
       ctx.globalAlpha = reduceMotion.matches ? 0.18 : 0.08 + 0.24 * (0.5 + 0.5 * Math.sin(now / 1000 * star.speed + star.phase));
       ctx.beginPath();
       ctx.arc(star.x * W.w, star.y * W.h, star.size, 0, TAU);
@@ -226,12 +242,28 @@
     return canvas;
   }
 
-  function drawHits(ctx, now, angle) {
-    const { r } = W, glow = r * 0.085;
-    if (!W.hitGlow) W.hitGlow = glowSprite([[0, 'rgba(255, 246, 228, 1)'], [0.35, 'rgba(247, 169, 40, .5)'], [1, 'rgba(247, 169, 40, 0)']]);
+  // Подпись суммы рисуем один раз в маленькую картинку (обводка + текст) — в кадре её только ставим и гасим.
+  function labelSprite(text, size) {
+    const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d'), font = '700 ' + size + 'px ' + W.font;
+    ctx.font = font;
+    const pad = 4, w = Math.ceil(ctx.measureText(text).width) + pad * 2, h = Math.ceil(size * 1.5) + pad * 2, base = pad + Math.ceil(size * 1.1);
+    canvas.width = Math.ceil(w * W.ratio); canvas.height = Math.ceil(h * W.ratio);
+    ctx.setTransform(W.ratio, 0, 0, W.ratio, 0, 0);
+    ctx.font = font;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
-    ctx.font = '700 ' + Math.max(14, Math.round(r * 0.058)) + 'px ' + W.font;
+    ctx.lineWidth = 4;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(11, 10, 15, .85)';
+    ctx.strokeText(text, w / 2, base);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(text, w / 2, base);
+    return { canvas, w, h, base, size, ratio: W.ratio };
+  }
+
+  function drawHits(ctx, now, angle) {
+    const { r } = W, glow = r * 0.085, size = Math.max(14, Math.round(r * 0.058));
+    if (!W.hitGlow) W.hitGlow = glowSprite([[0, 'rgba(255, 246, 228, 1)'], [0.35, 'rgba(247, 169, 40, .5)'], [1, 'rgba(247, 169, 40, 0)']]);
     for (const hit of W.hits) {
       const age = now - hit.at, p = project(hit.dot, angle);
       if (p.depth <= 0.02 || age < 0 || age >= HIT_GLOW_MS) continue;
@@ -246,12 +278,10 @@
       }
       if (age < HIT_LABEL_MS && hit.text) {
         const k = age / HIT_LABEL_MS;
+        if (!hit.label || hit.label.size !== size || hit.label.ratio !== W.ratio) hit.label = labelSprite(hit.text, size);
+        const label = hit.label;
         ctx.globalAlpha = k < HIT_LABEL_IN ? k / HIT_LABEL_IN : k < HIT_LABEL_HOLD ? 1 : (1 - k) / (1 - HIT_LABEL_HOLD);
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = 'rgba(11, 10, 15, .85)';
-        ctx.strokeText(hit.text, p.x, p.y - r * 0.05 - 26 * k);
-        ctx.fillStyle = '#fff';
-        ctx.fillText(hit.text, p.x, p.y - r * 0.05 - 26 * k);
+        ctx.drawImage(label.canvas, p.x - label.w / 2, p.y - r * 0.05 - 26 * k - label.base, label.w, label.h);
         ctx.globalAlpha = 1;
       }
     }
@@ -279,9 +309,15 @@
     const ctx = W.ctx;
     if (!ctx || !W.w || !W.r) return;
     const angle = angleAt(now);
-    ctx.clearRect(0, 0, W.w, W.h);
+    if (W.back) {
+      ctx.globalCompositeOperation = 'copy';                  // одним проходом: стереть прошлый кадр и положить шар
+      ctx.drawImage(W.back, 0, 0, W.w, W.h);
+      ctx.globalCompositeOperation = 'source-over';
+    } else {
+      ctx.clearRect(0, 0, W.w, W.h);
+      drawSphere(ctx);
+    }
     drawStars(ctx, now);
-    drawSphere(ctx);
     if (W.dots) drawLand(ctx, angle);
     if (W.dots) drawHits(ctx, now, angle);
     if (W.dots) drawComets(ctx, now, angle);
