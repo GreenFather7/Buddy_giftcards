@@ -20,6 +20,9 @@
   const GLIDE_SECONDS = 1.2;         // за столько затухает бросок рукой
   const PUSH_LIMIT = 7;              // радиан в секунду: сильнее бросок глобус не разгоняет
   const PUSH_SAMPLE_MS = 90;         // скорость броска меряем по последним мгновениям движения
+  const TAP_PX = 8;                  // нажатие, а не поворот: сдвиг не больше стольких точек…
+  const TAP_MS = 350;                // …и отпустили не позже
+  const DOUBLE_TAP_MS = 280;         // столько ждём второго нажатия (двойное выравнивает наклон)
   const GLOBE_FILL = 0.94;           // глобус чуть меньше своего места: остаётся воздух по краям
   const IDLE_FRAME_MS = 1000 / 24;   // без комет хватает 24 кадров в секунду
   const MAX_PIXEL_RATIO = 2;
@@ -51,7 +54,7 @@
   const ODO_DELAY_MS = 45;           // каждый следующий разряд счётчика трогается чуть позже
 
   const W = {
-    space: null, ctx: null, slot: null, grip: null, party: null, pctx: null, milestone: null, sound: null,
+    space: null, ctx: null, slot: null, grip: null, party: null, pctx: null, milestone: null, sound: null, onTap: null, tapTimer: 0,
     w: 0, h: 0, cx: 0, cy: 0, r: 0, font: 'sans-serif',
     dots: null, stars: [], comets: [], hits: [], pending: 0,
     raf: 0, lastFrame: 0,
@@ -344,11 +347,20 @@
     if (reduceMotion.matches) draw(now); else run();
   }
 
+  // Нажатие (не поворот): палец почти не сдвинулся и сразу отпущен.
+  function tapped(start, end) {
+    return Math.hypot(end.x - start.x, end.y - start.y) <= TAP_PX && end.at - start.at <= TAP_MS;
+  }
+
   function grabStart(event) {
     if (W.grab || event.button > 0 || !overGlobe(event)) return;   // один палец или основная кнопка мыши, и только по самому шару
     const now = performance.now(), yaw = angleAt(now);
+    // Второе нажатие подряд — это двойное (оно выравнивает наклон), а не два звездопада.
+    const double = !!W.tapTimer;
+    if (double) { clearTimeout(W.tapTimer); W.tapTimer = 0; }
     W.view = { yaw, tilt: W.view.tilt, since: now, push: 0 };
-    W.grab = { id: event.pointerId, x: event.clientX, y: event.clientY, trail: [{ at: now, yaw }] };
+    W.grab = { id: event.pointerId, x: event.clientX, y: event.clientY, trail: [{ at: now, yaw }],
+      start: { x: event.clientX, y: event.clientY, at: now }, double };
     W.slot.setPointerCapture(event.pointerId);
     W.slot.classList.add('grabbing');
     event.preventDefault();                                   // иначе мышь начнёт выделять текст рядом
@@ -363,7 +375,7 @@
     const view = dragged(W.view, event.clientX - grab.x, event.clientY - grab.y, W.r);
     const recent = grab.trail.filter((point) => now - point.at <= PUSH_SAMPLE_MS);
     W.view = { yaw: view.yaw, tilt: view.tilt, since: now, push: 0 };
-    W.grab = { id: grab.id, x: event.clientX, y: event.clientY,
+    W.grab = { ...grab, x: event.clientX, y: event.clientY,
       trail: (recent.length ? recent : grab.trail.slice(-1)).concat({ at: now, yaw: view.yaw }) };
     redraw(now);
   }
@@ -379,6 +391,10 @@
     W.view = { yaw: W.view.yaw, tilt: W.view.tilt, since: now, push };
     W.slot.classList.remove('grabbing');
     redraw(now);
+    // Просто нажали на шар — ждём чуть-чуть: не второе ли это нажатие, и тогда отдаём нажатие странице.
+    if (event.type === 'pointerup' && W.onTap && !grab.double && tapped(grab.start, { x: event.clientX, y: event.clientY, at: now })) {
+      W.tapTimer = setTimeout(() => { W.tapTimer = 0; W.onTap(); }, DOUBLE_TAP_MS);
+    }
   }
 
   function resetTilt(event) {
@@ -598,6 +614,7 @@
   function mount(nodes) {
     W.space = nodes.space; W.slot = nodes.slot; W.party = nodes.party; W.milestone = nodes.milestone;
     W.sound = nodes.sound || null;
+    W.onTap = nodes.onTap || null;                            // нажатие на шар (на главном экране — звездопад)
     W.ctx = W.space.getContext('2d');
     W.pctx = W.party.getContext('2d');
     if (!W.ctx || !W.pctx) { W.ctx = null; return; }        // без canvas остаётся экран без глобуса
@@ -624,5 +641,5 @@
     run();
   }
 
-  window.BuddyWall = { mount, hit, shoot, celebrate, pace, odometer, watch, isLand, dayStep, dragged, glide };
+  window.BuddyWall = { mount, hit, shoot, celebrate, pace, odometer, watch, isLand, dayStep, dragged, glide, tapped };
 })();

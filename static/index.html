@@ -44,7 +44,7 @@
 
 <div id="app" class="page" hidden>
   <header class="top">
-    <div class="brand"><img src="icons/icon.svg" alt="" width="28" height="28">Buddy</div>
+    <div class="brand">Buddy</div>
     <div class="top-right">
       <button class="sound-btn" id="soundBtn" type="button" aria-pressed="true" aria-label="Выключить звук оплат">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="wave" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="mute" d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
@@ -61,11 +61,12 @@
     <button class="icon-btn" id="installClose" type="button" aria-label="Скрыть подсказку">✕</button>
   </aside>
 
-  <!-- Живой экран: счётчик дня, глобус-украшение с кометами на каждую оплату, лента оплат -->
+  <!-- Живой экран, как у Cybercab: выручка дня, глобус с кометами (нажатие — звездопад), три последние оплаты,
+       прибыль дня и полоска света снизу. Остальные цифры дня — во вкладках, их плитки здесь скрыты. -->
   <section class="wall" data-v="now" aria-label="Сейчас">
     <canvas class="wall-space" id="space" aria-hidden="true"></canvas>
     <div class="wall-head">
-      <h2 class="wall-label" id="heroLabel">Выручка сегодня</h2>
+      <h2 class="wall-label" id="heroLabel">Сегодня</h2>
       <div class="hero-num" id="heroNum">—</div>
       <p class="wall-sub" id="today"></p>
       <button class="replay-btn" id="replayBtn" type="button" hidden
@@ -88,14 +89,12 @@
       </div>
       <p class="wall-total" id="total"></p>
     </div>
-    <div class="globe-slot" id="globeSlot" aria-hidden="true"></div>
+    <div class="globe-slot" id="globeSlot" aria-hidden="true" title="Нажмите на глобус — звездопад за день"></div>
     <div class="feed">
-      <div class="card-head">
-        <h2>Оплаты</h2>
-        <button class="link" id="feedAll" type="button">Все оплаты</button>
-      </div>
+      <h2 class="sr-only">Последние оплаты</h2>
       <ol id="feed" class="feed-list"></ol>
     </div>
+    <div class="glow-line" id="glowLine" aria-hidden="true"></div>
   </section>
 
   <section class="filters" data-v="trend split people" aria-label="Период и фильтр">

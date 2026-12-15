@@ -409,9 +409,7 @@
   const AI_EVERY_MS = 60000;                                 // отчёт smartAIbot сервер обновляет раз в 5 минут
   const HEAT_SECONDS = 60;                                   // сколько остывает свежая строка (как --heat-time в style.css)
   const HEAT_HOT_SECONDS = 20;                               // первые секунды строка горит в полную силу
-  const FEED_ROW_PX = 60;                                    // шаг строки ленты на широком экране: высота 54 + отступ 6
-  const FEED_ROWS = { min: 5, max: 24, stacked: 8, phone: 12 };
-  const wide = matchMedia('(min-width: 1081px)');            // лента стоит справа во всю высоту экрана
+  const FEED_SHOWN = 3;                                      // главный экран: только три последние оплаты (весь список — «Покупатели»)
 
   function renderDay(day) {
     $('dayOrders').textContent = int(day.orders);
@@ -430,7 +428,7 @@
     if (!Replay.running && !S.hold) {                         // пока летят оплаты дня или пропущенные, большим счётчиком управляет Replay
       Wall.odometer($('heroNum'), today.rub);
       $('today').replaceChildren(...[deltaNode(delta(today.rub, before.rub)),
-        h('span', { text: before.rub ? 'ко вчера на это же время · ' + rub(before.rub) : 'вчера к этому часу оплат не было' })].filter(Boolean));
+        h('span', { text: before.rub ? 'вчера в это время ' + rub(before.rub) : 'вчера к этому часу оплат не было' })].filter(Boolean));
     }
 
     // Во время обновления страница может минуту говорить со старым сервером: плиток дня и темпа у него ещё нет.
@@ -460,13 +458,6 @@
   // Первая оплата покупателя во всех ботах — пометка «новый».
   const newBadge = (o) => (o.first ? h('span', { class: 'badge new', text: 'новый' }) : null);
 
-  // Сколько строк ленты помещается: на широком экране — по высоте колонки.
-  function feedCount() {
-    if (isPhone()) return FEED_ROWS.phone;
-    if (!wide.matches) return FEED_ROWS.stacked;
-    const fit = Math.floor(($('feed').clientHeight + 6) / FEED_ROW_PX);
-    return Math.max(FEED_ROWS.min, Math.min(FEED_ROWS.max, fit));
-  }
   // Коротко, чтобы влезало: «сейчас», «5 мин», «14:20», «вчера 23:10».
   function agoText(age, when) {
     if (age < 60) return 'сейчас';
@@ -474,9 +465,9 @@
     return whenText(when);
   }
 
-  // Строка ленты в две линии, без обрезки: сверху — что купили и сумма, снизу — кто, когда, «новый» и прибыль.
+  // Строка ленты в две линии: сверху — что купили и сумма, снизу — кто, «новый» и когда. Без значков и рамок.
   // Нажатие на строку открывает карточку покупателя (кнопка на всю строку), на аватарку с именем — чат в Telegram.
-  // Свежая строка горит янтарём и остывает: возраст передаём в оформление (--age).
+  // Свежая оплата светится янтарём и остывает: возраст передаём в оформление (--age).
   function feedRow(o, nowMs, fresh) {
     const when = o.seen || o.ts, age = Math.max(0, (nowMs - ts(when).getTime()) / 1000);
     const title = orderTitle(o);
@@ -489,11 +480,9 @@
     open.dataset.order = String(o.id);
     const item = h('div', { class: 'feed-item' },
       open,
-      productIcon(o),
       h('span', { class: 'feed-title', text: orderTitle(o, true) }),
       h('span', { class: 'feed-sum', text: rub(o.rub) }),
-      h('span', { class: 'feed-sub' }, who, who ? h('span', { class: 'sep', text: '·' }) : null, newBadge(o), agoText(age, when)),
-      h('span', { class: 'feed-gain', title: 'прибыль', text: o.profit ? '+' + rub(o.profit) : '' }));
+      h('span', { class: 'feed-sub' }, who, who ? h('span', { class: 'sep', text: '·' }) : null, newBadge(o), agoText(age, when)));
     if (age < HEAT_SECONDS) {
       item.dataset.heat = age < HEAT_HOT_SECONDS ? 'hot' : 'warm';
       item.style.setProperty('--age', String(Math.round(age)));
@@ -503,7 +492,7 @@
 
   function renderFeed(feed, quiet) {
     const list = $('feed'), seen = S.feedIds, nowMs = ts(S.now).getTime();
-    const rows = feed.slice(0, feedCount());
+    const rows = feed.slice(0, FEED_SHOWN);
     if (!rows.length) { list.replaceChildren(h('li', { class: 'empty', text: 'Оплат пока нет' })); return; }
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.order : null;
     list.replaceChildren(...rows.map((o) => feedRow(o, nowMs, !!seen && !seen.has(o.id))));
@@ -1059,7 +1048,7 @@
   function drawClock() {
     if (clockSkew == null || document.hidden) return;
     const d = new Date(Date.now() + clockSkew);
-    $('clock').textContent = hm(d) + ':' + two(d.getUTCSeconds());
+    $('clock').textContent = hm(d);                          // без секунд: на главном — ничего лишнего
   }
   setInterval(drawClock, 1000);
 
@@ -1257,12 +1246,6 @@
 
   // ---------- запуск ----------
   $('more').addEventListener('click', () => loadList(true));
-  $('feedAll').addEventListener('click', () => {
-    S.tab = 'payments';
-    loadList(false);
-    if (isPhone()) setView('people');
-    else $('listCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  });
   $('sortSel').addEventListener('change', (ev) => { S.sort = ev.target.value; S.dir = 'desc'; loadList(false); });
   for (const b of $('tabbar').querySelectorAll('button')) b.addEventListener('click', () => setView(b.dataset.view));
   let searchTimer = 0;
@@ -1277,15 +1260,9 @@
   let resizeTimer = 0;
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => {
-      if (S.ov) renderChart();
-      if (S.live) renderFeed(S.live.feed);                   // на широком экране число строк зависит от высоты
-    }, 150);
+    resizeTimer = setTimeout(() => { if (S.ov) renderChart(); }, 150);
   });
-  phone.addEventListener('change', () => {
-    if (S.live) renderFeed(S.live.feed);
-    if (S.ov) renderList();
-  });
+  phone.addEventListener('change', () => { if (S.ov) renderList(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) S.away = true; else tick(); });
 
   window.addEventListener('popstate', (ev) => {
@@ -1298,7 +1275,20 @@
   if (history.state) history.replaceState(null, '');   // страницу перезагрузили с открытой карточкой
 
   Sound.mount($('soundBtn'));
-  Wall.mount({ space: $('space'), slot: $('globeSlot'), party: $('party'), milestone: $('milestone'), sound: Sound });
+  // Полоска света внизу вспыхивает, когда комета долетает (вместе со звоном) — даже если звук выключен.
+  const glow = $('glowLine');
+  function flashGlow() {
+    glow.classList.remove('flash');
+    void glow.offsetWidth;                                   // перезапуск вспышки, если оплаты идут подряд
+    glow.classList.add('flash');
+  }
+  const wallSound = {
+    coin: (text) => { flashGlow(); Sound.coin(text); },
+    fanfare: () => { flashGlow(); Sound.fanfare(); },
+  };
+  // Нажатие на глобус — «звездопад за день» (кнопка спрятана, но остаётся для клавиатуры).
+  Wall.mount({ space: $('space'), slot: $('globeSlot'), party: $('party'), milestone: $('milestone'), sound: wallSound,
+    onTap: () => $('replayBtn').click() });
   Replay.mount({
     button: $('replayBtn'), icon: $('replayIco'), text: $('replayText'), label: $('heroLabel'), sub: $('today'), hero: $('heroNum'),
     status: $('replayStatus'), load: () => get('replay'), shoot: Wall.shoot, odometer: Wall.odometer,

@@ -137,3 +137,11 @@ test('отпущенный глобус докручивается по инер
   assert.ok(extra > 1 && extra < 4);                          // бросок добавил конечный угол…
   assert.ok(Math.abs(pushed(60) - calm(60) - extra) < 1e-6);  // …и дальше глобус идёт в обычном темпе
 });
+
+test('нажатие на глобус отличается от поворота: почти не сдвинули и сразу отпустили', () => {
+  const { wall } = loadWall();
+  const at = (x, y, ms) => ({ x, y, at: ms });
+  assert.equal(wall.tapped(at(100, 100, 0), at(103, 104, 120)), true);
+  assert.equal(wall.tapped(at(100, 100, 0), at(130, 100, 120)), false);    // повели — это поворот
+  assert.equal(wall.tapped(at(100, 100, 0), at(101, 100, 900)), false);    // держали долго — не нажатие
+});
