@@ -505,12 +505,10 @@
     node.setAttribute('aria-label', money(value));
     let odo = ODO.get(node);
     if (!odo) {
-      odo = { cells: [], cur: span('odo-cur', '₽'), value: null };
+      odo = { cells: [], cur: span('odo-cur', '₽') };
       node.replaceChildren(odo.cur);
       ODO.set(node, odo);
     }
-    if (W.sound && odo.value != null && Math.round(value) > Math.round(odo.value)) W.sound.roll();   // барабаны провернулись вверх
-    odo.value = value;
     const cells = odo.cells;
     chars.forEach((ch, i) => {
       const digit = ch >= '0' && ch <= '9';
@@ -596,7 +594,7 @@
 
   // ---------- запуск ----------
   /** @param {{space: HTMLCanvasElement, slot: HTMLElement, party: HTMLCanvasElement, milestone: HTMLElement,
-   *           sound: ?{coin: function(string), roll: function(), fanfare: function()}}} nodes */
+   *           sound: ?{coin: function(string), fanfare: function()}}} nodes */
   function mount(nodes) {
     W.space = nodes.space; W.slot = nodes.slot; W.party = nodes.party; W.milestone = nodes.milestone;
     W.sound = nodes.sound || null;

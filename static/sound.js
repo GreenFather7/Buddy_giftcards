@@ -1,5 +1,5 @@
-/* Звук живого экрана: звон монеты, когда комета оплаты долетает до глобуса, тихие щелчки барабанов,
-   когда растёт счётчик, и россыпь монет на круглой сумме.
+/* Звук живого экрана: короткий звон пополнения, когда комета оплаты долетает до глобуса (около 0,2 с),
+   и короткая россыпь монет на круглой сумме.
 
    Звук собирается прямо в браузере (Web Audio), файлов нет. Браузеры разрешают звук только после
    касания страницы: до него кнопка звука мигает, первое нажатие где угодно его включает.
@@ -11,16 +11,15 @@
   const VOLUME = 0.8;
   const COIN_GAP_MS = 90;            // чаще — монеты сливаются в шум (звездопад шлёт до 6 комет за кадр)
   const DENSE_MS = 300;              // монеты гуще этого звучат тише
-  const ROLL_GAP_MS = 650;           // прокрутка счётчика не чаще: во время звездопада он меняется постоянно
-  const TICKS = [0, 50, 105, 170, 245, 335, 440];          // мс: щелчки барабанов, к концу реже
-  const BIG_RUB = 2000;              // от этой суммы монета звенит дважды, второй раз — выше
-  const FANFARE_COINS = 16;
-  const FANFARE_MS = 1700;
-  // Металлический звон: призвуки колокольчика [во сколько раз выше основного, громкость, сколько звучит, с].
-  const PARTIALS = [[1, 1, 0.55], [2.41, 0.42, 0.34], [3.93, 0.24, 0.22], [5.62, 0.12, 0.14]];
+  const BIG_RUB = 2000;              // от этой суммы звон двойной (вторая нота выше и сразу следом)
+  const SECOND_NOTE_S = 0.055;
+  const FANFARE_COINS = 8;
+  const FANFARE_MS = 650;
+  // Короткий звон пополнения: призвуки колокольчика [во сколько раз выше основного, громкость, сколько звучит, с].
+  const PARTIALS = [[1, 1, 0.17], [2.41, 0.42, 0.11], [3.93, 0.24, 0.07], [5.62, 0.12, 0.05]];
 
   let ctx = null, master = null, noise = null, ui = null;
-  let on = true, lastCoin = -1e9, lastRoll = -1e9, pressLocked = false;
+  let on = true, lastCoin = -1e9, pressLocked = false;
   const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
   /** «+1 215 ₽» → 1215 */
@@ -62,7 +61,7 @@
 
   function strike(when, pitch, loud) {
     for (const [mul, amp, length] of PARTIALS) voice(when, pitch * mul, amp * loud * 0.32, length);
-    click(when, loud * 0.12, 0.025, 3500);
+    click(when, loud * 0.1, 0.018, 3500);
   }
 
   function ready() {
@@ -75,19 +74,9 @@
     if (!ready() || now - lastCoin < COIN_GAP_MS) return false;
     const loud = now - lastCoin < DENSE_MS ? 0.55 : 1;
     lastCoin = now;
-    const when = ctx.currentTime + 0.01, pitch = 1250 + Math.random() * 420;
+    const when = ctx.currentTime + 0.01, pitch = 1500 + Math.random() * 300;
     strike(when, pitch, loud);
-    if (amountOf(text) >= BIG_RUB) strike(when + 0.085, pitch * 1.335, loud * 0.8);
-    return true;
-  }
-
-  /** Барабаны счётчика провернулись: несколько тихих щелчков, к концу реже. */
-  function roll() {
-    const now = clock();
-    if (!ready() || now - lastRoll < ROLL_GAP_MS) return false;
-    lastRoll = now;
-    const start = ctx.currentTime + 0.02;
-    TICKS.forEach((ms, i) => click(start + ms / 1000, 0.07 * (1 - i / (TICKS.length + 1)), 0.012, 2200));
+    if (amountOf(text) >= BIG_RUB) strike(when + SECOND_NOTE_S, pitch * 1.335, loud * 0.85);
     return true;
   }
 
@@ -97,7 +86,7 @@
     const start = ctx.currentTime + 0.05;
     for (let i = 0; i < FANFARE_COINS; i++) {
       const at = start + (FANFARE_MS / 1000) * Math.pow(i / FANFARE_COINS, 1.3) + Math.random() * 0.04;
-      strike(at, 1000 + Math.random() * 900, 0.85 - i * 0.03);
+      strike(at, 1300 + Math.random() * 700, 0.85 - i * 0.05);
     }
     lastCoin = clock();
     return true;
@@ -114,16 +103,26 @@
     return true;
   }
 
-  /** Касание страницы: браузер разрешает звук. На iPhone нужен ещё беззвучный отрезок именно в этот момент. */
+  /** Касание страницы: браузер разрешает звук. На iPhone нужен ещё беззвучный отрезок именно в этот момент.
+   *  @returns {Promise<boolean>} звук разрешён */
   function unlock() {
-    if (!on) return;
-    if (!ctx && !makeContext()) return;
+    if (!on || (!ctx && !makeContext())) return Promise.resolve(false);
     const blank = ctx.createBufferSource();
     blank.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
     blank.connect(ctx.destination);
     blank.start(0);
-    const resumed = ctx.state === 'running' ? null : ctx.resume();
-    if (resumed && resumed.then) resumed.then(paint, paint); else paint();
+    const done = () => { paint(); return ctx.state === 'running'; };
+    if (ctx.state === 'running') return Promise.resolve(done());
+    return Promise.resolve(ctx.resume()).then(done, done);
+  }
+
+  /** Пробный звон по кнопке: сразу слышно, работает ли звук на этом устройстве, не дожидаясь оплаты. */
+  function chime() {
+    unlock().then((allowed) => {
+      if (!allowed) return;
+      lastCoin = -1e9;
+      coin('+' + BIG_RUB + ' ₽');
+    });
   }
 
   function paint() {
@@ -140,7 +139,7 @@
   function set(value) {
     on = !!value;
     try { localStorage.setItem(KEY, on ? '1' : '0'); } catch (err) { /* без памяти звук просто включён до перезагрузки */ }
-    if (on) unlock(); else if (ctx && ctx.state === 'running') ctx.suspend();
+    if (on) chime(); else if (ctx && ctx.state === 'running') ctx.suspend();
     paint();
   }
 
@@ -152,7 +151,7 @@
     unlock();
   }
   function onButton() {
-    if (pressLocked) { pressLocked = false; paint(); return; }
+    if (pressLocked) { pressLocked = false; chime(); return; }
     set(!on);
   }
 
@@ -166,5 +165,5 @@
     paint();
   }
 
-  window.BuddySound = { mount, coin, roll, fanfare, set, amountOf, get on() { return on; } };
+  window.BuddySound = { mount, coin, fanfare, set, amountOf, get on() { return on; } };
 })();

@@ -63,7 +63,7 @@ test('до касания страницы браузер звук не разр
 test('после касания монета звенит; крупная оплата — двумя ударами', async () => {
   const { sound, clock, touch, oscillators, button } = loadSound();
   touch();
-  await Promise.resolve();                                 // браузер разрешает звук не сразу, а следом
+  await new Promise((done) => setTimeout(done, 0));        // браузер разрешает звук не сразу, а следом
   assert.ok(!button.classes.has('locked'));
   assert.equal(sound.coin('+500 ₽'), true);
   assert.equal(oscillators(), 4);                          // один удар — четыре призвука колокольчика
@@ -72,7 +72,7 @@ test('после касания монета звенит; крупная опл
   assert.equal(oscillators(), 4 + 8);
 });
 
-test('частые монеты (звездопад) не сливаются в шум, щелчки счётчика — не чаще раза в 0,65 с', () => {
+test('частые монеты (звездопад) не сливаются в шум', () => {
   const { sound, clock, touch } = loadSound();
   touch();
   assert.equal(sound.coin('+81 ₽'), true);
@@ -80,11 +80,14 @@ test('частые монеты (звездопад) не сливаются в 
   assert.equal(sound.coin('+81 ₽'), false);
   clock.t += 60;
   assert.equal(sound.coin('+81 ₽'), true);
-  assert.equal(sound.roll(), true);
-  clock.t += 300;
-  assert.equal(sound.roll(), false);
-  clock.t += 400;
-  assert.equal(sound.roll(), true);
+});
+
+test('включили звук кнопкой — сразу пробный звон', async () => {
+  const { sound, touch, oscillators } = loadSound({ stored: '0' });
+  touch();
+  sound.set(true);
+  await new Promise((done) => setTimeout(done, 0));
+  assert.equal(oscillators(), 8);
 });
 
 test('выключенный звук молчит и запоминается на устройстве', () => {
@@ -100,11 +103,13 @@ test('выключенный звук молчит и запоминается �
   assert.equal(again.sound.fanfare(), false);
 });
 
-test('нажатие на мигающую кнопку разрешает звук, а не выключает его', () => {
-  const { sound, touch, button } = loadSound();
+test('нажатие на мигающую кнопку разрешает звук, а не выключает его, и сразу звенит пробная монета', async () => {
+  const { sound, touch, button, oscillators } = loadSound();
   touch(button);                                           // касание кнопки сначала доходит до страницы…
   button.handlers.click();                                 // …потом нажатие самой кнопки
+  await new Promise((done) => setTimeout(done, 0));
   assert.equal(sound.on, true);
+  assert.equal(oscillators(), 8);                          // пробный звон — двойной удар
   touch(button);
   button.handlers.click();                                 // следующее нажатие — уже выключает
   assert.equal(sound.on, false);
