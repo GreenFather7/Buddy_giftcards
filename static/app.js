@@ -404,6 +404,7 @@
   const Logos = window.BuddyLogos;                           // логотипы товаров — в logos.js
   const AI = window.BuddyAI;                                 // раздел smartAIbot — в ai.js
   const Sound = window.BuddySound;                           // звон монет и щелчки счётчика — в sound.js
+  const Partners = window.BuddyPartners;                     // вход партнёров по ссылке — в partners.js
   const AI_EVERY_MS = 60000;                                 // отчёт smartAIbot сервер обновляет раз в 5 минут
   const HEAT_SECONDS = 60;                                   // сколько остывает свежая строка (как --heat-time в style.css)
   const HEAT_HOT_SECONDS = 20;                               // первые секунды строка горит в полную силу
@@ -1129,15 +1130,27 @@
 
   // ---------- вход ----------
   let locked = false;
+  let linkError = '';                                        // ссылка партнёра не подошла — скажем на экране входа
   function showLogin() {
     if (locked) return;
     locked = true;
     clearTimeout(tickTimer);
     hideTip();
     for (const id of ['app', 'loading', 'drawer', 'scrim']) $(id).hidden = true;
-    $('loginError').hidden = true;
+    if ($('partners').open) $('partners').close();
+    $('loginError').textContent = linkError;
+    $('loginError').hidden = !linkError;
     $('login').hidden = false;
     $('loginPass').focus();
+  }
+
+  // Партнёр открыл личную ссылку: входим по ней, а код сразу убираем из адреса.
+  async function enterByLink() {
+    const code = Partners.codeFrom(location.hash);
+    if (!code) return;
+    history.replaceState(history.state, '', location.pathname + location.search);
+    const result = await Partners.redeem(code);
+    linkError = result.ok ? '' : result.error;
   }
 
   $('loginForm').addEventListener('submit', async (ev) => {
@@ -1146,15 +1159,19 @@
     button.disabled = true;
     error.hidden = true;
     try {
-      const resp = await fetch('api/login', {
+      const typed = $('loginPass').value;
+      const code = Partners.codeFrom(typed);                 // партнёр вставил свою ссылку вместо пароля
+      const resp = await fetch(code ? 'api/invite' : 'api/login', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ password: $('loginPass').value }),
+        body: JSON.stringify(code ? { code } : { password: typed }),
       });
       const data = await resp.json().catch(() => ({}));
       if (resp.ok) {
         $('loginPass').value = '';
         $('login').hidden = true;
         locked = false;
+        linkError = '';
+        S.sessionOk = false;                                 // перечитать, кто вошёл: владелец или партнёр
         tick();
         return;
       }
@@ -1179,6 +1196,7 @@
     const session = await resp.json();
     S.sessionOk = true;
     $('logout').hidden = !session.auth;
+    Partners.show(session);
     if (!session.ok) showLogin();
   }
 
@@ -1264,6 +1282,11 @@
   });
   AI.mount({ card: $('aiCard'), tab: $('tabbar').querySelector('[data-view="ai"]'), asOf: $('aiAsOf'), warn: $('aiWarn'),
     tiles: $('aiTiles'), legend: $('aiLegend'), quiet: $('aiQuiet') });
+  Partners.mount({
+    dialog: $('partners'), open: $('partnersBtn'), close: $('partnersClose'), form: $('partnerForm'), name: $('partnerName'),
+    add: $('partnerAdd'), error: $('partnerError'), invite: $('invite'), inviteFor: $('inviteFor'), inviteLink: $('inviteLink'),
+    copy: $('inviteCopy'), share: $('inviteShare'), list: $('partnerList'), empty: $('partnerEmpty'),
+  });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-  tick();
+  enterByLink().finally(tick);
 })();

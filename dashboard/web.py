@@ -1,7 +1,7 @@
 """Веб-сервер: отдаёт страницу и JSON для неё. Без внешних зависимостей.
 
 Сама страница (оболочка приложения) открыта всем — в ней нет данных.
-Данные (/api/…) отдаются только после входа по паролю."""
+Данные (/api/…) отдаются только после входа: владельцу — по паролю, партнёрам — по личной ссылке."""
 import gzip
 import hashlib
 import hmac
@@ -13,10 +13,12 @@ import os
 import re
 import threading
 import time
+import typing
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import green, queries
+from .partners import INVITE_DAYS, Partners
 
 log = logging.getLogger("web")
 
@@ -52,34 +54,64 @@ PREFIX_RE = re.compile(r"^/[A-Za-z0-9._~/-]{0,80}$")
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 
+class Visitor(typing.NamedTuple):
+    left: int                       # сколько секунд ещё действует вход (0 — не вошёл)
+    partner: typing.Optional[int]   # номер партнёра; None — владелец
+
+
+NOBODY = Visitor(0, None)
+
+
 class Sessions:
-    """Вход по паролю один раз: дальше браузер или приложение предъявляет подписанную куку.
+    """Вход один раз: дальше браузер или приложение предъявляет подписанную куку.
 
-    В куке только срок действия и подпись. Ключ подписи зависит от пароля,
-    поэтому смена пароля завершает все входы."""
+    Кука владельца — «срок.подпись», партнёра — «p<номер>.срок.подпись». В подпись партнёра входит его
+    секрет из базы: удалили партнёра — его куки больше не подходят. Ключ подписи зависит от пароля,
+    поэтому смена пароля завершает все входы, и партнёров тоже."""
 
-    def __init__(self, password, secret):
+    def __init__(self, password, secret, partners=None):
         self._password = password.encode("utf-8")
         self._key = hmac.new(secret.encode("utf-8"), b"session:" + self._password, hashlib.sha256).digest()
+        self._partners = partners
 
     def check(self, password):
         return hmac.compare_digest(password.encode("utf-8"), self._password)
 
-    def _sign(self, exp):
-        return hmac.new(self._key, str(exp).encode("ascii"), hashlib.sha256).hexdigest()
+    def _sign(self, exp, partner=None, nonce=""):
+        text = str(exp) if partner is None else "p%d:%s:%d" % (partner, nonce, exp)
+        return hmac.new(self._key, text.encode("ascii"), hashlib.sha256).hexdigest()
 
-    def issue(self, now=None):
+    def issue(self, now=None, partner=None):
         exp = int((time.time() if now is None else now) + SESSION_DAYS * 86400)
-        return "%d.%s" % (exp, self._sign(exp))
+        if partner is None:
+            return "%d.%s" % (exp, self._sign(exp))
+        return "p%d.%d.%s" % (partner, exp, self._sign(exp, partner, self._partners.nonce(partner)))
+
+    def who(self, token, now=None):
+        """Чей вход в куке и сколько он ещё действует."""
+        parts = (token or "").split(".")
+        partner, nonce = None, ""
+        if len(parts) == 3:
+            head = parts.pop(0)
+            if head[:1] != "p" or not head[1:].isdigit() or len(head) > 12 or self._partners is None:
+                return NOBODY
+            partner = int(head[1:])
+            nonce = self._partners.nonce(partner)
+            if not nonce:
+                return NOBODY
+        if len(parts) != 2:
+            return NOBODY
+        exp, sig = parts
+        if not exp.isdigit() or len(exp) > 12:
+            return NOBODY
+        if not hmac.compare_digest(sig.encode("utf-8"), self._sign(int(exp), partner, nonce).encode("ascii")):
+            return NOBODY
+        left = max(0, int(exp) - int(time.time() if now is None else now))
+        return Visitor(left, partner) if left else NOBODY
 
     def left(self, token, now=None):
         """Сколько секунд ещё действует вход (0 — не действует)."""
-        exp, _, sig = (token or "").partition(".")
-        if not exp.isdigit() or len(exp) > 12:
-            return 0
-        if not hmac.compare_digest(sig.encode("utf-8"), self._sign(int(exp)).encode("ascii")):
-            return 0
-        return max(0, int(exp) - int(time.time() if now is None else now))
+        return self.who(token, now).left
 
 
 class Throttle:
@@ -139,7 +171,9 @@ class Cache:
 
 def make_handler(config, store, syncer):
     cache = Cache()
-    sessions = Sessions(config.password, store.secret("session_secret")) if config.password else None
+    # Партнёры есть только при пароле: без него страница и так открыта (только с самого сервера).
+    partners = Partners(store.db_path) if config.password else None
+    sessions = Sessions(config.password, store.secret("session_secret"), partners) if config.password else None
     throttle = Throttle()
     static_root = os.path.realpath(config.static_dir)
 
@@ -264,8 +298,28 @@ def make_handler(config, store, syncer):
                     return value
             return ""
 
+        def _visitor(self):
+            """Кто пришёл. Без пароля все — владелец."""
+            if sessions is None:
+                return Visitor(1, None)
+            visitor = sessions.who(self._cookie(SESSION_COOKIE))
+            if visitor.left and visitor.partner is not None:
+                partners.touch(visitor.partner)
+            return visitor
+
         def _authorized(self):
-            return sessions is None or sessions.left(self._cookie(SESSION_COOKIE)) > 0
+            return self._visitor().left > 0
+
+        def _owner_only(self):
+            """Отказ (код и ответ), если пришёл не владелец; None — владелец, можно."""
+            if partners is None:
+                return 404, {"error": "партнёры появляются, когда задан пароль"}
+            visitor = self._visitor()
+            if not visitor.left:
+                return 401, {"error": "нужен вход"}
+            if visitor.partner is not None:
+                return 403, {"error": "партнёрами управляет только владелец"}
+            return None
 
         def _set_cookie(self, token, max_age):
             # Если страница живёт в подпапке сайта (nginx передаёт X-Forwarded-Prefix),
@@ -329,6 +383,12 @@ def make_handler(config, store, syncer):
             if path == "/api/logout":
                 self._json(200, {"ok": True}, self._set_cookie("", 0))
                 return
+            if path == "/api/partners":
+                self._manage(body)
+                return
+            if path == "/api/invite":
+                self._redeem(body)
+                return
             if path != "/api/login":
                 self._json(404, {"error": "нет такого адреса"})
                 return
@@ -336,10 +396,7 @@ def make_handler(config, store, syncer):
                 self._json(200, {"ok": True})
                 return
             address = self._client()
-            wait = throttle.wait(address)
-            if wait:
-                self._json(429, {"error": "Слишком много попыток. Попробуйте через %d мин." % ((wait + 59) // 60)},
-                           {"Retry-After": str(wait)})
+            if self._throttled(address):
                 return
             password = body.get("password") if body else None
             if isinstance(password, str) and sessions.check(password):
@@ -350,16 +407,92 @@ def make_handler(config, store, syncer):
             log.warning("неверный пароль при входе, адрес %s", address)
             self._json(401, {"error": "Неверный пароль"})
 
+        def _throttled(self, address):
+            wait = throttle.wait(address)
+            if wait:
+                self._json(429, {"error": "Слишком много попыток. Попробуйте через %d мин." % ((wait + 59) // 60)},
+                           {"Retry-After": str(wait)})
+            return bool(wait)
+
+        def _redeem(self, body):
+            """Партнёр открыл свою ссылку: гасим её и запоминаем вход в этом браузере."""
+            if partners is None:
+                self._json(404, {"error": "нет такого адреса"})
+                return
+            if self._visitor().left:
+                # Уже вошли (например, владелец проверяет ссылку): ссылку не тратим и вход не подменяем.
+                self._json(200, {"ok": True, "already": True})
+                return
+            address = self._client()
+            if self._throttled(address):
+                return
+            pid = partners.redeem(body.get("code") if body else None)
+            if pid is None:
+                throttle.fail(address)
+                log.warning("неверная или старая ссылка партнёра, адрес %s", address)
+                self._json(401, {"error": "Ссылка уже открыта или устарела. Попросите новую."})
+                return
+            throttle.ok(address)
+            name = partners.name(pid)
+            log.info("партнёр «%s» вошёл по ссылке, адрес %s", name, address)
+            self._json(200, {"ok": True, "partner": name},
+                       self._set_cookie(sessions.issue(partner=pid), SESSION_DAYS * 86400))
+
+        def _manage(self, body):
+            """Владелец добавляет партнёра, выпускает ему новую ссылку или удаляет его."""
+            refusal = self._owner_only()
+            if refusal:
+                self._json(*refusal)
+                return
+            action = body.get("action") if body else None
+            pid = body.get("id") if body else None
+            if action == "add":
+                try:
+                    made = partners.add(body.get("name"))
+                except ValueError as exc:
+                    self._json(400, {"error": str(exc)})
+                    return
+                log.info("добавлен партнёр «%s»", made["name"])
+                self._json(200, dict(made, ok=True))
+                return
+            if action not in ("link", "remove") or not isinstance(pid, int) or isinstance(pid, bool):
+                self._json(400, {"error": "неверный запрос"})
+                return
+            if action == "link":
+                made = partners.new_link(pid)
+                if made is None:
+                    self._json(404, {"error": "нет такого партнёра"})
+                    return
+                log.info("новая ссылка для партнёра «%s»", made["name"])
+                self._json(200, dict(made, ok=True))
+                return
+            name = partners.remove(pid)
+            if name is None:
+                self._json(404, {"error": "нет такого партнёра"})
+                return
+            log.info("удалён партнёр «%s»", name)
+            self._json(200, {"ok": True})
+
         def _handle(self):
             url = urllib.parse.urlsplit(self.path)
             path = url.path
             if path == "/api/session":
                 extra = None
-                left = sessions.left(self._cookie(SESSION_COOKIE)) if sessions else 0
+                visitor = self._visitor() if sessions else NOBODY
                 # Пока приложением пользуются, вход продлевается (не чаще раза в сутки).
-                if 0 < left < (SESSION_DAYS - 1) * 86400:
-                    extra = self._set_cookie(sessions.issue(), SESSION_DAYS * 86400)
-                self._json(200, {"auth": sessions is not None, "ok": sessions is None or left > 0}, extra)
+                if 0 < visitor.left < (SESSION_DAYS - 1) * 86400:
+                    extra = self._set_cookie(sessions.issue(partner=visitor.partner), SESSION_DAYS * 86400)
+                out = {"auth": sessions is not None, "ok": sessions is None or visitor.left > 0}
+                if visitor.left and visitor.partner is not None:
+                    out["partner"] = partners.name(visitor.partner)
+                self._json(200, out, extra)
+                return
+            if path == "/api/partners":
+                refusal = self._owner_only()
+                if refusal:
+                    self._json(*refusal)
+                else:
+                    self._json(200, {"partners": partners.listing(), "invite_days": INVITE_DAYS})
                 return
             if path.startswith("/api/"):
                 if not self._authorized():

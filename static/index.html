@@ -35,7 +35,7 @@
     <p class="muted">Введите пароль. На этом устройстве он больше не понадобится.</p>
     <label class="field">
       <span class="sr">Пароль</span>
-      <input type="password" id="loginPass" name="password" placeholder="Пароль" autocomplete="current-password" required>
+      <input type="password" id="loginPass" name="password" placeholder="Пароль или ссылка" autocomplete="current-password" required>
     </label>
     <p class="form-error" id="loginError" role="alert" hidden></p>
     <button class="btn primary" id="loginBtn" type="submit">Войти</button>
@@ -176,6 +176,7 @@
   <footer class="foot muted">
     Время — как в базе бота. Заказы админов, промокоды и тестовые платежи не считаются.
     Попытка покупки — один экран оплаты (несколько счетов одного экрана считаются одной попыткой).
+    <button class="link" id="partnersBtn" type="button" hidden>Партнёры</button>
     <button class="link" id="logout" type="button" hidden>Выйти</button>
   </footer>
 
@@ -215,6 +216,37 @@
   <div class="drawer-body" id="userBody"></div>
 </aside>
 
+<dialog class="sheet" id="partners" aria-labelledby="partnersTitle">
+  <div class="drawer-head">
+    <div>
+      <div class="eyebrow">Доступ</div>
+      <h2 id="partnersTitle">Партнёры</h2>
+    </div>
+    <button class="icon-btn" id="partnersClose" type="button" aria-label="Закрыть">✕</button>
+  </div>
+  <div class="sheet-body">
+    <p class="muted">Видят всё, как вы. Ссылка открывается один раз.</p>
+    <form class="partner-add" id="partnerForm" autocomplete="off">
+      <label class="field">
+        <span class="sr">Имя партнёра</span>
+        <input id="partnerName" maxlength="40" placeholder="Имя партнёра" required>
+      </label>
+      <button class="btn primary" id="partnerAdd" type="submit">Добавить</button>
+    </form>
+    <p class="form-error" id="partnerError" role="alert" hidden></p>
+    <div class="invite" id="invite" hidden>
+      <p class="invite-for" id="inviteFor"></p>
+      <input class="invite-link" id="inviteLink" readonly aria-label="Ссылка-приглашение">
+      <div class="invite-actions">
+        <button class="btn primary" id="inviteCopy" type="button">Скопировать</button>
+        <button class="btn" id="inviteShare" type="button" hidden>Отправить</button>
+      </div>
+    </div>
+    <ul class="partner-list" id="partnerList"></ul>
+    <p class="muted" id="partnerEmpty" hidden>Пока никого.</p>
+  </div>
+</dialog>
+
 <div class="tooltip" id="tooltip" hidden role="status"></div>
 
 <!-- Круглая сумма: цифра на весь экран и монеты -->
@@ -230,6 +262,7 @@
 <script src="logos.js"></script>
 <script src="ai.js"></script>
 <script src="sound.js"></script>
+<script src="partners.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
