@@ -223,6 +223,9 @@ button { cursor: pointer; }
   100% { opacity: 1; transform: none; filter: none; }
 }
 .feed-list li.swap { animation: feed-swap .5s ease both; }
+.feed-list li.paged { animation: feed-swap .45s ease both; }
+/* конец ленты в приложении: «Загружаю…» и «Это все оплаты за сегодня»; пустая строка — метка для подгрузки */
+.feed-more { min-height: 1px; margin: 0; padding: 14px 0 6px; text-align: center; font-size: 12.5px; color: rgba(255, 255, 255, .4); }
 @keyframes feed-swap { from { opacity: .35; } }
 /* строка ленты в две линии: [значок] что купили — сумма / когда, «новый» — прибыль */
 .feed-item {

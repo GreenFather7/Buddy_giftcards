@@ -516,9 +516,56 @@
     o.who ? [o.who.name, o.who.username] : null]);
   const FEED_SLIDE_MS = 520;
 
+  // ---------- в приложении (лента столбиком) она листается до всех оплат за сегодня ----------
+  // Живой экран присылает последние 30 оплат; остальные сегодняшние подгружаются страницами, когда долистали до конца.
+  const stacked = matchMedia('(max-width: 1279px)');          // ширина, где лента идёт столбиком (style.css)
+  const DAY_PAGE = 50;
+  const NEAR_END_PX = 600;                                     // начинаем подгружать заранее, за столько до конца
+  let dayMore = { day: null, rows: [], offset: 0, total: null, loading: false };
+
+  function feedRowsToShow(feed) {
+    if (!stacked.matches) return feed.slice(0, FEED_ROWS);
+    const day = S.now.slice(0, 10);
+    if (dayMore.day !== day) dayMore = { day, rows: [], offset: 0, total: null, loading: false };
+    const ids = new Set(feed.map((o) => o.id));
+    return feed.concat(dayMore.rows.filter((o) => !ids.has(o.id) && ids.add(o.id)));   // каждая оплата — один раз
+  }
+
+  function showFeedMore() {
+    const more = $('feedMore');
+    more.hidden = !stacked.matches;
+    const done = dayMore.total != null && dayMore.offset >= dayMore.total;
+    more.textContent = dayMore.loading ? 'Загружаю…' : done && dayMore.total ? 'Это все оплаты за сегодня' : '';
+  }
+
+  async function loadMoreToday() {
+    if (!stacked.matches || !S.live || dayMore.loading) return;
+    if (dayMore.total != null && dayMore.offset >= dayMore.total) return;
+    const day = S.now.slice(0, 10), p = resolve({ preset: 'today' });
+    dayMore = { ...dayMore, day, loading: true };
+    showFeedMore();
+    try {
+      const data = await get('payments', { from: p.from, to: p.to, offset: dayMore.offset, limit: DAY_PAGE });
+      if (dayMore.day !== day) return;                          // день сменился, пока грузили
+      // Пока листали, пришли новые оплаты и сдвинули страницы — уже показанные строки не повторяем.
+      const have = new Set(dayMore.rows.map((o) => o.id));
+      const fresh = data.rows.filter((o) => o.state === 1 && !have.has(o.id));
+      dayMore = { day, rows: dayMore.rows.concat(fresh), offset: dayMore.offset + data.rows.length, total: data.total, loading: false };
+    } catch (err) {
+      dayMore = { ...dayMore, loading: false };
+      showFeedMore();
+      return;
+    }
+    renderFeed(S.live.feed, true);
+    showFeedMore();
+    // Страница короткая и конец ленты всё ещё рядом — подгружаем дальше.
+    if ($('feedMore').getBoundingClientRect().top < innerHeight + NEAR_END_PX) loadMoreToday();
+  }
+
   function renderFeed(feed, quiet) {
     const list = $('feed'), seen = S.feedIds, nowMs = ts(S.now).getTime();
-    const rows = feed.slice(0, FEED_ROWS);
+    const rows = feedRowsToShow(feed);
+    const live = new Set(feed.map((o) => o.id));
     if (!rows.length) { feedNodes.clear(); list.replaceChildren(h('li', { class: 'empty', text: 'Оплат пока нет' })); return; }
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.order : null;
     // Где стояли строки до обновления — чтобы сдвинуть их на новое место плавно, а не скачком.
@@ -535,8 +582,9 @@
         setRowTime(old.li, o, nowMs);
         return old.li;
       }
-      const li = feedRow(o, nowMs, !old && !!seen && !seen.has(o.id));
+      const li = feedRow(o, nowMs, !old && live.has(o.id) && !!seen && !seen.has(o.id));
       if (old) li.classList.add('swap');                     // строка обновилась (пришло имя) — мягко проявляем
+      else if (!live.has(o.id)) li.classList.add('paged');   // подгружена при прокрутке — просто проявляется
       feedNodes.set(id, { li, sig });
       return li;
     });
@@ -1353,6 +1401,13 @@
   });
   AI.mount({ card: $('aiCard'), tab: $('tabbar').querySelector('[data-view="ai"]'), asOf: $('aiAsOf'), warn: $('aiWarn'),
     tiles: $('aiTiles'), legend: $('aiLegend'), quiet: $('aiQuiet') });
+  // Долистали ленту почти до конца — подгружаем следующие оплаты за сегодня.
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) loadMoreToday(); },
+      { rootMargin: '0px 0px ' + NEAR_END_PX + 'px 0px' }).observe($('feedMore'));
+  }
+  stacked.addEventListener('change', () => { showFeedMore(); if (S.live) renderFeed(S.live.feed, true); });
+  showFeedMore();
   Partners.mount({
     dialog: $('partners'), open: $('partnersBtn'), close: $('partnersClose'), form: $('partnerForm'), name: $('partnerName'),
     add: $('partnerAdd'), error: $('partnerError'), invite: $('invite'), inviteFor: $('inviteFor'), inviteLink: $('inviteLink'),
