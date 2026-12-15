@@ -707,7 +707,9 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   border-radius: 999px; font-size: 13px; font-weight: 600; vertical-align: middle; }
 .foot .sound-btn svg { width: 16px; height: 16px; }
 
-.wall { display: block; position: relative; min-height: max(560px, calc(100dvh - 60px)); }
+/* на компьютере главный экран — ровно окно: сверху поле страницы (12 точек), снизу край окна — полоска света;
+   «Сегодня / Вчера / 7 дней» и остальная статистика — ниже, при прокрутке */
+.wall { display: block; position: relative; min-height: max(560px, calc(100dvh - 12px)); }
 .wall::before {
   content: ""; position: absolute; inset: -12px -22px 0; z-index: -2; pointer-events: none;
   background:
@@ -811,7 +813,7 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 
 /* полоска света, как подсветка салона; вспыхивает, когда комета долетает */
 .glow-line {
-  position: absolute; left: 8%; right: 8%; bottom: -2px; height: 2px; z-index: 3; pointer-events: none;
+  position: absolute; left: 8%; right: 8%; bottom: 0; height: 2px; z-index: 3; pointer-events: none;
   background: linear-gradient(90deg, transparent, #ff7a1a 18%, #ffb867 50%, #ff7a1a 82%, transparent);
   box-shadow: 0 0 22px 3px rgba(255, 130, 40, .5), 0 0 60px 8px rgba(255, 130, 40, .16);
   opacity: .75;
