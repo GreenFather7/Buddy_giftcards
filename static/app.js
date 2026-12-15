@@ -407,7 +407,7 @@
   const AI_EVERY_MS = 60000;                                 // отчёт smartAIbot сервер обновляет раз в 5 минут
   const HEAT_SECONDS = 60;                                   // сколько остывает свежая строка (как --heat-time в style.css)
   const HEAT_HOT_SECONDS = 20;                               // первые секунды строка горит в полную силу
-  const FEED_ROW_PX = 50;                                    // шаг строки ленты на широком экране: высота 44 + отступ 6
+  const FEED_ROW_PX = 60;                                    // шаг строки ленты на широком экране: высота 54 + отступ 6
   const FEED_ROWS = { min: 5, max: 24, stacked: 8, phone: 12 };
   const wide = matchMedia('(min-width: 1081px)');            // лента стоит справа во всю высоту экрана
 
@@ -465,13 +465,15 @@
     const fit = Math.floor(($('feed').clientHeight + 6) / FEED_ROW_PX);
     return Math.max(FEED_ROWS.min, Math.min(FEED_ROWS.max, fit));
   }
+  // Коротко, чтобы влезало: «сейчас», «5 мин», «14:20», «вчера 23:10».
   function agoText(age, when) {
-    if (age < 60) return 'только что';
-    if (age < 3600) return Math.floor(age / 60) + ' мин назад';
+    if (age < 60) return 'сейчас';
+    if (age < 3600) return Math.floor(age / 60) + ' мин';
     return whenText(when);
   }
 
-  // Строка ленты. Свежая горит янтарём и остывает: возраст передаём в оформление (--age).
+  // Строка ленты в две линии, без обрезки: сверху — что купили и сумма, снизу — когда, «новый» и прибыль.
+  // Свежая строка горит янтарём и остывает: возраст передаём в оформление (--age).
   function feedRow(o, nowMs, fresh) {
     const when = o.seen || o.ts, age = Math.max(0, (nowMs - ts(when).getTime()) / 1000);
     const title = orderTitle(o);
@@ -481,8 +483,9 @@
     },
     productIcon(o),
     h('span', { class: 'feed-title', text: orderTitle(o, true) }),
-    h('span', { class: 'feed-sub' }, newBadge(o), agoText(age, when) + (o.profit ? ' · прибыль ' + rub(o.profit) : '')),
-    h('span', { class: 'feed-sum', text: rub(o.rub) }));
+    h('span', { class: 'feed-sum', text: rub(o.rub) }),
+    h('span', { class: 'feed-sub' }, newBadge(o), agoText(age, when)),
+    h('span', { class: 'feed-gain', title: 'прибыль', text: o.profit ? '+' + rub(o.profit) : '' }));
     item.dataset.order = String(o.id);
     if (age < HEAT_SECONDS) {
       item.dataset.heat = age < HEAT_HOT_SECONDS ? 'hot' : 'warm';

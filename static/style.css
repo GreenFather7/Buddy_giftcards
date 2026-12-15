@@ -225,12 +225,19 @@ button { cursor: pointer; }
 .feed-list { list-style: none; display: grid; gap: 6px; align-content: start; flex: 1 1 0; min-height: 0; overflow: hidden; }
 .feed-list li.fresh { animation: drop .55s var(--ease) both; }
 @keyframes drop { from { opacity: 0; transform: translateY(-12px) scale(.98); } }
+/* строка ленты в две линии: [значок] что купили — сумма / когда, «новый» — прибыль */
 .feed-item {
-  position: relative; isolation: isolate; width: 100%; height: 44px;
-  display: grid; grid-template-columns: 26px minmax(0, auto) minmax(0, 1fr) auto; gap: 10px; align-items: center;
+  position: relative; isolation: isolate; width: 100%; height: 54px;
+  display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; grid-template-rows: auto auto;
+  column-gap: 10px; row-gap: 1px; align-items: center; align-content: center;
   padding: 0 12px 0 9px; border: 0; border-radius: var(--r-row); background: rgba(255, 255, 255, .05);
   color: var(--text); text-align: left;
 }
+.feed-item .feed-ico { grid-row: 1 / 3; }
+.feed-item .feed-sub { grid-column: 2; grid-row: 2; line-height: 1.25; }
+.feed-gain { grid-column: 3; grid-row: 2; text-align: right; font-size: 12.5px; font-weight: 700; color: var(--good-text);
+  font-variant-numeric: tabular-nums; white-space: nowrap; line-height: 1.25; }
+.feed-item[data-heat] .feed-gain { color: inherit; opacity: .85; }   /* на янтаре зелёный не читается */
 .feed-item::before {
   content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; opacity: 0; pointer-events: none;
   background: linear-gradient(90deg, var(--amber-hi), var(--amber) 45%, var(--amber-low));
@@ -252,7 +259,7 @@ button { cursor: pointer; }
   background: var(--tile); color: #fff;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .09), 0 2px 6px -2px rgba(0, 0, 0, .5);
 }
-.feed-item .feed-ico { width: 26px; height: 26px; border-radius: 7px; }
+.feed-item .feed-ico { width: 30px; height: 30px; border-radius: 8px; }
 .feed-ico .logo { width: 64%; height: 64%; display: block; overflow: visible; }
 .feed-ico[data-logo="appstore"] { background: linear-gradient(180deg, #19c8fb, #1a74e8); }
 .feed-ico[data-logo="steam"] { background: linear-gradient(160deg, #1b2838, #2a6a9b); }
@@ -266,7 +273,7 @@ button { cursor: pointer; }
 .feed-ico[data-logo="gift"] { background: linear-gradient(160deg, #ff8a5c, #f2456f); }
 .feed-ico[data-logo="other"] { color: var(--text-2); }
 .feed-ico .present { font-size: 25px; line-height: 1; }      /* сам подарок (значок из каталога бота) */
-.feed-item .feed-ico .present { font-size: 17px; }
+.feed-item .feed-ico .present { font-size: 19px; }
 .logo-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
 
 /* smartAIbot: четыре плитки со средними за день и столбиками по дням, ниже — кто затих и на чём */
@@ -587,7 +594,7 @@ button.brow[aria-pressed="true"] { background: var(--series-soft); }
   .wt dd { font-size: 24px; }
   .wt.row dd { font-size: 18px; }
   .feed { padding: 12px 8px 8px; }
-  .feed-item { height: 46px; gap: 8px; }
+  .feed-item { height: 54px; column-gap: 8px; }
 
   /* переключатели — во всю ширину, удобно попадать пальцем */
   .filters { gap: 8px; }
@@ -630,6 +637,8 @@ button.brow[aria-pressed="true"] { background: var(--series-soft); }
   .tabbar button { font-size: 10px; letter-spacing: -.02em; }
   .ai-tiles { grid-template-columns: minmax(0, 1fr); }
   .top-right { gap: 7px; }                                   /* кнопка звука, «Онлайн» и часы помещаются в 320 точек */
+  .feed-item { padding: 0 10px 0 8px; column-gap: 7px; }    /* длинные названия гифт-карт влезают целиком */
+  .feed-item .feed-title { font-size: 13.5px; }
   .clock { font-size: 13px; }
   .brand { font-size: 19px; }
 }
