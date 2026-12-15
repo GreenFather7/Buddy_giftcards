@@ -483,12 +483,13 @@
     }
   }
 
-  // Строка ленты в две линии: большой круг — товар; сверху — что купили и сумма, снизу — маленькая аватарка
-  // покупателя ровно на линии с его именем, «новый» и когда. Без рамок.
+  // Строка ленты в две линии: большой круг — товар, на его правый край наложена маленькая аватарка покупателя —
+  // по высоте ровно на линии с его именем; сверху — что купили и сумма, снизу — кто, «новый» и когда. Без рамок.
   // Нажатие на строку открывает карточку покупателя (кнопка на всю строку), на аватарку с именем — чат в Telegram.
   function feedRow(o, nowMs, fresh) {
     const title = orderTitle(o);
-    const who = People.whoLink(o.who, o.user_id);
+    const who = People.whoLink(o.who, o.user_id, false);      // аватарка — на круге товара, у имени только текст
+    const badge = o.who ? People.avatar(o.who, o.user_id, 'badge') : null;
     const open = h('button', {
       class: 'feed-open', type: 'button', onclick: () => openUser(o.user_id, o.who),
       'aria-label': (o.first ? 'Новый покупатель ' : 'Покупатель ') + People.displayName(o.who, o.user_id) + ', ' + title
@@ -498,6 +499,7 @@
     const item = h('div', { class: 'feed-item' },
       open,
       productIcon(o),
+      badge,
       h('span', { class: 'feed-title', text: orderTitle(o, true) }),
       h('span', { class: 'feed-sum', text: rub(o.rub) }),
       h('span', { class: 'feed-sub' }, who, who ? h('span', { class: 'sep', text: '·' }) : null, newBadge(o), h('span', { class: 'ago' })));

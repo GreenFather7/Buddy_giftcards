@@ -789,10 +789,14 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wall .feed-ico .logo { width: 56%; height: 56%; }
 .wall .feed-ico img.logo { width: 66%; height: 66%; }      /* оригинальные звезда и кристалл Gram — с полями внутри файла */
 .wall .feed-item .feed-ico .present { font-size: 28px; }
-/* вторая строка: маленькая аватарка покупателя ровно на линии с именем и временем; левый край — как у названия */
-.wall .feed-item .feed-sub { height: 24px; line-height: 24px; align-items: center; }
-.wall .feed-sub .who { gap: 8px; align-items: center; }
-.wall .feed-sub .ava { width: 24px; height: 24px; font-size: 11px; }
+/* маленькая аватарка покупателя лежит на правом краю круга товара (тёмный вырез вокруг), а по высоте —
+   ровно на линии второй строки, где имя и время: обе стоят по центру одной и той же строки сетки */
+.wall .feed-item .feed-sub { height: 24px; line-height: 24px; align-items: center; align-self: center; }
+.wall .feed-item .ava-badge {
+  grid-column: 1; grid-row: 2; justify-self: end; align-self: center; margin-right: -9px;
+  width: 26px; height: 26px; font-size: 11px; z-index: 0; pointer-events: none;
+  box-shadow: 0 0 0 3px var(--page), inset 0 0 0 1px rgba(255, 255, 255, .14);
+}
 
 .wall .feed-ico[data-logo="appstore"] { color: #2b9df4; }
 .wall .feed-ico[data-logo="steam"] { color: #c7d5e0; }
