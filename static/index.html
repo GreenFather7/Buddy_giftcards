@@ -43,15 +43,9 @@
 </main>
 
 <div id="app" class="page" hidden>
+  <!-- Верх экрана чистый: связь показывается, только когда с ней беда; звук — внизу страницы -->
   <header class="top">
-    <div class="brand">Buddy</div>
-    <div class="top-right">
-      <button class="sound-btn" id="soundBtn" type="button" aria-pressed="true" aria-label="Выключить звук оплат">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="wave" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="mute" d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
-      </button>
-      <div class="sync" id="sync" aria-live="polite"><span class="dot"></span><span id="syncText">подключаюсь…</span></div>
-      <time class="clock" id="clock" aria-label="Время бота">--:--:--</time>
-    </div>
+    <div class="sync" id="sync" aria-live="polite"><span class="dot"></span><span id="syncText">подключаюсь…</span></div>
   </header>
 
   <aside class="card install" id="install" data-v="now" hidden>
@@ -176,6 +170,10 @@
     Время — как в базе бота. Оплата считается, когда заказ выполнен. Заказы админов, промокоды и тестовые платежи не считаются.
     Конверсия — сколько людей из тех, кто смотрел цену (открывал экран оплаты), купили; человек считается
     один раз за период. По попыткам — то же по экранам оплаты: кто сравнивал суммы, открыл несколько экранов.
+    <button class="sound-btn" id="soundBtn" type="button" aria-pressed="true" aria-label="Выключить звук оплат">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="wave" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="mute" d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
+      <span>Звук оплат</span>
+    </button>
     <button class="link" id="partnersBtn" type="button" hidden>Партнёры</button>
     <button class="link" id="logout" type="button" hidden>Выйти</button>
   </footer>

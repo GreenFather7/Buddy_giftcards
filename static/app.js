@@ -1058,15 +1058,6 @@
     $('syncText').textContent = text;
   }
 
-  // Часы в шапке идут по времени бота: сервер присылает его при каждом опросе.
-  let clockSkew = null;
-  function drawClock() {
-    if (clockSkew == null || document.hidden) return;
-    const d = new Date(Date.now() + clockSkew);
-    $('clock').textContent = hm(d);                          // без секунд: на главном — ничего лишнего
-  }
-  setInterval(drawClock, 1000);
-
   function applyLive(live) {
     const sync = live.sync;
     if (!sync.ready) {
@@ -1085,8 +1076,6 @@
     if ($('app').hidden) { $('app').hidden = false; playEnter(); }
     const dayChanged = S.now && S.now.slice(0, 10) !== live.now.slice(0, 10);
     S.now = live.now; S.first = live.first; S.live = live;
-    clockSkew = ts(live.now).getTime() - Date.now();
-    drawClock();
     // Страницу только что открыли или к ней вернулись: пропущенные оплаты покажет catchUp, а не лента.
     const back = S.away && !document.hidden && !S.catching;
     const mark = back ? loadMark(live.now) : null;
@@ -1104,7 +1093,7 @@
     else {
       const note = botsNote(sync.bots);
       if (note) setSync(note.kind, note.text, note.hint);
-      else setSync('ok', 'Онлайн', 'Новые оплаты подтягиваются каждые ' + sync.poll + ' с. Часы — время бота.');
+      else setSync('ok', 'Онлайн', 'Новые оплаты подтягиваются каждые ' + sync.poll + ' с.');
     }
     if (S.version !== sync.version || dayChanged) {
       S.version = sync.version;

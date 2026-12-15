@@ -92,9 +92,6 @@ button { cursor: pointer; }
 
 /* шапка */
 .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px; }
-.brand { display: flex; align-items: center; gap: 9px; font-size: 21px; font-weight: 800; letter-spacing: -.015em; }
-.brand img { border-radius: 8px; }
-.top-right { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .sync {
   display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text); font-size: 13px; font-weight: 700;
   padding: 4px 12px 4px 10px; border-radius: 999px; border: 1.5px solid rgba(255, 255, 255, .7);
@@ -108,7 +105,6 @@ button { cursor: pointer; }
 .sync.err .dot { background: var(--bad); box-shadow: 0 0 10px var(--bad); }
 .sync.err { color: var(--bad-text); border-color: rgba(251, 113, 133, .6); }
 @keyframes ping { to { transform: scale(3.4); opacity: 0; } }
-.clock { flex: none; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
 /* звук оплат: динамик с волнами — включён, с крестиком — выключен, мигает — ждёт касания страницы */
 .sound-btn {
   flex: none; width: 34px; height: 34px; display: grid; place-items: center; padding: 0; border-radius: 50%;
@@ -643,12 +639,7 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   }
 
   .card { padding: 14px; border-radius: 14px; }
-  .brand { font-size: 19px; }
-  .top-right { gap: 10px; }
   .sync { font-size: 12px; padding: 3px 10px 3px 9px; }
-  .top-right { gap: 10px; }
-  .sound-btn { width: 30px; height: 30px; }
-  .clock { font-size: 14px; }
 
   .wall { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "globe" "side" "feed"; gap: 12px; }
   .wall-space { height: calc(170px + min(82vw, 340px)); }
@@ -702,26 +693,22 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 @media (max-width: 360px) {
   .tabbar button { font-size: 10px; letter-spacing: -.02em; }
   .ai-tiles { grid-template-columns: minmax(0, 1fr); }
-  .top-right { gap: 7px; }                                   /* кнопка звука, «Онлайн» и часы помещаются в 320 точек */
   .feed-item { padding: 0 10px 0 8px; column-gap: 7px; }    /* длинные названия гифт-карт влезают целиком */
   .feed-item .feed-title { font-size: 13.5px; }
-  .clock { font-size: 13px; }
-  .brand { font-size: 19px; }
 }
 /* ══ Главный экран как у Cybercab: почти чёрная сцена, тёплый свет снизу, тонкие цифры, ничего лишнего ══
    Выручка дня (и сколько было вчера в это время), глобус в центре (нажатие — звездопад), под ним — оплаты,
    прибыль, покупатели (и новые из них) и «Темп» со вчерашним днём; справа — последние оплаты; по низу —
    полоска света, которая вспыхивает на каждой оплате. Средний чек, новые пользователи, конверсия и итог за
    всё время на главном скрыты — они во вкладке «График». */
-.brand { font-size: 12px; font-weight: 500; letter-spacing: .42em; text-transform: uppercase; opacity: .6; }
-.top-right { gap: 20px; }
-.sync { border: 0; padding: 0; font-size: 11px; font-weight: 500; letter-spacing: .2em; text-transform: uppercase; color: rgba(255, 255, 255, .5); }
-.sync .dot { width: 7px; height: 7px; }
-.sync.ok .dot::after { display: none; }
-.sync.ok #syncText { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }  /* связь есть — хватит точки */
-.clock { font-size: 13px; font-weight: 300; letter-spacing: .12em; color: rgba(255, 255, 255, .7); }
-.sound-btn { border-color: transparent; width: 30px; height: 30px; opacity: .55; }
-.sound-btn:hover { opacity: 1; }
+.top { justify-content: center; min-height: 0; padding: 0; }
+.top:not(:has(.sync:not(.ok))) { display: none; }          /* связь в порядке — верх пустой */
+.sync { font-size: 12px; font-weight: 600; letter-spacing: .04em; padding: 5px 14px 5px 11px; background: rgba(6, 5, 5, .7); }
+.sync.ok { display: none; }
+/* выключатель звука — внизу страницы, рядом с «Партнёрами» и «Выйти» */
+.foot .sound-btn { width: auto; height: auto; display: inline-flex; gap: 7px; margin: 0 0 0 8px; padding: 4px 12px 4px 9px;
+  border-radius: 999px; font-size: 13px; font-weight: 600; vertical-align: middle; }
+.foot .sound-btn svg { width: 16px; height: 16px; }
 
 .wall { display: block; position: relative; min-height: max(560px, calc(100dvh - 60px)); }
 .wall::before {
@@ -745,25 +732,32 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wall-sub { font-size: 13px; color: rgba(255, 255, 255, .5); max-width: 420px; }
 .wall-sub .delta { font-size: 13px; font-weight: 600; }
 /* кнопка звездопада спрятана (звездопад — нажатием на глобус), но остаётся для клавиатуры */
-.wall .replay-btn:not(:focus-visible):not(.on) {
+.wall .replay-btn:not(:focus-visible) {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: 0; border: 0; overflow: hidden; clip-path: inset(50%);
 }
 .wall .replay-btn { margin-top: 22px; border: 0; border-radius: 10px; background: #f2efe9; color: #0d0b09; font-weight: 600; }
 .wall .replay-btn .replay-ico { color: #0d0b09; }
 
-/* под глобусом — цифры дня и «Темп» со вчерашним днём, тонко и без карточек */
-.wall-side {
-  position: absolute; left: 0; right: 430px; bottom: 26px; transform: none; z-index: 2;
-  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 22px clamp(28px, 3.5vw, 64px);
+/* под глобусом по центру — оплаты, прибыль, покупатели; «Темп» со вчерашним днём — слева внизу, под выручкой */
+.wall-side { display: contents; }
+.wall .wall-tiles {
+  position: absolute; left: 50%; bottom: 30px; transform: translateX(-50%); z-index: 2;
+  display: grid; grid-template-columns: repeat(3, auto); justify-items: center; align-items: start; gap: 0 48px;
 }
-.wall .wall-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, auto)); align-items: start; gap: 0 clamp(30px, 3.4vw, 60px); }
-/* три ровные колонки: числа на одной линии, под ними подписи на одной линии, «из них новых» — третьей строкой */
+/* у каждой — число, под ним подпись, «из них новых» третьей строкой; всё по центру своей колонки */
 .wall .wt, .wall .wt.wide, .wall .wt.row { grid-column: auto; background: none; border: 0; box-shadow: none; padding: 0;
-  display: flex; flex-direction: column; justify-content: flex-start; align-items: flex-start; gap: 4px; min-width: 0; }
+  display: flex; flex-direction: column; justify-content: flex-start; align-items: center; gap: 4px; min-width: 0; text-align: center; }
 .wall .wt dd { order: 1; font-size: 26px; font-weight: 300; line-height: 1.1; letter-spacing: -.01em; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.wall .wt dt { order: 2; font-size: 10px; font-weight: 500; line-height: 1.3; letter-spacing: .24em; text-transform: uppercase; color: rgba(255, 255, 255, .42); white-space: nowrap; }
+/* разрядка букв даёт хвост справа — столько же слева, чтобы подпись стояла ровно по центру под числом */
+.wall .wt dt { order: 2; font-size: 10px; font-weight: 500; line-height: 1.3; letter-spacing: .24em; padding-left: .24em;
+  text-transform: uppercase; color: rgba(255, 255, 255, .42); white-space: nowrap; }
 .wall .wt .wt-note { order: 3; display: none; }
 .wall .wt .wt-note.new { display: block; padding: 0; color: #ffbd6e; font-size: 12.5px; font-weight: 500; line-height: 1.3; white-space: nowrap; }
+.wall .pace { position: absolute; left: 0; bottom: 26px; width: min(360px, 25%); z-index: 2; background: none; border: 0; box-shadow: none; padding: 0; }
+.wall .pace-head h3 { font-size: 10px; font-weight: 500; letter-spacing: .26em; text-transform: uppercase; color: rgba(255, 255, 255, .42); }
+.wall .pace-head span { font-size: 12px; color: rgba(255, 255, 255, .45); }
+.wall .pace-chart svg { max-height: 118px; }
+.wall .pace-legend { font-size: 11px; color: rgba(255, 255, 255, .45); }
 .wall .wt:not(:has(#dayOrders, #dayProfit, #dayBuyers)), .wall .wall-total { display: none; }
 .wall .pace { flex: 1 1 260px; max-width: 440px; background: none; border: 0; box-shadow: none; padding: 0; }
 .wall .pace-head h3 { font-size: 10px; font-weight: 500; letter-spacing: .26em; text-transform: uppercase; color: rgba(255, 255, 255, .42); }
@@ -773,7 +767,7 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 
 /* последние оплаты справа — всегда на виду, на всю высоту, внизу мягко тают; свежая сумма светится янтарём */
 .wall .feed {
-  position: absolute; right: 0; top: 10%; bottom: 3%; width: 390px; height: auto; z-index: 2; overflow: hidden;
+  position: absolute; right: 0; top: 10%; bottom: 3%; width: clamp(330px, 26vw, 400px); height: auto; z-index: 2; overflow: hidden;
   background: none; border: 0; box-shadow: none; padding: 0; contain: none; display: block;
   -webkit-mask-image: linear-gradient(#000 86%, transparent); mask-image: linear-gradient(#000 86%, transparent);
 }
@@ -827,21 +821,18 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   100% { opacity: .75; filter: none; }
 }
 
-/* планшет и телефон: всё в столбик — число, глобус, цифры дня и «Темп», весь список последних оплат (листается вниз) */
-@media (max-width: 1080px) {
+/* узкий ноутбук, планшет и телефон: всё в столбик — число, глобус, цифры дня, «Темп», весь список оплат */
+@media (max-width: 1279px) {
   .wall { display: flex; flex-direction: column; min-height: 0; }
   .wall-space { bottom: 0; height: 100%; }
   .wall-head { position: relative; top: 0; order: 1; text-align: center; padding-top: 4vh; }
   .wall-sub { justify-content: center; margin: 0 auto; }
   .hero-num { justify-content: center; }
   .wall .globe-slot { position: relative; left: auto; right: auto; top: auto; bottom: auto; order: 2; height: min(40vh, 92vw); margin: 2vh 0 0; }
-  .wall-side {
-    position: relative; left: auto; right: auto; bottom: auto; order: 3; width: min(560px, 100%); margin: 2vh auto 0;
-    flex-direction: column; align-items: stretch; gap: 22px;
-  }
-  .wall .wall-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 8px; }
-  .wall .wt { align-items: center; text-align: center; }
-  .wall .pace { flex: none; max-width: none; }
+  .wall-side { display: flex; position: relative; order: 3; width: min(560px, 100%); margin: 2vh auto 0;
+    flex-direction: column; align-items: stretch; gap: 22px; }
+  .wall .wall-tiles { position: static; transform: none; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 8px; }
+  .wall .pace { position: static; width: auto; }
   .wall .feed { position: relative; right: auto; top: auto; bottom: auto; order: 4; width: min(560px, 100%); margin: 3vh auto 4vh;
     overflow: visible; -webkit-mask-image: none; mask-image: none; }
 }
@@ -854,7 +845,7 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   .wall .feed-item .feed-title { font-size: 16px; }
   .wall .feed-item .feed-sum { font-size: 20px; }
   .wall .wt dd { font-size: 22px; }
-  .wall .wt dt { font-size: 9px; letter-spacing: .18em; }
+  .wall .wt dt { font-size: 9px; letter-spacing: .18em; padding-left: .18em; }
   .tabbar button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }  /* меню — только значки */
   .tabbar { padding-top: 10px; background: rgba(6, 5, 5, .94); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
   .tabbar svg { stroke-width: 1.6; }
