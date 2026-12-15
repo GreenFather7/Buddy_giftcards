@@ -78,6 +78,26 @@ class BotsTest(unittest.TestCase):
         self.store.rebuild_all()
         return self.store.reader()
 
+    def test_first_payment_of_a_buyer_in_any_bot_is_marked_new(self):
+        # Arrange: покупатель 10 впервые платит в боте звёзд, потом в Steam-боте; 20 — только в Steam-боте,
+        # у 30 первая оплата вернулась (она не считается покупкой)
+        con = self.load(
+            invoices=[stars_invoice(1, 10, "2026-06-01 10:00:00"), stars_invoice(2, 10, "2026-06-01 11:00:00"),
+                      stars_invoice(3, 30, "2026-06-01 09:00:00", status="REFUNDED"),
+                      stars_invoice(4, 30, "2026-06-01 09:30:00")],
+            steam_rows=[steam(1, 10, "2026-06-01 12:00:00"), steam(2, 20, "2026-06-01 13:00:00")])
+
+        # Act
+        feed = queries.live(con, "2026-06-01 23:00:00")["feed"]
+        paid = queries.payments(con, DAY, NEXT_DAY)["rows"]
+
+        # Assert
+        marks = {o["id"]: o["first"] for o in feed}
+        self.assertEqual(marks, {"1": True, "2": False, "T-1": False, "T-2": True, "4": True})
+        self.assertEqual({o["id"]: o["first"] for o in paid}, {"1": True, "2": False, "3": False, "4": True,
+                                                                "T-1": False, "T-2": True})
+        self.assertEqual([o["first"] for o in queries.user(con, "10")["list"]], [False, False, True])
+
     def test_gram_screen_is_one_attempt_and_paid_row_is_revenue(self):
         # Arrange: один экран оплаты Gram-бота — две строки в одну секунду (Tribute и CryptoBot)
         con = self.load(gram_rows=[

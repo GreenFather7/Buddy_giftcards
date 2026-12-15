@@ -165,6 +165,7 @@ button { cursor: pointer; }
 .wt.wide { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; column-gap: 10px; }
 .wt.wide dt { grid-column: 1 / -1; }
 .wt .wt-note { padding-bottom: 5px; color: var(--text-2); font-size: 12.5px; font-weight: 600; }
+.wt .wt-note.new { color: var(--link); }                      /* новые покупатели — тем же цветом, что пометка «новый» */
 .wt.row { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 9px 14px; }
 .wt.row dt { font-size: clamp(13.5px, 1vw, 16px); }
 .wt.row dd { font-size: clamp(18px, 1.3vw, 22px); }
@@ -405,6 +406,8 @@ tbody tr.click:hover, tbody tr.click:focus { background: var(--surface-2); outli
 tbody tr:last-child td { border-bottom: 0; }
 .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 650; background: var(--surface-2); color: var(--text-2); margin-left: 6px; }
 .badge.new { background: var(--series-soft); color: var(--link); border: 1px solid rgba(247, 169, 40, .4); }
+.feed-sub .badge { margin: 0 6px 0 0; padding: 0 7px; font-size: 11px; }
+.feed-item[data-heat="hot"] .badge.new { background: var(--amber-ink); color: var(--amber-hi); border-color: transparent; }
 .badge.bad { background: var(--warn-bg); color: #fcd34d; }
 .more { display: flex; justify-content: center; margin-top: 12px; }
 .btn { border: 1px solid var(--border); background: rgba(255, 255, 255, .06); padding: 8px 16px; border-radius: 10px; font-weight: 650; transition: background .2s, box-shadow .3s; }

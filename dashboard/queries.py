@@ -377,6 +377,19 @@ def _order(row):
     }
 
 
+def _with_first(con, orders):
+    """Помечает первую оплату покупателя за всё время во всех ботах (на странице — «новый»).
+
+    Первая оплата — самая ранняя из тех, где деньги получены (state=1): возвраты покупкой не считаются.
+    """
+    ids = sorted({int(o["user_id"]) for o in orders if o["state"] == 1})
+    first = {}
+    if ids:
+        first = dict(con.execute("SELECT user_id, first_ts FROM buyers WHERE user_id IN (%s)"
+                                 % ",".join("?" * len(ids)), ids))
+    return [dict(o, first=o["state"] == 1 and first.get(int(o["user_id"])) == o["ts"]) for o in orders]
+
+
 def payments(con, a, b, dim=None, val=None, offset=0, limit=50):
     flt, params = _filter(dim, val)
     where = "ts>=? AND ts<?" + flt
@@ -384,7 +397,7 @@ def payments(con, a, b, dim=None, val=None, offset=0, limit=50):
     rows = con.execute(
         "SELECT %s FROM orders WHERE %s ORDER BY ts DESC LIMIT ? OFFSET ?" % (ORDER_COLS, where),
         [a, b] + params + [int(limit), int(offset)]).fetchall()
-    return {"total": total, "rows": [_order(r) for r in rows], "offset": int(offset)}
+    return {"total": total, "rows": _with_first(con, [_order(r) for r in rows]), "offset": int(offset)}
 
 
 def user(con, user_id):
@@ -400,8 +413,8 @@ def user(con, user_id):
             break
     life = con.execute(
         "SELECT first_ts, last_ts, n, rub, profit FROM buyers WHERE user_id=?", (uid,)).fetchone()
-    orders = [_order(r) for r in con.execute(
-        "SELECT %s FROM orders WHERE user_id=? ORDER BY ts DESC LIMIT 500" % ORDER_COLS, (uid,))]
+    orders = _with_first(con, [_order(r) for r in con.execute(
+        "SELECT %s FROM orders WHERE user_id=? ORDER BY ts DESC LIMIT 500" % ORDER_COLS, (uid,))])
     months = [{"k": k, "orders": n, "rub": round(rub or 0), "profit": round(profit or 0)}
               for k, n, rub, profit in con.execute(
                   "SELECT substr(ts,1,7), COUNT(*), SUM(rub), SUM(profit) FROM orders "
@@ -520,8 +533,8 @@ def live(con, now):
         return {"orders": c, "rub": round(r), "profit": round(p), "buyers": bu}
 
     one = dt.timedelta(days=1)
-    feed = [_order(r) for r in con.execute(
-        "SELECT %s FROM orders WHERE state=1 ORDER BY seen DESC, id DESC LIMIT 30" % ORDER_COLS)]
+    feed = _with_first(con, [_order(r) for r in con.execute(
+        "SELECT %s FROM orders WHERE state=1 ORDER BY seen DESC, id DESC LIMIT 30" % ORDER_COLS)])
     starts = [s for s in (first_order, first_user) if s]
     return {
         "now": now,

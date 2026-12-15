@@ -416,6 +416,7 @@
     $('dayProfit').textContent = rub(day.profit);
     $('dayProfitNote').textContent = day.margin == null ? '' : 'маржа ' + pct(day.margin);
     $('dayBuyers').textContent = int(day.buyers);
+    $('dayBuyersNew').textContent = day.new_buyers == null ? '' : 'из них новых ' + int(day.new_buyers);
     $('dayUsers').textContent = day.new_users == null ? '—' : int(day.new_users);
     $('dayConv').textContent = day.attempts ? pct(day.conv) : '—';
   }
@@ -453,6 +454,9 @@
     return tile;
   }
 
+  // Первая оплата покупателя во всех ботах — пометка «новый».
+  const newBadge = (o) => (o.first ? h('span', { class: 'badge new', text: 'новый' }) : null);
+
   // Сколько строк ленты помещается: на широком экране — по высоте колонки.
   function feedCount() {
     if (isPhone()) return FEED_ROWS.phone;
@@ -472,11 +476,11 @@
     const title = orderTitle(o);
     const item = h('button', {
       class: 'feed-item', type: 'button', onclick: () => openUser(o.user_id),
-      'aria-label': 'Покупатель ' + o.user_id + ', ' + title + ', ' + rub(o.rub) + ', прибыль ' + rub(o.profit),
+      'aria-label': (o.first ? 'Новый покупатель ' : 'Покупатель ') + o.user_id + ', ' + title + ', ' + rub(o.rub) + ', прибыль ' + rub(o.profit),
     },
     productIcon(o),
     h('span', { class: 'feed-title', text: orderTitle(o, true) }),
-    h('span', { class: 'feed-sub', text: agoText(age, when) + (o.profit ? ' · прибыль ' + rub(o.profit) : '') }),
+    h('span', { class: 'feed-sub' }, newBadge(o), agoText(age, when) + (o.profit ? ' · прибыль ' + rub(o.profit) : '')),
     h('span', { class: 'feed-sum', text: rub(o.rub) }));
     item.dataset.order = String(o.id);
     if (age < HEAT_SECONDS) {
@@ -812,8 +816,9 @@
   function orderCells(o, withUser) {
     return [
       h('td', { text: whenText(o.ts, true) }),
-      withUser ? h('td', { class: 'l', text: o.user_id }) : null,
-      h('td', { class: 'l' }, orderTitle(o), o.state === 2 ? h('span', { class: 'badge bad', text: 'возврат или не выдан' }) : null),
+      withUser ? h('td', { class: 'l' }, o.user_id, newBadge(o)) : null,
+      h('td', { class: 'l' }, orderTitle(o), withUser ? null : newBadge(o),
+        o.state === 2 ? h('span', { class: 'badge bad', text: 'возврат или не выдан' }) : null),
       h('td', { text: rub(o.rub) }),
       h('td', { text: o.state === 2 ? '—' : rub(o.profit) }),
       h('td', { class: 'l', text: whereText(o) }),
@@ -830,7 +835,7 @@
     },
     productIcon(o),
     h('span', { class: 'feed-main' },
-      h('span', { class: 'feed-title' }, orderTitle(o, true), bad ? h('span', { class: 'badge bad', text: 'возврат или не выдан' }) : null),
+      h('span', { class: 'feed-title' }, orderTitle(o, true), newBadge(o), bad ? h('span', { class: 'badge bad', text: 'возврат или не выдан' }) : null),
       h('span', { class: 'feed-sub', text: sub.filter(Boolean).join(' · ') })),
     h('span', { class: 'feed-sum' }, rub(o.rub), h('small', { class: bad ? 'none' : null, text: bad ? '—' : profitText(o.profit) }))));
   }
