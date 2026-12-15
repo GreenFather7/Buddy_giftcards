@@ -329,10 +329,16 @@ def buyers(con, a, b, dim=None, val=None, sort="rub", desc=True, q="", offset=0,
     flt, params = _filter(dim, val)
     where = "ts>=? AND ts<? AND state=1" + flt
     args = [a, b] + params
-    q = "".join(ch for ch in (q or "") if ch.isdigit())[:20]
-    if q:
+    # Цифры — начало Telegram ID; иначе — часть имени или ника (из тех, кого статистика уже узнала у ботов).
+    text = " ".join((q or "").lower().replace("@", " ").split())[:40]
+    digits = "".join(ch for ch in text if ch.isdigit())[:20]
+    if text and text == digits:
         where += " AND CAST(user_id AS TEXT) LIKE ?"
-        args.append(q + "%")
+        args.append(digits + "%")
+    elif text:
+        pattern = "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        where += " AND user_id IN (SELECT user_id FROM people WHERE search LIKE ? ESCAPE '\\')"
+        args.append(pattern)
     total = con.execute("SELECT COUNT(DISTINCT user_id) FROM orders WHERE " + where, args).fetchone()[0]
     order = BUYER_SORT.get(sort, "rub") + (" DESC" if desc else " ASC")
     rows = con.execute(

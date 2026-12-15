@@ -176,6 +176,14 @@ def make_handler(config, store, syncer):
     sessions = Sessions(config.password, store.secret("session_secret"), partners) if config.password else None
     throttle = Throttle()
     static_root = os.path.realpath(config.static_dir)
+    people = getattr(syncer, "people", None)       # ники, имена и аватарки покупателей (None — выключено)
+
+    def named(rows):
+        return people.attach(rows) if people else rows
+
+    def data_version():
+        """Ответы пересчитываются и при новых оплатах, и когда узнали новых людей."""
+        return (store.version, people.version if people else 0)
 
     def sync_state():
         st = syncer.status
@@ -224,6 +232,7 @@ def make_handler(config, store, syncer):
                     out.update(queries.live(with_con, store.now()))
                 finally:
                     with_con.close()
+                out["feed"] = named(out["feed"])
             return out
         if path not in DATA_PATHS:
             return None
@@ -244,17 +253,21 @@ def make_handler(config, store, syncer):
                 return queries.breakdown(con, q.get("by", "product"), a, b, now, dim, val)
             if path == "/api/buyers":
                 a, b = period(q)
-                return queries.buyers(
+                out = queries.buyers(
                     con, a, b, dim, val, q.get("sort", "rub"), q.get("dir", "desc") != "asc",
                     q.get("q", ""), max(0, int(q.get("offset", 0))),
                     min(200, max(1, int(q.get("limit", 50)))))
+                return dict(out, rows=named(out["rows"]))
             if path == "/api/payments":
                 a, b = period(q)
-                return queries.payments(
+                out = queries.payments(
                     con, a, b, dim, val, max(0, int(q.get("offset", 0))),
                     min(200, max(1, int(q.get("limit", 50)))))
+                return dict(out, rows=named(out["rows"]))
             if path == "/api/user":
-                return queries.user(con, q["id"])
+                out = queries.user(con, q["id"])
+                who = people.who(q["id"]) if people else None
+                return dict(out, who=who) if who and isinstance(out, dict) else out
         finally:
             con.close()
         return None
@@ -268,13 +281,14 @@ def make_handler(config, store, syncer):
             log.debug("%s %s", self.address_string(), fmt % args)
 
         def _send(self, status, body, ctype, extra=None):
-            if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
+            if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or "") and not ctype.startswith("image/"):
                 body = gzip.compress(body, 5)
                 extra = dict(extra or {}, **{"Content-Encoding": "gzip"})
+            extra = dict(extra or {})
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", extra.pop("Cache-Control", "no-store"))
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
@@ -414,6 +428,14 @@ def make_handler(config, store, syncer):
                            {"Retry-After": str(wait)})
             return bool(wait)
 
+        def _avatar(self, raw_id):
+            """Фото покупателя из Telegram (по нику), со своего адреса. Нет фото — 404: страница покажет букву."""
+            img = people.avatar(int(raw_id)) if people and raw_id.isascii() and raw_id.isdigit() and len(raw_id) <= 20 else None
+            if not img:
+                self._send(404, b"", "text/plain; charset=utf-8", {"Cache-Control": "private, max-age=3600"})
+                return
+            self._send(200, img, "image/jpeg", {"Cache-Control": "private, max-age=86400"})
+
         def _redeem(self, body):
             """Партнёр открыл свою ссылку: гасим её и запоминаем вход в этом браузере."""
             if partners is None:
@@ -499,11 +521,15 @@ def make_handler(config, store, syncer):
                     self._json(401, {"error": "нужен вход"})
                     return
                 q = {k: v[-1] for k, v in urllib.parse.parse_qs(url.query).items()}
+                if path == "/api/avatar":
+                    self._avatar(q.get("id", ""))
+                    return
                 key = path + "?" + urllib.parse.urlencode(sorted(q.items()))
                 # Живой экран и повтор дня зависят от текущей минуты; у пропущенных оплат отметка у каждого
                 # устройства своя — такие ответы не копим, чтобы не вытеснять из памяти остальные.
                 ttl = 4 if path in ("/api/live", "/api/replay") else 0 if path in ("/api/missed", "/api/ai") else 300
-                body = cache.get(key, store.version, ttl) if ttl else None
+                version = data_version()
+                body = cache.get(key, version, ttl) if ttl else None
                 if body is None:
                     try:
                         obj = api(path, q)
@@ -519,7 +545,7 @@ def make_handler(config, store, syncer):
                         return
                     body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
                     if ttl:
-                        cache.put(key, store.version, body)
+                        cache.put(key, version, body)
                 self._send(200, body, "application/json; charset=utf-8")
                 return
             rel = "index.html" if path in ("", "/") else path.lstrip("/")

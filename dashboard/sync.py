@@ -58,11 +58,12 @@ def brief(exc):
 
 
 class Syncer(threading.Thread):
-    def __init__(self, store, client, poll_seconds=30, green=None):
+    def __init__(self, store, client, poll_seconds=30, green=None, people=None):
         super().__init__(name="sync", daemon=True)
         self.store = store
         self.client = client
         self.green = green              # вход статистики smartAIbot (None — не настроен)
+        self.people = people            # ники и имена покупателей, которых показывает страница
         self._green_next = 0.0
         self.poll_seconds = poll_seconds
         self.stop_event = threading.Event()
@@ -98,6 +99,7 @@ class Syncer(threading.Thread):
             if self.store.ready:
                 self._tick()
                 self._other_bots()
+                self._refresh_people()
             else:
                 self._backfill()
             self.status["last_ok"] = time.time()
@@ -138,6 +140,17 @@ class Syncer(threading.Thread):
             return
         self._green_next = time.time() + wait
         self.status["green"] = {"state": "error", "error": text}
+
+    def _refresh_people(self):
+        """Ники и имена тех, кого показывает страница. Их сбой не мешает оплатам; неверный ключ — как везде."""
+        if self.people is None:
+            return
+        try:
+            self.people.refresh(self.client)
+        except AuthError:
+            raise
+        except Exception:  # фоновый поток не должен умирать из-за имён
+            log.exception("ники и имена: сбой")
 
     def _undo(self):
         """Отменяет недописанный проход: иначе строки остались бы записанными, а итоги по ним — нет."""

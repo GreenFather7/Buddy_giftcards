@@ -28,6 +28,7 @@ import time
 import typing
 
 from .green import save_history as save_green_history
+from .people import SCHEMA as PEOPLE_SCHEMA
 
 PAID_STATUSES = {"PAYMENT COMPLETED", "PROCESSING", "TRANSACTION_COMPLETED", "COMPLETED"}
 # Оплачен, но деньги возвращены или выдать не удалось.
@@ -126,7 +127,7 @@ CREATE TABLE IF NOT EXISTS attempts(
   PRIMARY KEY(day, bot, product, channel)) WITHOUT ROWID"""
 USER_DAYS_TABLE = """
 CREATE TABLE IF NOT EXISTS user_days(day TEXT, bot TEXT, n INTEGER, PRIMARY KEY(day, bot)) WITHOUT ROWID"""
-SCHEMA += ATTEMPTS_TABLE + ";" + USER_DAYS_TABLE + ";"
+SCHEMA += ATTEMPTS_TABLE + ";" + USER_DAYS_TABLE + ";" + PEOPLE_SCHEMA   # ники и имена — для поиска покупателей
 
 NOT_ADMIN = "user_id NOT IN (SELECT user_id FROM users WHERE is_admin=1)"
 

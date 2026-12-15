@@ -405,6 +405,7 @@
   const AI = window.BuddyAI;                                 // раздел smartAIbot — в ai.js
   const Sound = window.BuddySound;                           // звон монет и щелчки счётчика — в sound.js
   const Partners = window.BuddyPartners;                     // вход партнёров по ссылке — в partners.js
+  const People = window.BuddyPeople;                         // аватарка, имя и чат покупателя — в people.js
   const AI_EVERY_MS = 60000;                                 // отчёт smartAIbot сервер обновляет раз в 5 минут
   const HEAT_SECONDS = 60;                                   // сколько остывает свежая строка (как --heat-time в style.css)
   const HEAT_HOT_SECONDS = 20;                               // первые секунды строка горит в полную силу
@@ -473,21 +474,26 @@
     return whenText(when);
   }
 
-  // Строка ленты в две линии, без обрезки: сверху — что купили и сумма, снизу — когда, «новый» и прибыль.
+  // Строка ленты в две линии, без обрезки: сверху — что купили и сумма, снизу — кто, когда, «новый» и прибыль.
+  // Нажатие на строку открывает карточку покупателя (кнопка на всю строку), на аватарку с именем — чат в Telegram.
   // Свежая строка горит янтарём и остывает: возраст передаём в оформление (--age).
   function feedRow(o, nowMs, fresh) {
     const when = o.seen || o.ts, age = Math.max(0, (nowMs - ts(when).getTime()) / 1000);
     const title = orderTitle(o);
-    const item = h('button', {
-      class: 'feed-item', type: 'button', onclick: () => openUser(o.user_id),
-      'aria-label': (o.first ? 'Новый покупатель ' : 'Покупатель ') + o.user_id + ', ' + title + ', ' + rub(o.rub) + ', прибыль ' + rub(o.profit),
-    },
-    productIcon(o),
-    h('span', { class: 'feed-title', text: orderTitle(o, true) }),
-    h('span', { class: 'feed-sum', text: rub(o.rub) }),
-    h('span', { class: 'feed-sub' }, newBadge(o), agoText(age, when)),
-    h('span', { class: 'feed-gain', title: 'прибыль', text: o.profit ? '+' + rub(o.profit) : '' }));
-    item.dataset.order = String(o.id);
+    const who = People.whoLink(o.who, o.user_id);
+    const open = h('button', {
+      class: 'feed-open', type: 'button', onclick: () => openUser(o.user_id, o.who),
+      'aria-label': (o.first ? 'Новый покупатель ' : 'Покупатель ') + People.displayName(o.who, o.user_id) + ', ' + title
+        + ', ' + rub(o.rub) + ', прибыль ' + rub(o.profit),
+    });
+    open.dataset.order = String(o.id);
+    const item = h('div', { class: 'feed-item' },
+      open,
+      productIcon(o),
+      h('span', { class: 'feed-title', text: orderTitle(o, true) }),
+      h('span', { class: 'feed-sum', text: rub(o.rub) }),
+      h('span', { class: 'feed-sub' }, who, who ? h('span', { class: 'sep', text: '·' }) : null, newBadge(o), agoText(age, when)),
+      h('span', { class: 'feed-gain', title: 'прибыль', text: o.profit ? '+' + rub(o.profit) : '' }));
     if (age < HEAT_SECONDS) {
       item.dataset.heat = age < HEAT_HOT_SECONDS ? 'hot' : 'warm';
       item.style.setProperty('--age', String(Math.round(age)));
@@ -502,7 +508,7 @@
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.order : null;
     list.replaceChildren(...rows.map((o) => feedRow(o, nowMs, !!seen && !seen.has(o.id))));
     // Лента пересобирается при каждом обновлении — возвращаем фокус на ту же оплату.
-    const again = focused && [...list.querySelectorAll('.feed-item')].find((item) => item.dataset.order === focused);
+    const again = focused && [...list.querySelectorAll('.feed-open')].find((item) => item.dataset.order === focused);
     if (again) again.focus({ preventScroll: true });
     // Каждая новая оплата — комета к глобусу (сначала ранние, чтобы порядок совпал с лентой).
     // После открытия страницы новые оплаты показывает catchUp — все разом, а не только те, что уместились в ленту.
@@ -813,15 +819,18 @@
     if (S.sort === key) th.setAttribute('aria-sort', S.dir === 'desc' ? 'descending' : 'ascending');
     return th;
   }
-  const clickRow = (userId, cells) => h('tr', {
-    class: 'click', tabindex: '0', onclick: () => openUser(userId),
-    onkeydown: (ev) => { if (ev.key === 'Enter') openUser(userId); },
+  const clickRow = (row, cells) => h('tr', {
+    class: 'click', tabindex: '0', onclick: () => openUser(row.user_id, row.who),
+    onkeydown: (ev) => { if (ev.key === 'Enter') openUser(row.user_id, row.who); },
   }, cells);
+  // Покупатель в таблице и списке: аватарка и имя (ID — в подсказке), а пока имени не знаем — ID.
+  const buyerName = (row) => h('span', { class: 'buyer', title: 'ID ' + row.user_id },
+    People.avatar(row.who, row.user_id), h('span', { class: 'buyer-name', text: People.displayName(row.who, row.user_id) }));
 
   function orderCells(o, withUser) {
     return [
       h('td', { text: whenText(o.ts, true) }),
-      withUser ? h('td', { class: 'l' }, o.user_id, newBadge(o)) : null,
+      withUser ? h('td', { class: 'l' }, buyerName(o), newBadge(o)) : null,
       h('td', { class: 'l' }, orderTitle(o), withUser ? null : newBadge(o),
         o.state === 2 ? h('span', { class: 'badge bad', text: 'возврат или не выдан' }) : null),
       h('td', { text: rub(o.rub) }),
@@ -834,9 +843,9 @@
   // На телефоне вместо широкой таблицы — строки, как в ленте.
   function payRow(o, withUser) {
     const bad = o.state === 2;
-    const sub = [whenText(o.ts), withUser ? 'ID ' + o.user_id : null, whereText(o), dimLabel('method', o.method)];
+    const sub = [whenText(o.ts), withUser ? People.displayName(o.who, o.user_id) : null, whereText(o), dimLabel('method', o.method)];
     return h('li', {}, h(withUser ? 'button' : 'div', {
-      class: 'row-item iconed', type: withUser ? 'button' : null, onclick: withUser ? () => openUser(o.user_id) : null,
+      class: 'row-item iconed', type: withUser ? 'button' : null, onclick: withUser ? () => openUser(o.user_id, o.who) : null,
     },
     productIcon(o),
     h('span', { class: 'feed-main' },
@@ -845,10 +854,10 @@
     h('span', { class: 'feed-sum' }, rub(o.rub), h('small', { class: bad ? 'none' : null, text: bad ? '—' : profitText(o.profit) }))));
   }
   function buyerRow(r, i, whole) {
-    return h('li', {}, h('button', { class: 'row-item ranked', type: 'button', onclick: () => openUser(r.user_id) },
+    return h('li', {}, h('button', { class: 'row-item ranked', type: 'button', onclick: () => openUser(r.user_id, r.who) },
       h('span', { class: 'row-rank', text: String(i + 1) }),
       h('span', { class: 'feed-main' },
-        h('span', { class: 'feed-title' }, 'ID ' + r.user_id, r.is_new && !whole ? h('span', { class: 'badge new', text: 'новый' }) : null),
+        h('span', { class: 'feed-title' }, buyerName(r), r.is_new && !whole ? h('span', { class: 'badge new', text: 'новый' }) : null),
         h('span', { class: 'feed-sub', text: int(r.orders) + ' ' + plural(r.orders, 'оплата', 'оплаты', 'оплат') + ' · последняя ' + whenText(r.last) })),
       h('span', { class: 'feed-sum' }, rub(r.rub), h('small', { text: profitText(r.profit) }))));
   }
@@ -870,12 +879,12 @@
     } else if (S.tab === 'buyers') {
       $('listNote').textContent = 'Покупателей за период: ' + int(S.total) + '. Нажмите на строку — откроется всё по этому покупателю.';
       host.replaceChildren(h('table', {},
-        h('thead', {}, h('tr', {}, h('th', { text: '№' }), h('th', { class: 'l', text: 'ID покупателя' }),
+        h('thead', {}, h('tr', {}, h('th', { text: '№' }), h('th', { class: 'l', text: 'Покупатель' }),
           sortHead('Выручка', 'rub'), sortHead('Прибыль', 'profit'), sortHead('Оплат', 'orders'), sortHead('Средний чек', 'avg'),
           sortHead('Последняя оплата', 'last'), whole ? null : h('th', { text: 'За всё время' }), h('th', { class: 'l', text: 'Откуда пришёл' }))),
-        h('tbody', {}, S.rows.map((r, i) => clickRow(r.user_id, [
+        h('tbody', {}, S.rows.map((r, i) => clickRow(r, [
           h('td', { text: String(i + 1) }),
-          h('td', { class: 'l' }, r.user_id, r.is_new && !whole ? h('span', { class: 'badge new', text: 'новый' }) : null),
+          h('td', { class: 'l' }, buyerName(r), r.is_new && !whole ? h('span', { class: 'badge new', text: 'новый' }) : null),
           h('td', { text: rub(r.rub) }), h('td', { text: rub(r.profit) }), h('td', { text: int(r.orders) }),
           h('td', { text: rub(r.avg) }), h('td', { text: whenText(r.last) }),
           whole ? null : h('td', { text: rub(r.life_rub) }),
@@ -884,9 +893,9 @@
     } else {
       $('listNote').textContent = 'Оплат за период: ' + int(S.total) + '. Сверху — самые свежие.';
       host.replaceChildren(h('table', {},
-        h('thead', {}, h('tr', {}, h('th', { text: 'Когда' }), h('th', { class: 'l', text: 'ID покупателя' }), h('th', { class: 'l', text: 'Что купил' }),
+        h('thead', {}, h('tr', {}, h('th', { text: 'Когда' }), h('th', { class: 'l', text: 'Покупатель' }), h('th', { class: 'l', text: 'Что купил' }),
           h('th', { text: 'Сумма' }), h('th', { text: 'Прибыль' }), h('th', { class: 'l', text: 'Где' }), h('th', { class: 'l', text: 'Чем платил' }))),
-        h('tbody', {}, S.rows.map((o) => clickRow(o.user_id, orderCells(o, true))))));
+        h('tbody', {}, S.rows.map((o) => clickRow(o, orderCells(o, true))))));
     }
     if (!S.rows.length) host.replaceChildren(h('p', { class: 'empty', text: S.q ? 'Никого не нашлось.' : 'За этот период оплат нет.' }));
     $('more').hidden = S.rows.length >= S.total;
@@ -906,13 +915,25 @@
 
   // ---------- карточка покупателя ----------
   let lastFocus = null;
-  async function openUser(id) {
+  // Вверху карточки — кто это: аватарка, имя, ник и ID, кнопка чата в Telegram (если есть ник).
+  function whoCard(who, id) {
+    const url = People.chatUrl(who);
+    const nick = who && who.username ? '@' + who.username + ' · ' : '';
+    return h('div', { class: 'who-card' },
+      People.avatar(who, id, 'lg'),
+      h('div', { class: 'who-card-text' },
+        h('strong', { text: People.displayName(who, id) }),
+        h('span', { class: 'muted', text: nick + 'ID ' + id })),
+      url ? h('a', { class: 'btn primary', href: url, target: '_blank', rel: 'noopener noreferrer', text: 'Написать в Telegram' }) : null);
+  }
+
+  async function openUser(id, who) {
     hideTip();
     if ($('drawer').hidden) {
       lastFocus = document.activeElement;
       pushNav(true);
     }
-    $('userTitle').textContent = id;
+    $('userTitle').textContent = People.displayName(who, id);
     $('userBody').replaceChildren(h('p', { class: 'muted', text: 'Загружаю…' }));
     $('drawer').hidden = false;
     $('scrim').hidden = false;
@@ -926,7 +947,10 @@
     const tile = (label, value, sub) => h('div', { class: 'tile' }, h('span', { class: 'tile-label', text: label }),
       h('span', { class: 'tile-value', text: value }), sub ? h('span', { class: 'tile-sub', text: sub }) : null);
     const fact = (name, value) => h('div', {}, h('dt', { text: name }), h('dd', { text: value }));
+    const known = u.who || who;
+    $('userTitle').textContent = People.displayName(known, id);
     const body = [
+      whoCard(known, id),
       h('div', { class: 'mini-tiles' },
         tile('Принёс выручки', shortRub(u.rub)), tile('Принёс прибыли', shortRub(u.profit)),
         tile('Оплат', int(u.orders)), tile('Средний чек', rub(u.avg))),

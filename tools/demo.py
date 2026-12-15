@@ -20,6 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from dashboard import green, web  # noqa: E402
+from dashboard.people import People  # noqa: E402
 from dashboard.queries import ORDER_PREFIX  # noqa: E402
 from dashboard.store import FEEDS, Store  # noqa: E402
 
@@ -321,11 +322,30 @@ def add_payments(store, feeder, count, bot=None):
     return new_ids
 
 
+DEMO_NAMES = ("Алексей", "Мария", "Иван", "Ольга", "Дмитрий", "Анна", "Сергей", "Екатерина", "Никита", "Полина",
+              "Артём", "Софья", "Max", "Kate")
+
+
+class DemoPeopleClient:
+    """Вместо /people ботов: выдуманные имена; ник есть у двух третей покупателей."""
+
+    def get(self, path, params=None, guard=True):
+        if path != "/people":
+            return []
+        out = []
+        for uid in (int(i) for i in params["ids"].split(",")):
+            name = DEMO_NAMES[uid % len(DEMO_NAMES)]
+            nick = "" if uid % 3 == 0 else "demo_%s_%d" % (("user", "buyer", "fan")[uid % 3], uid % 10000)
+            out.append({"user_id": uid, "username": nick, "name": name})
+        return out
+
+
 def feed_forever(store, feeder, syncer, every, stop):
-    """Новые оплаты приходят по одной-две раз в несколько секунд."""
+    """Новые оплаты приходят по одной-две раз в несколько секунд; имена покупателей — как от настоящих ботов."""
     rnd = feeder.rnd
     while not stop.wait(rnd.uniform(every * 0.5, every * 1.5)):
         add_payments(store, feeder, rnd.choice([1, 1, 1, 2]))
+        syncer.people.refresh(DemoPeopleClient())
         syncer.status["last_ok"] = time.time()
 
 
@@ -339,6 +359,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="buddy-demo-") as folder:
         store = open_store(os.path.join(folder, "demo.db"))
         feeder, syncer, stop = Feeder(), DemoSyncer(), threading.Event()
+        syncer.people = People(store.db_path, fetch=lambda username: None)   # фото не ищем: ники выдуманные
         seed(store, feeder)
         seed_green_history(store, feeder.rnd)
         store.set_green(demo_green(store, feeder.rnd))
