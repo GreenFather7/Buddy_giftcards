@@ -469,13 +469,22 @@
     return whenText(when);
   }
 
-  // Строка ленты в две линии: значок товара, сверху — что купили и сумма, снизу — кто, «новый» и когда. Без рамок.
+  // Круг строки ленты — сам покупатель (фото из Telegram или буква), на его уголке — значок товара.
+  // Пока имени покупателя не знаем — в круге товар.
+  function feedFace(o) {
+    if (!o.who) return productIcon(o);
+    const corner = productIcon(o);
+    corner.classList.add('corner');
+    return h('span', { class: 'feed-ico feed-face' }, People.avatar(o.who, o.user_id, 'face'), corner);
+  }
+
+  // Строка ленты в две линии: круг покупателя, сверху — что купили и сумма, снизу — кто, «новый» и когда. Без рамок.
   // Нажатие на строку открывает карточку покупателя (кнопка на всю строку), на аватарку с именем — чат в Telegram.
   // Свежая оплата светится янтарём и остывает: возраст передаём в оформление (--age).
   function feedRow(o, nowMs, fresh) {
     const when = o.seen || o.ts, age = Math.max(0, (nowMs - ts(when).getTime()) / 1000);
     const title = orderTitle(o);
-    const who = People.whoLink(o.who, o.user_id);
+    const who = People.whoLink(o.who, o.user_id, false);      // аватарка уже в круге — у имени только текст
     const open = h('button', {
       class: 'feed-open', type: 'button', onclick: () => openUser(o.user_id, o.who),
       'aria-label': (o.first ? 'Новый покупатель ' : 'Покупатель ') + People.displayName(o.who, o.user_id) + ', ' + title
@@ -484,7 +493,7 @@
     open.dataset.order = String(o.id);
     const item = h('div', { class: 'feed-item' },
       open,
-      productIcon(o),
+      feedFace(o),
       h('span', { class: 'feed-title', text: orderTitle(o, true) }),
       h('span', { class: 'feed-sum', text: rub(o.rub) }),
       h('span', { class: 'feed-sub' }, who, who ? h('span', { class: 'sep', text: '·' }) : null, newBadge(o), agoText(age, when)));

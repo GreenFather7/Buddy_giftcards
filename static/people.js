@@ -49,8 +49,8 @@
     return box;
   }
 
-  /** Аватарка с именем; есть ник — это ссылка на чат. Не знаем, кто это, — null. */
-  function whoLink(who, id) {
+  /** Имя (с аватаркой, если withAvatar); есть ник — это ссылка на чат. Не знаем, кто это, — null. */
+  function whoLink(who, id, withAvatar = true) {
     if (!who || !(who.name || who.username)) return null;
     const name = displayName(who, id);
     const url = chatUrl(who);
@@ -65,7 +65,8 @@
     const text = document.createElement('span');
     text.className = 'who-name';
     text.textContent = name;
-    node.append(avatar(who, id), text);
+    if (withAvatar) node.append(avatar(who, id));
+    node.append(text);
     return node;
   }
 
