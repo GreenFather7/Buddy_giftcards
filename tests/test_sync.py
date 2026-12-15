@@ -241,5 +241,19 @@ class ClientTest(unittest.TestCase):
             self.client.rows("orders", section="/steam")      # пока ключ не исправят — никуда не ходим
 
 
+
+class ApiRedirectTest(unittest.TestCase):
+    """Ключ API в заголовке не должен уйти по перенаправлению на чужой адрес."""
+
+    def test_only_same_host_redirects_are_followed(self):
+        import urllib.request
+        from dashboard import client as api_client
+        handler = api_client._SameHostRedirect()
+        req = urllib.request.Request("https://stars.buddygpt.ru/api/agent/guide", headers={"Authorization": "Bearer x"})
+        self.assertIsNotNone(handler.redirect_request(req, None, 302, "Found", {}, "https://stars.buddygpt.ru/api/agent/guide/"))
+        for bad in ("https://evil.example/steal", "http://stars.buddygpt.ru/api/agent/guide", "https://stars.buddygpt.ru.evil.example/x"):
+            self.assertIsNone(handler.redirect_request(req, None, 302, "Found", {}, bad), bad)
+
+
 if __name__ == "__main__":
     unittest.main()

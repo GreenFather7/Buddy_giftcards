@@ -170,8 +170,10 @@ class BotsTest(unittest.TestCase):
             steam(7, 30, "2026-06-01 12:02:00", "netflix", "Expired", via=None),
             steam(8, 30, "2026-06-01 12:03:00", "gplay", "Fail", amount=300, wata=250),
             steam(9, 77, "2026-06-01 12:04:00", admin=True),                                  # проверка админа
-            steam(10, 40, "2026-06-01 13:00:00", "appstore", "Paid", amount=350, net=300, wata=None,
+            steam(10, 40, "2026-06-01 13:00:00", "appstore", "Success", amount=350, net=300, wata=None,
                   source="miniapp", region="US", name="USD 5 App Store"),                     # себестоимости нет — номинал
+            steam(11, 50, "2026-06-01 13:10:00", "steam", "Paid"),                            # на проверке антифрода — не считаем
+            steam(12, 50, "2026-06-01 13:20:00", "steam", "Processing"),                      # закупка у поставщика — не считаем
         ])
 
         k = queries.kpi(con, DAY, NEXT_DAY, "bot", "steam")
@@ -181,13 +183,15 @@ class BotsTest(unittest.TestCase):
 
         self.assertEqual((k["orders"], k["rub"], k["profit"], k["buyers"]), (5, 3850, 290, 3))
         self.assertEqual((k["bad_orders"], k["bad_rub"]), (1, 300))
-        self.assertEqual((k["attempts"], k["attempts_paid"]), (9, 6))
+        self.assertEqual((k["attempts"], k["attempts_paid"]), (11, 6))            # Paid и Processing — ещё не оплата
         self.assertEqual([rows[i]["profit"] for i in ("T-1", "T-2", "T-3", "T-4", "T-10")], [80, 60, 100, 0, 50])
         self.assertEqual((rows["T-1"]["title"], rows["T-3"]["title"], rows["T-4"]["title"]),
                          ("Steam на 1000 ₽", "TRY 250 PlayStation (TR)", "Ручной счёт"))
         self.assertEqual(rows["T-1"]["method"], "ANTILOPAY")
         self.assertEqual(channels, {"bot": 3, "manual": 1, "miniapp": 1})
         self.assertNotIn("T-9", rows)
+        self.assertNotIn("T-11", rows)                                                        # выдачи ещё нет
+        self.assertNotIn("T-12", rows)
 
     def test_same_ids_in_different_bots_stay_separate_orders(self):
         con = self.load(

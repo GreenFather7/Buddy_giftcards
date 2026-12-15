@@ -25,6 +25,19 @@ class AuthError(ApiError):
     """Ключ не принят. Повторять запросы нельзя, пока ключ не исправят."""
 
 
+class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
+    """Перенаправление — только на тот же адрес API и по https: иначе ключ из заголовка ушёл бы чужому."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old, new = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
+        if new.scheme != old.scheme or new.netloc != old.netloc:
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SameHostRedirect)
+
+
 class ApiClient:
     MIN_INTERVAL = 0.6  # секунд между запросами: не больше ~100 в минуту при лимите 120
     BUSY_WAIT = 20      # пауза после ответа «слишком много запросов»…
@@ -60,7 +73,7 @@ class ApiClient:
             if wait > 0:
                 time.sleep(wait)
             try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                with _OPENER.open(req, timeout=self.timeout) as resp:
                     body = resp.read()
             except urllib.error.HTTPError as exc:
                 detail = exc.read()[:300].decode("utf-8", "replace")

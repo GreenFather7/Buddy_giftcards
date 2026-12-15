@@ -210,6 +210,46 @@ class OpenTest(WebTest):
         self.assertEqual(self.call("POST", "/api/login", {"password": "что угодно"})[0], 200)
 
 
+class HardeningTest(WebTest):
+    """Найдено проверкой безопасности: чужой перебор не запирает владельца, странные запросы не роняют сервер."""
+
+    def test_flood_from_many_addresses_does_not_lock_out_the_owner(self):
+        saved = web.LOGIN_TRIES_ALL
+        web.LOGIN_TRIES_ALL = 5
+        self.addCleanup(setattr, web, "LOGIN_TRIES_ALL", saved)
+        for i in range(6):
+            self.login("перебор", headers={"X-Forwarded-For": "198.51.100.%d" % i})
+        self.assertEqual(self.login("перебор", headers={"X-Forwarded-For": "198.51.100.99"})[0], 429)
+        self.assertEqual(self.login(headers={"X-Forwarded-For": "203.0.113.50"})[0], 200)   # верный пароль проходит
+
+    def test_strange_requests_get_an_answer(self):
+        import socket
+        for raw in (b"GET /index.html\x00 HTTP/1.1\r\nHost: x\r\n\r\n",
+                    "GET /api/live HTTP/1.1\r\nHost: x\r\nCookie: buddy_session=1\u00b2.ab\r\n\r\n".encode("latin-1")):
+            with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+                sock.sendall(raw)
+                head = sock.recv(200)
+            self.assertRegex(head, rb"^HTTP/1\.[01] (4\d\d|5\d\d)", raw)
+
+    def test_get_with_body_closes_connection(self):
+        import socket
+        smuggled = b"GET /sw.js HTTP/1.1\r\nHost: x\r\n\r\n"
+        req = b"GET /manifest.webmanifest HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % len(smuggled) + smuggled
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+            sock.sendall(req)
+            data = b""
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+        self.assertEqual(data.count(b"HTTP/1.1 200"), 1)                  # спрятанный второй запрос не выполнен
+
+    def test_server_header_hides_python_version(self):
+        _, resp, _ = self.call("GET", "/")
+        self.assertEqual(resp.getheader("Server"), "BuddyDashboard")
+
+
 class ThrottleTest(unittest.TestCase):
     def test_window_and_total_limit(self):
         throttle = web.Throttle()
@@ -219,11 +259,12 @@ class ThrottleTest(unittest.TestCase):
         self.assertGreater(throttle.wait("a", now=1010), 0)
         self.assertEqual(throttle.wait("b", now=1010), 0)
         self.assertEqual(throttle.wait("a", now=1000 + web.LOGIN_WINDOW + web.LOGIN_TRIES), 0)   # окно прошло
-        # много адресов сразу: общий предел
+        # много адресов сразу: общий поток — «подождите» только на неверные попытки, новый адрес не заперт
         for i in range(web.LOGIN_TRIES_ALL):
             throttle.fail("addr%d" % i, now=5000)
-        self.assertGreater(throttle.wait("new", now=5001), 0)
-        self.assertEqual(throttle.wait("new", now=5001 + web.LOGIN_WINDOW), 0)
+        self.assertEqual(throttle.wait("new", now=5001), 0)
+        self.assertGreater(throttle.crowded(now=5001), 0)
+        self.assertEqual(throttle.crowded(now=5001 + web.LOGIN_WINDOW), 0)
         throttle.fail("c", now=9000)
         throttle.ok("c")
         self.assertEqual(throttle.wait("c", now=9001), 0)

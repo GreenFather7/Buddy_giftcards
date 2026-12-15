@@ -55,11 +55,14 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(source_label("123456"), "referral")
         self.assertEqual(source_label("mailing28"), "mailing28")
 
-    def test_money_counts_only_paid_and_skips_service_rows(self):
+    def test_money_counts_only_completed_orders_and_skips_service_rows(self):
         con = self.load([
             inv(1, 10, "COMPLETED", "2026-06-01 10:00:00", rub=100, profit=10),
             inv(2, 10, "WAITING FOR PAYMENT", "2026-06-01 10:00:00", provider="CRYPTOBOT"),
-            inv(3, 20, "PAYMENT COMPLETED", "2026-06-01 12:00:00", rub=300, profit=30),
+            inv(3, 20, "COMPLETED", "2026-06-01 12:00:00", rub=300, profit=30),
+            inv(8, 30, "PAYMENT COMPLETED", "2026-06-01 12:10:00", rub=700, profit=70),   # деньги пришли, не выдан
+            inv(9, 30, "PROCESSING", "2026-06-01 12:20:00", rub=700, profit=70),          # выдача идёт
+            inv(10, 30, "TRANSACTION_COMPLETED", "2026-06-01 12:30:00", rub=700, profit=70),   # перевод отправлен
             inv(4, 99, "COMPLETED", "2026-06-01 13:00:00", rub=5000, profit=500),     # админ
             inv(5, 20, "COMPLETED", "2026-06-01 14:00:00", provider="PROMO", rub=0, profit=-70),
             inv(6, 20, "REFUNDED", "2026-06-01 15:00:00", rub=200, profit=20),
@@ -68,6 +71,28 @@ class RulesTest(unittest.TestCase):
         k = queries.kpi(con, "2026-06-01 00:00:00", "2026-06-02 00:00:00")
         self.assertEqual((k["orders"], k["rub"], k["profit"], k["buyers"]), (2, 400, 40, 2))
         self.assertEqual((k["bad_orders"], k["bad_rub"]), (1, 200))
+
+    def test_old_base_is_recounted_once_when_paid_rule_changes(self):
+        from dashboard import store as store_mod
+        con = self.load([
+            inv(1, 10, "COMPLETED", "2026-06-01 10:00:00", rub=100, profit=10),
+            inv(2, 20, "PAYMENT COMPLETED", "2026-06-01 11:00:00", rub=500, profit=50),
+        ])
+        # база, собранная по старому правилу: «деньги пришли» считались оплатой
+        db = self.store.db
+        db.execute("UPDATE invoices SET paid=1 WHERE id=2")
+        db.execute("INSERT INTO orders(kind,id,bot,user_id,ts,seen,product,channel,method,label,rub,profit,qty,title,state,self) "
+                   "VALUES(0,2,'stars',20,'2026-06-01 11:00:00','2026-06-01 11:00:00','stars','bot','ANTILOPAY','organic',500,50,50,NULL,1,1)")
+        db.execute("UPDATE meta SET value='старое' WHERE key='paid_rule'")
+        db.commit()
+        seen_before = db.execute("SELECT seen FROM orders WHERE kind=0 AND id=1").fetchone()[0]
+        self.store.ready = True
+        self.assertTrue(self.store.apply_paid_rule())
+        k = queries.kpi(con, "2026-06-01 00:00:00", "2026-06-02 00:00:00")
+        self.assertEqual((k["orders"], k["rub"]), (1, 100))                    # не выданный заказ больше не в выручке
+        self.assertEqual(db.execute("SELECT seen FROM orders WHERE kind=0 AND id=1").fetchone()[0], seen_before)
+        self.assertEqual(self.store.get_meta("paid_rule"), store_mod.PAID_RULE)
+        self.assertFalse(self.store.apply_paid_rule())                         # второй раз — ничего не делает
 
     def test_currency_fallback_and_unreliable_profit(self):
         con = self.load([

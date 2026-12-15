@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -18,7 +18,7 @@ function fakeDocument() {
     append(...nodes) { this.kids.push(...nodes); },
   });
   const body = element('body');
-  return { body, createElementNS: (ns, tag) => element(tag) };
+  return { body, createElementNS: (ns, tag) => element(tag), createElement: (tag) => element(tag) };
 }
 
 function loadLogos() {
@@ -42,6 +42,10 @@ test('у каждого товара, который продают боты, е
   for (const product of products) {
     const kind = logos.kind(product);
     assert.notEqual(kind, 'other', product + ' без значка');
+    if (logos.IMAGES[kind]) {                                            // оригинальный значок картинкой
+      assert.ok(existsSync(join(STATIC, logos.IMAGES[kind])), kind + ': нет файла ' + logos.IMAGES[kind]);
+      continue;
+    }
     const glyph = logos.glyphOf(kind);
     assert.ok(glyph.paths.length > 0, kind + ' без контура');
     for (const part of glyph.paths) assert.match(part.d, /^[Mm][\d.\- ]/, kind + ': контур должен начинаться с M');
@@ -63,22 +67,19 @@ test('Xbox и Nintendo — геймпад, а плитки у них разно�
   assert.notEqual(logos.kind('xbox'), logos.kind('nintendo'));
 });
 
-test('значок собирается в <svg> с контурами, градиенты звёзд кладутся на страницу один раз', () => {
-  const { logos, document } = loadLogos();
-  const star = logos.svg(logos.kind('stars'));
-  logos.svg(logos.kind('premium'));
-  assert.equal(star.tag, 'svg');
-  assert.equal(star.attrs.viewBox, '0 0 24 24');
-  assert.equal(star.attrs['aria-hidden'], 'true');
-  assert.equal(star.kids.length, 2);
-  assert.equal(star.kids[0].attrs.fill, 'url(#logo-stars)');
-  assert.equal(star.kids[0].attrs['stroke-linejoin'], 'round');          // лучи скруглены, как у звезды Telegram
-  const holders = document.body.kids.filter((node) => node.attrs.class === 'logo-defs');
-  assert.equal(holders.length, 1);
-  const ids = holders[0].kids[0].kids.map((grad) => grad.attrs.id);
-  assert.deepEqual(ids, ['logo-stars', 'logo-premium']);
-
+test('звёзды, Premium и Gram — оригинальные значки картинкой, остальные — <svg> с контурами', () => {
+  const { logos } = loadLogos();
+  assert.equal(logos.kind('topup'), 'gram');                              // Gram — кристалл Gram, а не знак TON
+  for (const [product, file] of [['stars', 'icons/stars.svg'], ['premium', 'icons/premium.svg'], ['topup', 'icons/gram.svg']]) {
+    const img = logos.svg(logos.kind(product));
+    assert.equal(img.tag, 'img', product);
+    assert.equal(img.src, file, product);
+    assert.equal(img.alt, '', product);                                   // подпись рядом, значок — украшение
+    assert.equal(img.className, 'logo', product);
+  }
   const steam = logos.svg('steam');
+  assert.equal(steam.tag, 'svg');
+  assert.equal(steam.attrs['aria-hidden'], 'true');
   assert.equal(steam.kids[0].attrs.fill, 'currentColor');                // одноцветный знак красится из CSS
   assert.equal(steam.kids[0].attrs.stroke, undefined);
 });
@@ -86,7 +87,7 @@ test('значок собирается в <svg> с контурами, град
 test('у цветных значков есть плитка в style.css, у нейтральных — общая', () => {
   const { logos } = loadLogos();
   const css = readFileSync(join(STATIC, 'style.css'), 'utf8');
-  const neutral = new Set(['stars', 'premium', 'gplay']);                 // многоцветный знак на общей тёмной плитке
+  const neutral = new Set(['stars', 'premium', 'gram', 'gplay']);         // многоцветный знак на общей тёмной плитке
   for (const product of soldProducts()) {
     const kind = logos.kind(product);
     const styled = css.includes('.feed-ico[data-logo="' + kind + '"]');

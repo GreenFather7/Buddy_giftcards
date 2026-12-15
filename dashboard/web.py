@@ -11,6 +11,7 @@ import logging
 import mimetypes
 import os
 import re
+import sys
 import threading
 import time
 import typing
@@ -50,6 +51,7 @@ LOGIN_TRIES_ALL = 200    # …и со всех адресов вместе…
 LOGIN_WINDOW = 600       # …за столько секунд
 MAX_BODY = 4096
 PREFIX_RE = re.compile(r"^/[A-Za-z0-9._~/-]{0,80}$")
+DIGITS_RE = re.compile(r"[0-9]{1,12}")       # срок и номер в куке: только ASCII-цифры (у «²» isdigit() тоже правда)
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 
@@ -93,7 +95,7 @@ class Sessions:
         partner, nonce = None, ""
         if len(parts) == 3:
             head = parts.pop(0)
-            if head[:1] != "p" or not head[1:].isdigit() or len(head) > 12 or self._partners is None:
+            if head[:1] != "p" or not DIGITS_RE.fullmatch(head[1:]) or self._partners is None:
                 return NOBODY
             partner = int(head[1:])
             nonce = self._partners.nonce(partner)
@@ -102,7 +104,7 @@ class Sessions:
         if len(parts) != 2:
             return NOBODY
         exp, sig = parts
-        if not exp.isdigit() or len(exp) > 12:
+        if not DIGITS_RE.fullmatch(exp):
             return NOBODY
         if not hmac.compare_digest(sig.encode("utf-8"), self._sign(int(exp), partner, nonce).encode("ascii")):
             return NOBODY
@@ -115,7 +117,11 @@ class Sessions:
 
 
 class Throttle:
-    """Ограничение подбора пароля."""
+    """Ограничение подбора пароля и ссылок партнёров.
+
+    С одного адреса — не больше LOGIN_TRIES неверных попыток за окно. Общий поток неверных попыток со всех
+    адресов (LOGIN_TRIES_ALL) только отвечает «подождите» на неверный пароль, а верный пускает: иначе чужой
+    перебор с нескольких десятков адресов запер бы вход самому владельцу."""
 
     def __init__(self):
         self._fails = {}
@@ -123,16 +129,23 @@ class Throttle:
         self._lock = threading.Lock()
 
     def wait(self, address, now=None):
-        """Через сколько секунд можно пробовать снова (0 — можно сейчас)."""
+        """Через сколько секунд этому адресу можно пробовать снова (0 — можно сейчас)."""
         now = time.time() if now is None else now
         edge = now - LOGIN_WINDOW
         with self._lock:
-            self._all = [t for t in self._all if t > edge]
             if len(self._fails) > 1000:
                 self._fails = {k: v for k, v in self._fails.items() if v[-1] > edge}
             mine = [t for t in self._fails.get(address, ()) if t > edge]
             if len(mine) >= LOGIN_TRIES:
                 return int(mine[0] + LOGIN_WINDOW - now) + 1
+            return 0
+
+    def crowded(self, now=None):
+        """Через сколько секунд стихнет общий поток неверных попыток со всех адресов (0 — его нет)."""
+        now = time.time() if now is None else now
+        edge = now - LOGIN_WINDOW
+        with self._lock:
+            self._all = [t for t in self._all if t > edge]
             if len(self._all) >= LOGIN_TRIES_ALL:
                 return int(self._all[0] + LOGIN_WINDOW - now) + 1
             return 0
@@ -294,6 +307,10 @@ def make_handler(config, store, syncer):
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "BuddyDashboard"
+        sys_version = ""                 # версию Python наружу не показываем
+
+        def version_string(self):
+            return self.server_version
         protocol_version = "HTTP/1.1"
         timeout = 75        # молчащее соединение (телефон ушёл из сети) не держит поток вечно
 
@@ -396,16 +413,28 @@ def make_handler(config, store, syncer):
             self.do_GET()
 
         def do_GET(self):
-            try:
-                self._handle()
-            except (BrokenPipeError, ConnectionResetError):
-                pass
+            # У GET тела не бывает: если оно есть, соединение после ответа закрываем — иначе тело
+            # прочиталось бы как следующий запрос (подмена запросов за прокси).
+            if self.headers.get("Content-Length") or self.headers.get("Transfer-Encoding"):
+                self.close_connection = True
+            self._safely(self._handle)
 
         def do_POST(self):
+            self._safely(self._post)
+
+        def _safely(self, work):
+            """Странный запрос не роняет обработку молча: ответ 400/500, подробности — в журнал."""
             try:
-                self._post()
+                work()
             except (BrokenPipeError, ConnectionResetError):
                 pass
+            except Exception:
+                log.exception("сбой обработки запроса")
+                self.close_connection = True
+                try:
+                    self._json(500, {"error": "внутренняя ошибка"})
+                except OSError:
+                    pass
 
         def _post(self):
             path = urllib.parse.urlsplit(self.path).path
@@ -439,13 +468,25 @@ def make_handler(config, store, syncer):
                 return
             throttle.fail(address)
             log.warning("неверный пароль при входе, адрес %s", address)
-            self._json(401, {"error": "Неверный пароль"})
+            if not self._crowded():
+                self._json(401, {"error": "Неверный пароль"})
+
+        def _too_many(self, wait):
+            self._json(429, {"error": "Слишком много попыток. Попробуйте через %d мин." % ((wait + 59) // 60)},
+                       {"Retry-After": str(wait)})
 
         def _throttled(self, address):
+            """С этого адреса было слишком много неверных попыток — ответ «подождите»."""
             wait = throttle.wait(address)
             if wait:
-                self._json(429, {"error": "Слишком много попыток. Попробуйте через %d мин." % ((wait + 59) // 60)},
-                           {"Retry-After": str(wait)})
+                self._too_many(wait)
+            return bool(wait)
+
+        def _crowded(self):
+            """Идёт перебор со многих адресов: на неверную попытку — «подождите» (верная проходит и так)."""
+            wait = throttle.crowded()
+            if wait:
+                self._too_many(wait)
             return bool(wait)
 
         def _avatar(self, raw_id):
@@ -472,7 +513,8 @@ def make_handler(config, store, syncer):
             if pid is None:
                 throttle.fail(address)
                 log.warning("неверная или старая ссылка партнёра, адрес %s", address)
-                self._json(401, {"error": "Ссылка уже открыта или устарела. Попросите новую."})
+                if not self._crowded():
+                    self._json(401, {"error": "Ссылка уже открыта или устарела. Попросите новую."})
                 return
             throttle.ok(address)
             name = partners.name(pid)
@@ -569,6 +611,9 @@ def make_handler(config, store, syncer):
                 self._send(200, body, "application/json; charset=utf-8")
                 return
             rel = "index.html" if path in ("", "/") else path.lstrip("/")
+            if "\x00" in rel:
+                self._send(404, "Не найдено".encode("utf-8"), "text/plain; charset=utf-8")
+                return
             full = os.path.realpath(os.path.join(static_root, rel))
             if not (full == static_root or full.startswith(static_root + os.sep)) or not os.path.isfile(full):
                 self._send(404, "Не найдено".encode("utf-8"), "text/plain; charset=utf-8")
@@ -582,7 +627,15 @@ def make_handler(config, store, syncer):
     return Handler
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        # Посетитель оборвал соединение (ушёл со страницы, пропала сеть) — это не сбой, в журнал не пишем.
+        if isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
+
 def serve(config, store, syncer):
-    server = ThreadingHTTPServer((config.host, config.port), make_handler(config, store, syncer))
-    server.daemon_threads = True
-    return server
+    return Server((config.host, config.port), make_handler(config, store, syncer))

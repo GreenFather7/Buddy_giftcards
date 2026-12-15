@@ -1,34 +1,23 @@
 /* Логотипы товаров для значков в ленте оплат и в списках.
 
-   Контуры брендов (App Store, Google Play, Steam, PlayStation, Roblox, Netflix, Spotify, TON) взяты из
+   Звёзды, Premium и Gram — оригинальные значки с сайта Buddy (site/assets/presets: звезда Telegram
+   с прорезом, она же фиолетовая, голубой кристалл Gram), лежат в static/icons и показываются картинкой.
+   Контуры брендов (App Store, Google Play, Steam, PlayStation, Roblox, Netflix, Spotify) взяты из
    открытого набора Simple Icons 16.41 (simpleicons.org, лицензия CC0). Знаки принадлежат их владельцам
    и здесь только показывают, что купили. Логотипов Xbox и Nintendo в наборе нет (компании попросили их
-   убрать) — у них геймпад в цветах бренда. Звёзды и Premium — звезда Telegram в его цветах; подарок и
-   «прочее» — свои простые значки. Цвета плиток — в style.css (.feed-ico[data-logo=…]). */
+   убрать) — у них геймпад в цветах бренда. Подарок и «прочее» — свои простые значки.
+   Цвета плиток — в style.css (.feed-ico[data-logo=…]). */
 (() => {
   'use strict';
 
   const SVGNS = 'http://www.w3.org/2000/svg';
   const INK = 'currentColor';                 // одноцветный знак берёт цвет из CSS плитки
 
-  const STAR = 'M12 2.3 15.23 8.15 21.8 9.42 17.23 14.3 18.05 20.93 12 18.1 5.95 20.93 6.77 14.3 2.2 9.42 8.77 8.15z';
-  const STAR_FACET = 'M12 8.3 13.44 10.92 16.37 11.48 14.33 13.66 14.7 16.62 12 15.35 9.3 16.62 9.67 13.66 7.63 11.48 10.56 10.92z';
-  // Скруглённые лучи — обводкой того же цвета, как у звезды в Telegram.
-  const ROUND = { stroke: true };
-
   /** @type {Object<string, {box: string, paths: Array<{d: string, fill?: string, rule?: string, stroke?: boolean, opacity?: number}>}>} */
   const LOGOS = {
-    stars: { box: '0 0 24 24', paths: [
-      { d: STAR, fill: 'url(#logo-stars)', ...ROUND },
-      { d: STAR_FACET, fill: '#fff6cf', opacity: 0.38 },
-    ] },
-    premium: { box: '0 0 24 24', paths: [{ d: STAR, fill: 'url(#logo-premium)', ...ROUND }] },
     gift: { box: '0 0 24 24', paths: [{ rule: 'evenodd', d:
       'M3 8.3h18V12H3zM11.1 8.3h1.8V12h-1.8zM4.6 13h14.8v8H4.6zM11.1 13h1.8v8h-1.8z'
       + 'M12 8.1C10.6 5 7 4.3 6.6 6.1c-.3 1.4 1.9 2 5.4 2zM12 8.1c1.4-3.1 5-3.8 5.4-2 .3 1.4-1.9 2-5.4 2z' }] },
-    ton: { box: '4 4.75 16 16', paths: [{ d:   // знак TON без круга: круг — сама плитка
-      'M7.902 6.697h8.196c1.505 0 2.462 1.628 1.705 2.94l-5.059 8.765a.86.86 0 0 1-1.488 0L6.199 9.637c-.758-1.314.197-2.94 1.703-2.94z'
-      + 'm4.844 1.496v7.58l1.102-2.128 2.656-4.756a.465.465 0 0 0-.408-.696h-3.35zM7.9 8.195a.464.464 0 0 0-.408.694l2.658 4.754 1.102 2.13V8.195H7.9z' }] },
     appstore: { box: '0 0 24 24', paths: [{ d:
       'M8.8086 14.9194l6.1107-11.0368c.0837-.1513.1682-.302.2437-.4584.0685-.142.1267-.2854.1646-.4403.0803-.3259.0588-.6656-.066-.9767-.1238-.3095-.3417-.5678-.6201-.7355a1.4175 1.4175 0 0 0-.921-.1924c-.3207.043-.6135.1935-.8443.4288-.1094.1118-.1996.2361-.2832.369-.092.1463-.175.2979-.259.4492l-.3864.6979-.3865-.6979c-.0837-.1515-.1667-.303-.2587-.4492-.0837-.1329-.1739-.2572-.2835-.369-.2305-.2353-.5233-.3857-.844-.429a1.4181 1.4181 0 0 0-.921.1926c-.2784.1677-.4964.426-.6203.7355-.1246.311-.1461.6508-.066.9767.038.155.0962.2984.1648.4403.0753.1564.1598.307.2437.4584l1.248 2.2543-4.8625 8.7825H2.0295c-.1676 0-.3351-.0007-.5026.0092-.1522.009-.3004.0284-.448.0714-.3108.0906-.5822.2798-.7783.548-.195.2665-.3006.5929-.3006.9279 0 .3352.1057.6612.3006.9277.196.2683.4675.4575.7782.548.1477.043.296.0623.4481.0715.1675.01.335.009.5026.009h13.0974c.0171-.0357.059-.1294.1-.2697.415-1.4151-.6156-2.843-2.0347-2.843z'
       + 'M3.113 18.5418l-.7922 1.5008c-.0818.1553-.1644.31-.2384.4705-.067.1458-.124.293-.1611.452-.0785.3346-.0576.6834.0645 1.0029.1212.3175.3346.583.607.7549.2727.172.5891.2416.9013.1975.3139-.044.6005-.1986.8263-.4402.1072-.1148.1954-.2424.2772-.3787.0902-.1503.1714-.3059.2535-.4612L6 19.4636c-.0896-.149-.9473-1.4704-2.887-.9218'
@@ -61,43 +50,33 @@
 
   // Товар из данных → значок. Xbox и Nintendo — один знак геймпада, плитки у них разного цвета.
   const KIND = {
-    stars: 'stars', premium: 'premium', gift: 'gift', topup: 'ton',
+    stars: 'stars', premium: 'premium', gift: 'gift', topup: 'gram',
     appstore: 'appstore', gplay: 'gplay', steam: 'steam', playstation: 'playstation',
     xbox: 'xbox', nintendo: 'nintendo', roblox: 'roblox', netflix: 'netflix', spotify: 'spotify',
   };
   const GLYPH = { xbox: 'gamepad', nintendo: 'gamepad', other: 'card' };
+  // Оригинальные значки картинкой (адреса относительные: страница живёт и в подпапке сайта).
+  const IMAGES = { stars: 'icons/stars.svg', premium: 'icons/premium.svg', gram: 'icons/gram.svg' };
 
   /** Какой значок у товара: имя для data-logo плитки. Незнакомый товар — 'other'. */
   const kind = (product) => KIND[product] || 'other';
   const glyphOf = (name) => LOGOS[GLYPH[name] || name] || LOGOS.card;
 
-  let defsReady = false;
   function node(tag, attrs) {
     const el = document.createElementNS(SVGNS, tag);
     for (const [key, value] of Object.entries(attrs)) if (value != null) el.setAttribute(key, String(value));
     return el;
   }
-  function gradient(id, x2, y2, stops) {
-    const grad = node('linearGradient', { id, x1: 0, y1: 0, x2, y2 });
-    stops.forEach(([offset, color]) => grad.append(node('stop', { offset, 'stop-color': color })));
-    return grad;
-  }
-  // Градиенты звёзд — один раз на страницу: на них ссылается каждый значок.
-  function ensureDefs() {
-    if (defsReady || !document.body) return;
-    const defs = node('defs', {});
-    defs.append(
-      gradient('logo-stars', 0, 1, [[0, '#ffe27a'], [0.55, '#ffc531'], [1, '#f39c0b']]),
-      gradient('logo-premium', 1, 1, [[0, '#6c93ff'], [0.5, '#976fff'], [1, '#e46ace']]));
-    const holder = node('svg', { class: 'logo-defs', 'aria-hidden': 'true', focusable: 'false', width: 0, height: 0 });
-    holder.append(defs);
-    document.body.append(holder);
-    defsReady = true;
-  }
-
-  /** Знак для плитки: <svg> с контурами логотипа. @param {string} name — результат kind() */
+  /** Знак для плитки: оригинальный значок картинкой или <svg> с контурами. @param {string} name — результат kind() */
   function svg(name) {
-    ensureDefs();
+    if (IMAGES[name]) {
+      const img = document.createElement('img');
+      img.className = 'logo';
+      img.src = IMAGES[name];
+      img.alt = '';
+      img.decoding = 'async';
+      return img;
+    }
     const logo = glyphOf(name);
     const el = node('svg', { class: 'logo', viewBox: logo.box, 'aria-hidden': 'true', focusable: 'false' });
     for (const part of logo.paths) {
@@ -110,5 +89,5 @@
     return el;
   }
 
-  window.BuddyLogos = { kind, svg, glyphOf, KIND, LOGOS };
+  window.BuddyLogos = { kind, svg, glyphOf, KIND, LOGOS, IMAGES };
 })();

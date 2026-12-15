@@ -11,7 +11,11 @@
   user_days — новые пользователи по дням и ботам.
 
 Правила взяты из справочников API (/api/agent/guide, /api/agent/gram/guide, /api/agent/steam/guide):
-  * деньги получены — статусы PAID_STATUSES; рубли и USDT в строке — одна сумма;
+  * оплата считается, только когда заказ выполнен (выдан): COMPLETED у бота звёзд и Gram-бота, Success у игр
+    и Steam-бота. «Деньги пришли, но выдачи ещё нет» (PAYMENT COMPLETED, PROCESSING, TRANSACTION_COMPLETED;
+    Paid — в том числе на проверке антифрода, Processing) не считается: заказ может и не пройти. Как только
+    статус станет «выполнен», оплата появится (обновление перечитывает последние дни);
+    рубли и USDT в строке — одна сумма;
   * строки админов, промокодов (PROMO) и тестов антифрода (AFTEST) исключаются;
   * один экран оплаты = несколько строк invoices, поэтому попытки считаются
     склейкой строк, а не по строкам; у игр и у Steam-бота экран — одна строка;
@@ -30,11 +34,14 @@ import typing
 from .green import save_history as save_green_history
 from .people import SCHEMA as PEOPLE_SCHEMA
 
-PAID_STATUSES = {"PAYMENT COMPLETED", "PROCESSING", "TRANSACTION_COMPLETED", "COMPLETED"}
+# Заказ выполнен (выдан) — только он считается оплатой.
+PAID_STATUSES = {"COMPLETED"}
 # Оплачен, но деньги возвращены или выдать не удалось.
 PROBLEM_STATUSES = {"NOT FOUND", "FAILED", "REFUNDED"}
-GAME_PAID = {"PAID", "PROCESSING", "SUCCESS", "STUCK"}
-GAME_PROBLEM = {"FAIL", "REFUNDED"}
+GAME_PAID = {"SUCCESS"}
+GAME_PROBLEM = {"FAIL", "REFUNDED", "STUCK"}              # Stuck — завис у поставщика: проблема выдачи
+# Меняется вместе с правилом «что считать оплатой»: при смене база один раз пересчитывает отметки по статусам.
+PAID_RULE = "только выполненные, 2026-12-15"
 EXCLUDED_PROVIDERS = {"PROMO", "AFTEST"}
 PROFIT_SANITY = 2  # |прибыль| > 2 выручек — недостоверна (правило из справочника)
 FMT = "%Y-%m-%d %H:%M:%S"
@@ -716,6 +723,33 @@ class Store:
         self.db.execute("DELETE FROM orders WHERE kind=? AND id NOT IN (SELECT id FROM %s WHERE %s AND %s)"
                         % (feed.table, PAID_ROWS[feed.shape], feed.not_admin), (feed.kind,))
         self.db.execute(orders_sql(feed), {"now": self.now(), "recent": "9999"})
+
+    def apply_paid_rule(self):
+        """Один раз после смены правила оплаты: пересчитать отметку «оплачен» по сохранённым статусам и итоги.
+
+        Отметка, когда статистика заметила оплату (seen), у уже известных заказов не меняется — кометы за
+        старые дни не полетят. Возвращает, был ли пересчёт."""
+        if self.get_meta("paid_rule") == PAID_RULE:
+            return False
+
+        def mark(done, problem):
+            quoted = lambda statuses: ",".join("'%s'" % x for x in sorted(statuses))   # статусы — наши константы
+            return ("CASE WHEN UPPER(TRIM(status)) IN (%s) THEN 1 WHEN UPPER(TRIM(status)) IN (%s) THEN 2 ELSE 0 END"
+                    % (quoted(done), quoted(problem)))
+
+        db = self.db
+        for table, done, problem in (("invoices", PAID_STATUSES, PROBLEM_STATUSES),
+                                     ("gram_invoices", PAID_STATUSES, PROBLEM_STATUSES),
+                                     ("games", GAME_PAID, GAME_PROBLEM),
+                                     ("steam_games", GAME_PAID, GAME_PROBLEM)):
+            expr = mark(done, problem)
+            db.execute("UPDATE %s SET paid=%s WHERE paid IS NOT %s" % (table, expr, expr))
+        if self.ready:
+            self.rebuild_all()
+        self.set_meta("paid_rule", PAID_RULE)
+        db.commit()
+        self.bump()
+        return True
 
     def rebuild_all(self):
         """Полный пересчёт производных таблиц из сырых (после первой загрузки

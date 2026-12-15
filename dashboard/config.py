@@ -26,6 +26,9 @@ def _int(name, default):
         return default
 
 
+PASSWORD_MIN = 10       # как требует install.sh: короткий пароль, вписанный в .env руками, не принимаем
+
+
 class Config:
     def __init__(self, root):
         load_env_file(os.path.join(root, ".env"))
@@ -50,6 +53,8 @@ class Config:
         if not self.api_key:
             out.append("Не задан ключ API: добавьте BUDDY_API_KEY в файл .env")
         local = self.host in ("127.0.0.1", "localhost", "::1")
+        if self.password and len(self.password) < PASSWORD_MIN:
+            out.append("Пароль входа короче %d знаков: задайте подлиннее (install.sh secrets)" % PASSWORD_MIN)
         if not local and not self.password:
             out.append(
                 "Дашборд открыт наружу (DASH_HOST=%s), но пароль не задан: "

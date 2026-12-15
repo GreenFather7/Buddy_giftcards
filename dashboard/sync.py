@@ -101,6 +101,8 @@ class Syncer(threading.Thread):
                 log.info("люди, смотревшие цену, посчитаны за всю историю за %.1f с", time.time() - started)
             self._refresh_settings()
             if self.store.ready:
+                if self.store.apply_paid_rule():
+                    log.info("правило оплаты сменилось: отметки и итоги пересчитаны по статусам")
                 self._tick()
                 self._other_bots()
                 self._refresh_people()

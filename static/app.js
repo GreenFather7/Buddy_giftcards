@@ -413,7 +413,7 @@
   const AI_EVERY_MS = 60000;                                 // отчёт smartAIbot сервер обновляет раз в 5 минут
   const HEAT_SECONDS = 60;                                   // сколько остывает свежая строка (как --heat-time в style.css)
   const HEAT_HOT_SECONDS = 20;                               // первые секунды строка горит в полную силу
-  const FEED_ROWS = 12;                                      // строк в ленте: видны три, наведёшь мышку — все (style.css)
+  const FEED_ROWS = 12;                                      // строк в ленте: на компьютере видно, сколько влезает по высоте, на телефоне — все
 
   function renderDay(day) {
     $('dayOrders').textContent = int(day.orders);

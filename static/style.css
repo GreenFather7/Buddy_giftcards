@@ -269,7 +269,6 @@ button { cursor: pointer; }
 .feed-ico[data-logo="playstation"] { background: linear-gradient(160deg, #0a7ee3, #00439c); }
 .feed-ico[data-logo="xbox"] { background: #107c10; }
 .feed-ico[data-logo="nintendo"] { background: #e60012; }
-.feed-ico[data-logo="ton"] { background: #0098ea; }
 .feed-ico[data-logo="roblox"] { background: #101014; }
 .feed-ico[data-logo="netflix"] { background: #000; color: #e50914; }
 .feed-ico[data-logo="spotify"] { background: #000; color: #1ed760; }
@@ -277,7 +276,6 @@ button { cursor: pointer; }
 .feed-ico[data-logo="other"] { color: var(--text-2); }
 .feed-ico .present { font-size: 25px; line-height: 1; }      /* сам подарок (значок из каталога бота) */
 .feed-item .feed-ico .present { font-size: 19px; }
-.logo-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
 
 /* smartAIbot: четыре плитки со средними за день и столбиками по дням, ниже — кто затих и на чём */
 .ai-asof { margin: 2px 0 0; text-align: right; }
@@ -711,9 +709,10 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   .brand { font-size: 19px; }
 }
 /* ══ Главный экран как у Cybercab: почти чёрная сцена, тёплый свет снизу, тонкие цифры, ничего лишнего ══
-   Выручка дня (и сколько было вчера в это время), глобус в центре (нажатие — звездопад), три последние оплаты,
-   прибыль дня и полоска света, которая вспыхивает на каждой оплате. Остальные плитки дня скрыты: их цифры
-   есть во вкладках «График» и «Рост и потери». */
+   Выручка дня (и сколько было вчера в это время), глобус в центре (нажатие — звездопад), под ним — оплаты,
+   прибыль, покупатели (и новые из них) и «Темп» со вчерашним днём; справа — последние оплаты; по низу —
+   полоска света, которая вспыхивает на каждой оплате. Средний чек, новые пользователи, конверсия и итог за
+   всё время на главном скрыты — они во вкладке «График». */
 .brand { font-size: 12px; font-weight: 500; letter-spacing: .42em; text-transform: uppercase; opacity: .6; }
 .top-right { gap: 20px; }
 .sync { border: 0; padding: 0; font-size: 11px; font-weight: 500; letter-spacing: .2em; text-transform: uppercase; color: rgba(255, 255, 255, .5); }
@@ -732,7 +731,7 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
     radial-gradient(36% 28% at 50% 70%, rgba(255, 160, 80, .08), transparent 70%);
 }
 .wall-space { inset: 0; width: 100%; height: 100%; }
-.wall .globe-slot { position: absolute; left: 22%; right: 22%; top: 7%; bottom: 15%; margin: 0; }
+.wall .globe-slot { position: absolute; left: 22%; right: 22%; top: 4%; bottom: 30%; margin: 0; }
 .wall .globe-slot::after {
   content: ""; position: absolute; left: 18%; right: 18%; bottom: -3%; height: 12%; z-index: -1; pointer-events: none;
   background: radial-gradient(closest-side, rgba(255, 150, 60, .42), rgba(255, 120, 40, .12) 55%, transparent);
@@ -752,37 +751,31 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wall .replay-btn { margin-top: 22px; border: 0; border-radius: 10px; background: #f2efe9; color: #0d0b09; font-weight: 600; }
 .wall .replay-btn .replay-ico { color: #0d0b09; }
 
-/* прибыль дня — одна тихая цифра внизу по центру */
-.wall-side { position: absolute; left: 50%; bottom: 30px; transform: translateX(-50%); z-index: 2; display: block; }
-.wall .wall-tiles { display: block; }
-.wall .wt { background: none; border: 0; box-shadow: none; padding: 0; display: flex; flex-direction: column-reverse; align-items: center; gap: 4px; }
-.wall .wt dd { font-size: 24px; font-weight: 300; letter-spacing: -.01em; }
-.wall .wt dt { font-size: 10px; font-weight: 500; letter-spacing: .28em; text-transform: uppercase; color: rgba(255, 255, 255, .42); }
-.wall .wt:not(:has(#dayProfit)), .wall .wt .wt-note, .wall .pace, .wall .wall-total { display: none; }
+/* под глобусом — цифры дня и «Темп» со вчерашним днём, тонко и без карточек */
+.wall-side {
+  position: absolute; left: 0; right: 430px; bottom: 26px; transform: none; z-index: 2;
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 22px clamp(28px, 3.5vw, 64px);
+}
+.wall .wall-tiles { display: flex; gap: clamp(26px, 3vw, 56px); }
+.wall .wt { background: none; border: 0; box-shadow: none; padding: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.wall .wt dd { order: 1; font-size: 26px; font-weight: 300; letter-spacing: -.01em; }
+.wall .wt .wt-note { order: 2; display: none; }
+.wall .wt .wt-note.new { display: block; padding: 0; color: #ffbd6e; font-size: 12.5px; font-weight: 500; }
+.wall .wt dt { order: 3; font-size: 10px; font-weight: 500; letter-spacing: .26em; text-transform: uppercase; color: rgba(255, 255, 255, .42); }
+.wall .wt:not(:has(#dayOrders, #dayProfit, #dayBuyers)), .wall .wall-total { display: none; }
+.wall .pace { flex: 1 1 260px; max-width: 440px; background: none; border: 0; box-shadow: none; padding: 0; }
+.wall .pace-head h3 { font-size: 10px; font-weight: 500; letter-spacing: .26em; text-transform: uppercase; color: rgba(255, 255, 255, .42); }
+.wall .pace-head span { font-size: 12px; color: rgba(255, 255, 255, .45); }
+.wall .pace-chart svg { max-height: 118px; }
+.wall .pace-legend { font-size: 11px; color: rgba(255, 255, 255, .45); }
 
-/* три последние оплаты: без рамок и значков, каждая следующая бледнее; свежая сумма светится янтарём.
-   На компьютере навёл мышку — лента раскрывается полностью на тёмном стекле (строк в ней до 12). */
+/* последние оплаты справа — всегда на виду, на всю высоту, внизу мягко тают; свежая сумма светится янтарём */
 .wall .feed {
-  position: absolute; right: 0; top: 10%; width: 390px; height: auto; z-index: 2;
+  position: absolute; right: 0; top: 10%; bottom: 3%; width: 390px; height: auto; z-index: 2; overflow: hidden;
   background: none; border: 0; box-shadow: none; padding: 0; contain: none; display: block;
+  -webkit-mask-image: linear-gradient(#000 86%, transparent); mask-image: linear-gradient(#000 86%, transparent);
 }
 .wall .feed-list { overflow: visible; gap: 4px; }
-.wall .feed-list li:nth-child(2) { opacity: .84; }
-.wall .feed-list li:nth-child(3) { opacity: .66; }
-.wall .feed-list li:nth-child(n+4) { display: none; }
-@media (hover: hover) and (pointer: fine) and (min-width: 1081px) {
-  .wall .feed { transition: background .25s, box-shadow .25s, padding .25s; border-radius: var(--r-panel); }
-  .wall .feed:hover, .wall .feed:focus-within {
-    margin: -14px -16px 0 0; padding: 14px 16px 10px; z-index: 5; max-height: calc(100% - 10%); overflow-y: auto;
-    background: rgba(9, 7, 6, .78); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, .06), 0 30px 60px -20px rgba(0, 0, 0, .9);
-  }
-  .wall .feed:hover .feed-list li, .wall .feed:focus-within .feed-list li { display: block; opacity: 1; }
-  .wall .feed:hover .feed-list li:nth-child(n+4), .wall .feed:focus-within .feed-list li:nth-child(n+4) {
-    animation: feed-open .3s var(--ease) both;
-  }
-}
-@keyframes feed-open { from { opacity: 0; transform: translateY(-6px); } }
 .wall .feed-item { grid-template-columns: 40px minmax(0, 1fr) auto; column-gap: 14px; height: 70px; padding: 0; background: none; color: var(--text); }
 .wall .feed-item:hover { background: none; }
 .wall .feed-item:hover .feed-title { text-decoration: underline; text-decoration-color: rgba(255, 255, 255, .3); text-underline-offset: 3px; }
@@ -799,8 +792,9 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12); color: #fff;
 }
 .wall .feed-ico .logo { width: 56%; height: 56%; }
+.wall .feed-ico img.logo { width: 66%; height: 66%; }      /* оригинальные звезда и кристалл Gram — с полями внутри файла */
 .wall .feed-item .feed-ico .present { font-size: 22px; }
-.wall .feed-ico[data-logo="ton"] { color: #2fa8f2; }
+
 .wall .feed-ico[data-logo="appstore"] { color: #2b9df4; }
 .wall .feed-ico[data-logo="steam"] { color: #c7d5e0; }
 .wall .feed-ico[data-logo="playstation"] { color: #4c8dff; }
@@ -831,7 +825,7 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   100% { opacity: .75; filter: none; }
 }
 
-/* планшет и телефон: всё в столбик — число, глобус, прибыль и весь список последних оплат (листается вниз) */
+/* планшет и телефон: всё в столбик — число, глобус, цифры дня и «Темп», весь список последних оплат (листается вниз) */
 @media (max-width: 1080px) {
   .wall { display: flex; flex-direction: column; min-height: 0; }
   .wall-space { bottom: 0; height: 100%; }
@@ -839,9 +833,15 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   .wall-sub { justify-content: center; margin: 0 auto; }
   .hero-num { justify-content: center; }
   .wall .globe-slot { position: relative; left: auto; right: auto; top: auto; bottom: auto; order: 2; height: min(40vh, 92vw); margin: 2vh 0 0; }
-  .wall-side { position: relative; left: auto; bottom: auto; transform: none; order: 3; margin: 2vh 0 0; }
-  .wall .feed { position: relative; right: auto; top: auto; order: 4; width: min(560px, 100%); margin: 3vh auto 4vh; }
-  .wall .feed-list li:nth-child(n) { display: block; opacity: 1; }
+  .wall-side {
+    position: relative; left: auto; right: auto; bottom: auto; order: 3; width: min(560px, 100%); margin: 2vh auto 0;
+    flex-direction: column; align-items: stretch; gap: 22px;
+  }
+  .wall .wall-tiles { justify-content: space-around; gap: 12px; }
+  .wall .wt { align-items: center; text-align: center; }
+  .wall .pace { flex: none; max-width: none; }
+  .wall .feed { position: relative; right: auto; top: auto; bottom: auto; order: 4; width: min(560px, 100%); margin: 3vh auto 4vh;
+    overflow: visible; -webkit-mask-image: none; mask-image: none; }
 }
 @media (max-width: 640px) {
   .hero-num { font-size: 60px; }
@@ -851,6 +851,8 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   .wall .feed-item .feed-ico { width: 38px; height: 38px; }
   .wall .feed-item .feed-title { font-size: 16px; }
   .wall .feed-item .feed-sum { font-size: 20px; }
+  .wall .wt dd { font-size: 22px; }
+  .wall .wt dt { font-size: 9px; letter-spacing: .18em; }
   .tabbar button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }  /* меню — только значки */
   .tabbar { padding-top: 10px; background: rgba(6, 5, 5, .94); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
   .tabbar svg { stroke-width: 1.6; }
