@@ -420,7 +420,6 @@
   const WB_EVERY_MS = 5 * 60000;                             // возвраты: выбор раз в день, итоги — с новыми оплатами
   const HEAT_SECONDS = 60;                                   // сколько остывает свежая строка (как --heat-time в style.css)
   const HEAT_HOT_SECONDS = 20;                               // первые секунды строка горит в полную силу
-  const FEED_ROWS = 12;                                      // строк в ленте: на компьютере видно, сколько влезает по высоте, на телефоне — все
 
   function renderDay(day) {
     $('dayOrders').textContent = int(day.orders);
@@ -545,15 +544,15 @@
   const FEED_SLIDE_ROWS = 16;                                // плавно сдвигаем только верхние строки — их и видно
   let feedInView = true;                                     // верх ленты на экране (следит IntersectionObserver ниже)
 
-  // ---------- в приложении (лента столбиком) она листается до всех оплат за сегодня ----------
+  // ---------- лента листается до всех оплат за сегодня ----------
   // Живой экран присылает последние 30 оплат; остальные сегодняшние подгружаются страницами, когда долистали до конца.
+  // В столбик (телефон, узкий экран) листается вся страница, на компьютере — сама лента справа.
   const stacked = matchMedia('(max-width: 1279px)');          // ширина, где лента идёт столбиком (style.css)
   const DAY_PAGE = 50;
   const NEAR_END_PX = 600;                                     // начинаем подгружать заранее, за столько до конца
   let dayMore = { day: null, rows: [], offset: 0, total: null, loading: false };
 
   function feedRowsToShow(feed) {
-    if (!stacked.matches) return feed.slice(0, FEED_ROWS);
     const day = S.now.slice(0, 10);
     if (dayMore.day !== day) dayMore = { day, rows: [], offset: 0, total: null, loading: false };
     const ids = new Set(feed.map((o) => o.id));
@@ -562,13 +561,13 @@
 
   function showFeedMore() {
     const more = $('feedMore');
-    more.hidden = !stacked.matches;
+    more.hidden = false;
     const done = dayMore.total != null && dayMore.offset >= dayMore.total;
     more.textContent = dayMore.loading ? 'Загружаю…' : done && dayMore.total ? 'Это все оплаты за сегодня' : '';
   }
 
   async function loadMoreToday() {
-    if (!stacked.matches || !S.live || dayMore.loading) return;
+    if (!S.live || dayMore.loading) return;
     if (dayMore.total != null && dayMore.offset >= dayMore.total) return;
     const day = S.now.slice(0, 10), p = resolve({ preset: 'today' });
     dayMore = { ...dayMore, day, loading: true };
@@ -587,8 +586,15 @@
     }
     renderFeed(S.live.feed, true);
     showFeedMore();
-    // Страница короткая и конец ленты всё ещё рядом — подгружаем дальше.
-    if ($('feedMore').getBoundingClientRect().top < innerHeight + NEAR_END_PX) loadMoreToday();
+    // Лента короткая и её конец всё ещё рядом — подгружаем дальше.
+    if (nearFeedEnd()) loadMoreToday();
+  }
+
+  // Конец ленты близко: в столбик — по окну, на компьютере — по прокрутке самой ленты.
+  function nearFeedEnd() {
+    if (stacked.matches) return $('feedMore').getBoundingClientRect().top < innerHeight + NEAR_END_PX;
+    const box = $('feed').parentElement;
+    return box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END_PX;
   }
 
   // ---------- оплаты GPT и VPN в той же ленте ----------
@@ -612,7 +618,7 @@
     const at = (o) => o.seen || o.ts;
     const oldest = rows.reduce((min, o) => (at(o) < min ? at(o) : min), rows.length ? at(rows[0]) : '');
     const merged = rows.concat(extra.filter((o) => at(o) >= oldest)).sort((a, b) => (at(a) < at(b) ? 1 : at(a) > at(b) ? -1 : 0));
-    return stacked.matches ? merged : merged.slice(0, FEED_ROWS);
+    return merged;
   }
 
   // Строка проекта — как строка бота звёзд: значок проекта, что купили и сумма, ниже — кто, «новый» и когда.
@@ -1548,6 +1554,13 @@
     new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) loadMoreToday(); },
       { rootMargin: '0px 0px ' + NEAR_END_PX + 'px 0px' }).observe($('feedMore'));
   }
+  // На компьютере лента справа листается сама: долистали почти до конца — подгружаем следующие оплаты.
+  const feedBox = $('feed').parentElement;
+  feedBox.addEventListener('scroll', () => {
+    if (stacked.matches) return;
+    feedBox.classList.toggle('scrolled', feedBox.scrollTop > 4);   // прокрутили — верх ленты тоже мягко тает
+    if (nearFeedEnd()) loadMoreToday();
+  }, { passive: true });
   stacked.addEventListener('change', () => { showFeedMore(); if (S.live) renderFeed(S.live.feed, true); });
   showFeedMore();
   Partners.mount({
