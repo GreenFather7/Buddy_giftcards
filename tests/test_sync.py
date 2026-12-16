@@ -5,6 +5,7 @@
 import http.server
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -185,6 +186,20 @@ class SyncTest(unittest.TestCase):
 
         self.assertEqual(self.bot_state("steam"), "live")
         self.assertEqual(self.by_bot()["steam"], (2, 1600))
+
+    def test_busy_database_is_retried_in_minutes_not_an_hour(self):
+        # Arrange: Gram-бот загружен; в момент записи база занята другим соединением
+        self.cycles(10)
+        self.api.broken["/gram"] = sqlite3.OperationalError("database is locked")
+
+        # Act
+        start = time.time()
+        self.syncer.cycle()
+
+        # Assert: «нет свежих данных» — ненадолго, следующая попытка через пару минут
+        self.assertEqual(self.bot_state("gram"), "error")
+        self.assertIn("база была занята", self.syncer.status["bots"]["gram"]["error"])
+        self.assertLessEqual(self.syncer.paused_until["gram"] - start, sync.RETRY_SOON + 5)
 
     def test_pass_that_failed_halfway_is_not_half_saved(self):
         # Arrange: всё загружено; приходит новая оплата, а API падает посреди прохода

@@ -324,13 +324,147 @@ def report(con, product, status, now=None):
                 **(json.loads(extra[0]) if extra else {}))
 
 
-def pulse(con, now=None):
-    """Для главного экрана: оплаты проектов за последние минуты (кометы) и суммы за сегодня по валютам.
+# ---- страница проекта: всё за выбранный период ----
+
+PERIODS = {"today": (0, 1), "yesterday": (1, 1), "7d": (0, 7), "30d": (0, 30), "90d": (0, 90)}   # (дней назад, длина)
+STAR_CURRENCIES = ("XTR", "VPN_UNITS")
+STAR_RATE_FALLBACK = 1.3      # ₽ за звезду, если курс не передали (обычно его считает queries.star_rub)
+ROWS_MAX = 500
+PAY_COLS = ("paid_at", "title", "amount", "currency", "method", "purchase_no", "refunded", "username", "first_name")
+
+
+def in_rub(amounts, rate):
+    """Сумма в рублях: рубли как есть, звёзды Telegram и «звёзды» VPN — по курсу rate."""
+    return round(sum(v if cur == "RUB" else v * rate if cur in STAR_CURRENCIES else 0
+                     for cur, v in amounts.items()), 2)
+
+
+def _range(con, product, first, last, rate, until=None):
+    """Итог за дни first..last (по Москве) без возвратов; until — только до этого момента UTC."""
+    where, args = "product=? AND day BETWEEN ? AND ? AND refunded=0", [product, first, last]
+    if until:
+        where += " AND paid_at<=?"
+        args.append(until)
+    n, payers, first_buys = con.execute("SELECT COUNT(*), COUNT(DISTINCT telegram_id), SUM(purchase_no=1) "
+                                        "FROM live_payments WHERE " + where, args).fetchone()
+    amounts = {cur: round(total or 0, 2) for cur, total in con.execute(
+        "SELECT currency, SUM(amount) FROM live_payments WHERE " + where + " AND currency IS NOT NULL GROUP BY currency", args)}
+    rub = in_rub(amounts, rate)
+    return {"payments": n, "payers": payers, "first": first_buys or 0, "amounts": amounts, "rub": rub,
+            "avg": round(rub / n) if n else 0}
+
+
+def _series(con, product, first, last, grain, rate):
+    """Столбики: по часам (один день), по дням или по неделям (с понедельника); пустые — нулями."""
+    if grain == "hour":
+        rows = con.execute("SELECT CAST(strftime('%H', paid_at, '+3 hours') AS INTEGER), currency, COUNT(*), SUM(amount) "
+                           "FROM live_payments WHERE product=? AND day=? AND refunded=0 GROUP BY 1, 2", (product, first))
+        keys = list(range(24))
+    else:
+        rows = con.execute("SELECT day, currency, COUNT(*), SUM(amount) FROM live_payments "
+                           "WHERE product=? AND day BETWEEN ? AND ? AND refunded=0 GROUP BY 1, 2", (product, first, last))
+        start, end = dt.date.fromisoformat(first), dt.date.fromisoformat(last)
+        if grain == "week":
+            start -= dt.timedelta(days=start.weekday())
+        step = 7 if grain == "week" else 1
+        keys = [(start + dt.timedelta(days=i)).isoformat() for i in range(0, (end - start).days + 1, step)]
+    buckets = {k: {"key": k, "payments": 0, "amounts": {}} for k in keys}
+    for key, cur, n, total in rows:
+        if grain == "week":
+            day = dt.date.fromisoformat(key)
+            key = (day - dt.timedelta(days=day.weekday())).isoformat()
+        b = buckets.get(key)
+        if b is None:
+            continue
+        b["payments"] += n
+        if cur:
+            b["amounts"][cur] = round(b["amounts"].get(cur, 0) + (total or 0), 2)
+    return [dict(b, rub=in_rub(b["amounts"], rate)) for b in buckets.values()]
+
+
+def period_report(con, product, period, rate, offset=0, limit=50, now=None):
+    """Страница проекта: итог периода и прошлый такой же период, столбики, активность по дням и оплаты.
+
+    Сегодня сравниваем со вчера к этому же времени; остальное — с таким же периодом прямо перед ним
+    (если история до него не дотягивается — сравнения нет, а не «рост из нуля»).
+    """
+    if product not in PRODUCTS or period not in PERIODS:
+        raise ValueError("нет такого проекта или периода")
+    offset, limit = max(0, int(offset)), max(1, min(ROWS_MAX, int(limit)))
+    now = now or dt.datetime.now(dt.timezone.utc)
+    back, days = PERIODS[period]
+    last = now.astimezone(MOSCOW).date() - dt.timedelta(days=back)
+    first = last - dt.timedelta(days=days - 1)
+    prev_last, prev_first = first - dt.timedelta(days=1), first - dt.timedelta(days=days)
+    iso = dt.date.isoformat
+    total = _range(con, product, iso(first), iso(last), rate)
+    since = con.execute("SELECT MIN(day) FROM live_payments WHERE product=?", (product,)).fetchone()[0]
+    if period == "today":
+        prev = _range(con, product, iso(prev_first), iso(prev_last), rate,
+                      (now - dt.timedelta(days=1)).astimezone(dt.timezone.utc).strftime(FMT))
+    else:
+        prev = _range(con, product, iso(prev_first), iso(prev_last), rate) if since and since <= iso(prev_first) else None
+    grain = "hour" if days == 1 else "day" if days <= 31 else "week"
+    where = "product=? AND day BETWEEN ? AND ?"
+    args = (product, iso(first), iso(last))
+    refunds, count = con.execute("SELECT SUM(refunded), COUNT(*) FROM live_payments WHERE " + where, args).fetchone()
+    rows = [dict(zip(PAY_COLS, r)) for r in con.execute(
+        "SELECT " + ", ".join(PAY_COLS) + " FROM live_payments WHERE " + where + " ORDER BY paid_at DESC LIMIT ? OFFSET ?",
+        args + (limit, offset))]
+    activity = [dict(json.loads(data), day=day) for day, data in con.execute(
+        "SELECT day, data FROM live_daily WHERE product=? AND day BETWEEN ? AND ? ORDER BY day", args)]
+    return {"product": product, "name": PRODUCTS[product], "period": period, "first": iso(first), "last": iso(last),
+            "grain": grain, "rate": rate, "total": dict(total, refunds=refunds or 0), "prev": prev,
+            "series": _series(con, product, iso(first), iso(last), grain, rate), "activity": activity,
+            "rows": rows, "count": count, "offset": offset, "since": since}
+
+
+def _hourly(con, day, rate):
+    """Выручка проектов (обоих) по часам одних суток по Москве, в рублях: всегда 24 значения."""
+    hours = [0.0] * 24
+    for hour, cur, total in con.execute(
+            "SELECT CAST(strftime('%H', paid_at, '+3 hours') AS INTEGER), currency, SUM(amount) FROM live_payments "
+            "WHERE day=? AND refunded=0 AND currency IS NOT NULL GROUP BY 1, 2", (day,)):
+        if 0 <= hour < 24:
+            hours[hour] = round(hours[hour] + in_rub({cur: total or 0}, rate), 2)
+    return hours
+
+
+def _all_rub(con, rate, where="", args=()):
+    """Выручка обоих проектов в рублях (без возвратов) — для общей суммы на главном экране."""
+    return in_rub({cur: total or 0 for cur, total in con.execute(
+        "SELECT currency, SUM(amount) FROM live_payments WHERE refunded=0 AND currency IS NOT NULL" + where +
+        " GROUP BY currency", args)}, rate)
+
+
+def day_orders(con, day, rate, until=None):
+    """Оплаты обоих проектов за сутки по Москве для «звездопада»: [секунда от начала суток, ₽] по порядку.
+    until — только первые столько секунд суток (сегодня — до текущей минуты)."""
+    out = []
+    for second, cur, amount in con.execute(
+            "SELECT CAST(strftime('%s', paid_at, '+3 hours') AS INTEGER) - CAST(strftime('%s', day) AS INTEGER), "
+            "currency, amount FROM live_payments WHERE day=? AND refunded=0 AND currency IS NOT NULL ORDER BY paid_at",
+            (day,)):
+        if 0 <= second < 86400 and (until is None or second <= until):
+            out.append([second, round(in_rub({cur: amount or 0}, rate))])
+    return out
+
+
+def pulse(con, rate=STAR_RATE_FALLBACK, now=None):
+    """Для главного экрана: оплаты проектов за последние минуты (кометы), суммы за сегодня по валютам
+    и всё, что нужно, чтобы прибавить проекты к общей сумме: сегодня, вчера к этому времени, вчера, всё время, по часам.
 
     Без имён и ников: глобусу нужны только проект, номер, сумма и валюта. Возвраты не показываем.
     """
     now = now or dt.datetime.now(dt.timezone.utc)
     today = now.astimezone(MOSCOW).date().isoformat()
+    yesterday = (now.astimezone(MOSCOW).date() - dt.timedelta(days=1)).isoformat()
+    same_time = (now - dt.timedelta(days=1)).astimezone(dt.timezone.utc).strftime(FMT)
+    rub = {"today": _all_rub(con, rate, " AND day=?", (today,)),
+           "yesterday_same": _all_rub(con, rate, " AND day=? AND paid_at<=?", (yesterday, same_time)),
+           "yesterday": _all_rub(con, rate, " AND day=?", (yesterday,)),
+           "total": _all_rub(con, rate),
+           "pace": {"today": _hourly(con, today, rate), "yesterday": _hourly(con, yesterday, rate)}}
     since = (now - dt.timedelta(minutes=PULSE_MINUTES)).astimezone(dt.timezone.utc).strftime(FMT)
     feed = []
     for product in PRODUCTS:
@@ -339,4 +473,5 @@ def pulse(con, now=None):
             "WHERE product=? AND paid_at>=? AND refunded=0 ORDER BY paid_at DESC LIMIT ?",
             (product, since, PULSE_ROWS))]
     feed.sort(key=lambda row: row["paid_at"], reverse=True)
-    return {"feed": feed[:PULSE_ROWS], "today": {p: _sums(con, p, today)["amounts"] for p in PRODUCTS}}
+    return {"feed": feed[:PULSE_ROWS], "today": {p: _sums(con, p, today)["amounts"] for p in PRODUCTS},
+            "star_rub": rate, "rub": rub}

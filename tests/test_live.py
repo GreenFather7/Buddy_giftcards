@@ -100,10 +100,77 @@ class StoreTest(unittest.TestCase):
             pay("3", "2026-12-16T08:30:00Z", "2026-12-16", amount="90", currency="XTR"),   # давно — только в сумме
         ])
         self.live.save_payments("vpn", [pay("1", "2026-12-16T08:58:00Z", "2026-12-16", amount="100", currency="VPN_UNITS")])
-        got = live.pulse(self.con, now)
+        self.live.save_payments("ai", [pay("7", "2026-12-15T08:00:00Z", "2026-12-15", amount="40"),     # вчера к этому часу
+                                       pay("8", "2026-12-15T15:00:00Z", "2026-12-15", amount="60")])    # вчера позже
+        got = live.pulse(self.con, 2.0, now)
         self.assertEqual([(r["product"], r["id"]) for r in got["feed"]], [("vpn", "1"), ("ai", "1")])
         self.assertEqual(set(got["feed"][0]), {"product", "id", "paid_at", "amount", "currency"})
         self.assertEqual(got["today"], {"ai": {"RUB": 299.0, "XTR": 90.0}, "vpn": {"VPN_UNITS": 100.0}})
+        # к общей сумме: рубли как есть, звёзды по курсу 2 ₽
+        self.assertEqual(got["rub"]["today"], 299 + 90 * 2 + 100 * 2)
+        self.assertEqual((got["rub"]["yesterday_same"], got["rub"]["yesterday"]), (40, 100))
+        self.assertEqual(got["rub"]["total"], 679 + 100)
+        self.assertEqual(got["rub"]["pace"]["today"][11], 299 + 90 * 2 + 100 * 2)     # 11:xx по Москве
+        self.assertEqual(sum(got["rub"]["pace"]["yesterday"]), 100)
+        # звездопад: секунда от полуночи по Москве и сумма в рублях; возвраты и будущее — мимо
+        self.assertEqual(live.day_orders(self.con, "2026-12-16", 2.0),
+                         [[11 * 3600 + 30 * 60, 180], [11 * 3600 + 50 * 60, 299], [11 * 3600 + 58 * 60, 200]])
+        self.assertEqual(len(live.day_orders(self.con, "2026-12-16", 2.0, until=11 * 3600 + 40 * 60)), 1)
+
+
+class PeriodTest(unittest.TestCase):
+    NOW = dt.datetime(2026, 12, 16, 9, 0, tzinfo=dt.timezone.utc)          # 12:00 по Москве
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "t.db")
+        self.live = live.Live(self.path, client=None)
+        self.con = sqlite3.connect(self.path)
+        self.live.save_payments("ai", [
+            pay("1", "2026-12-16T08:00:00Z", "2026-12-16", amount="100", tg="1", no=1),          # сегодня 11:00 МСК
+            pay("2", "2026-12-16T08:30:00Z", "2026-12-16", amount="90", currency="XTR", tg="1"),
+            pay("3", "2026-12-16T08:40:00Z", "2026-12-16", amount="50", tg="2", refunded=True),
+            pay("4", "2026-12-15T07:00:00Z", "2026-12-15", amount="40", tg="3"),               # вчера к этому часу
+            pay("5", "2026-12-15T15:00:00Z", "2026-12-15", amount="60", tg="4"),               # вчера, позже
+            pay("6", "2026-12-03T10:00:00Z", "2026-12-03", amount="30", tg="5"),               # прошлая неделя, её первый день
+        ])
+        self.live.save_aggregates("ai", [{"day": "2026-12-16", "registrations": 104}], None)
+
+    def tearDown(self):
+        self.con.close()
+        self.live.db.close()
+        self.dir.cleanup()
+
+    def test_today_by_hours_with_stars_in_rubles_and_yesterday_by_this_time(self):
+        rep = live.period_report(self.con, "ai", "today", 1.5, now=self.NOW)
+        self.assertEqual((rep["first"], rep["last"], rep["grain"]), ("2026-12-16", "2026-12-16", "hour"))
+        self.assertEqual(rep["total"]["rub"], 100 + 90 * 1.5)
+        self.assertEqual((rep["total"]["payments"], rep["total"]["payers"], rep["total"]["first"], rep["total"]["refunds"]), (2, 1, 1, 1))
+        self.assertEqual(rep["prev"]["rub"], 40)
+        self.assertEqual(len(rep["series"]), 24)
+        self.assertEqual(rep["series"][11]["rub"], 235)
+        self.assertEqual(rep["count"], 3)                       # в списке и возврат — с пометкой
+        self.assertEqual(rep["rows"][0]["refunded"], 1)
+        self.assertEqual(rep["activity"][0]["registrations"], 104)
+
+    def test_week_by_days_and_no_comparison_without_history(self):
+        rep = live.period_report(self.con, "ai", "7d", 1.0, now=self.NOW)
+        self.assertEqual((rep["first"], rep["grain"], len(rep["series"])), ("2026-12-10", "day", 7))
+        self.assertEqual(rep["total"]["rub"], 100 + 90 + 40 + 60)
+        self.assertEqual(rep["prev"]["rub"], 30)                # 3–9 декабря: история дотягивается до их начала
+        self.assertIsNone(live.period_report(self.con, "ai", "30d", 1.0, now=self.NOW)["prev"])
+        weeks = live.period_report(self.con, "ai", "90d", 1.0, now=self.NOW)
+        self.assertEqual(weeks["grain"], "week")
+        self.assertEqual(weeks["series"][-1]["key"], "2026-12-14")      # понедельник последней недели
+        self.assertEqual(sum(b["rub"] for b in weeks["series"]), 320)
+
+    def test_paging_and_bad_input(self):
+        rep = live.period_report(self.con, "ai", "90d", 1.0, offset=2, limit=2, now=self.NOW)
+        self.assertEqual((rep["count"], len(rep["rows"]), rep["rows"][0]["paid_at"]), (6, 2, "2026-12-16 08:00:00"))
+        with self.assertRaises(ValueError):
+            live.period_report(self.con, "steam", "today", 1.0)
+        with self.assertRaises(ValueError):
+            live.period_report(self.con, "ai", "year", 1.0)
 
 
 class StarRateTest(unittest.TestCase):

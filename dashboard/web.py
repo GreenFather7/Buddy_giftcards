@@ -275,6 +275,16 @@ def make_handler(config, store, syncer):
             return ai_state()
         if path == "/api/projects":
             return projects_state()
+        if path == "/api/project":                       # страница проекта за период: итог, столбики, оплаты
+            if live is None:
+                return {"enabled": False}
+            con = store.reader()
+            try:
+                rate = queries.star_rub(con, store.now()) if store.ready else queries.STAR_RATE_DEFAULT
+                return dict(live_data.period_report(con, q["product"], q.get("period", "today"), rate,
+                                                    q.get("offset", 0), q.get("limit", 50)), enabled=True)
+            finally:
+                con.close()
         if path == "/api/live":
             out = {"sync": sync_state()}
             if store.ready:
@@ -282,7 +292,7 @@ def make_handler(config, store, syncer):
                 try:
                     out.update(queries.live(with_con, store.now()))
                     if live is not None:                 # оплаты smartAIbot и VPN — своими кометами на том же глобусе
-                        out["projects"] = dict(live_data.pulse(with_con), star_rub=queries.star_rub(with_con, store.now()))
+                        out["projects"] = live_data.pulse(with_con, queries.star_rub(with_con, store.now()))
                 finally:
                     with_con.close()
                 out["feed"] = named(out["feed"])
@@ -295,7 +305,12 @@ def make_handler(config, store, syncer):
         try:
             now = store.now()
             if path == "/api/replay":
-                return queries.replay(con, now)
+                day = queries.replay(con, now)
+                if live is not None:                     # оплаты smartAIbot и VPN — в том же звездопаде, в рублях
+                    extra = live_data.day_orders(con, day["day"], queries.star_rub(con, now),
+                                                 day["until"] if day["today"] else None)
+                    day = dict(day, orders=sorted(day["orders"] + extra, key=lambda order: order[0]))
+                return day
             if path == "/api/winback":
                 return winback.report(con, now)
             if path == "/api/missed":
@@ -612,7 +627,7 @@ def make_handler(config, store, syncer):
                 # Живой экран и повтор дня зависят от текущей минуты; у пропущенных оплат отметка у каждого
                 # устройства своя — такие ответы не копим, чтобы не вытеснять из памяти остальные.
                 ttl = 4 if path in ("/api/live", "/api/replay") else 0 if path in ("/api/missed", "/api/ai") \
-                    else 10 if path == "/api/projects" else 300
+                    else 10 if path in ("/api/projects", "/api/project") else 300
                 version = cache_version(path, q, data_version())
                 body = cache.get(key, version, ttl) if ttl else None
                 if body is None:

@@ -431,25 +431,41 @@
     $('dayConv').textContent = day.conv != null ? pct(day.conv) : '—';
   }
 
+  /** Общая выручка на главном экране: бот звёзд (с Gram и Steam) плюс проекты smartAIbot и VPN в рублях
+   *  (их звёзды — по закупочной цене звезды; считает сервер). Без проектов — только бот звёзд. */
+  function sums(live) {
+    const pr = live.projects && live.projects.rub;
+    const add = (mine, theirs) => (mine || []).map((v, i) => v + (Number(theirs && theirs[i]) || 0));
+    if (!pr) {
+      return { today: live.today.rub, before: live.yesterday_same_time.rub, yesterday: live.yesterday.rub,
+        total: live.total.rub, pace: live.pace };
+    }
+    return {
+      today: live.today.rub + pr.today, before: live.yesterday_same_time.rub + pr.yesterday_same,
+      yesterday: live.yesterday.rub + pr.yesterday, total: live.total.rub + pr.total,
+      pace: live.pace && pr.pace && { today: add(live.pace.today, pr.pace.today), yesterday: add(live.pace.yesterday, pr.pace.yesterday) },
+    };
+  }
+
   function renderHero(live) {
-    const today = live.today, before = live.yesterday_same_time, total = live.total;
+    const all = sums(live), total = live.total;
     const now = ts(live.now);
     if (!Replay.running && !S.hold) {                         // пока летят оплаты дня или пропущенные, большим счётчиком управляет Replay
-      Wall.odometer($('heroNum'), today.rub);
-      $('today').replaceChildren(...[deltaNode(delta(today.rub, before.rub)),
-        h('span', { text: before.rub ? 'вчера в это время ' + rub(before.rub) : 'вчера к этому часу оплат не было' })].filter(Boolean));
+      Wall.odometer($('heroNum'), all.today);
+      $('today').replaceChildren(...[deltaNode(delta(all.today, all.before)),
+        h('span', { text: all.before ? 'вчера в это время ' + rub(all.before) : 'вчера к этому часу оплат не было' })].filter(Boolean));
     }
 
     // Во время обновления страница может минуту говорить со старым сервером: плиток дня и темпа у него ещё нет.
     if (live.day) renderDay(live.day);
-    $('paceNote').textContent = 'вчера за день ' + shortRub(live.yesterday.rub);
-    if (live.pace) Wall.pace($('pace'), {
-      today: live.pace.today, yesterday: live.pace.yesterday, hour: (now - day0(now)) / 36e5,
-      label: 'Выручка с начала дня: сегодня ' + rub(today.rub) + ', вчера к этому часу ' + rub(before.rub),
+    $('paceNote').textContent = 'вчера за день ' + shortRub(all.yesterday);
+    if (all.pace) Wall.pace($('pace'), {
+      today: all.pace.today, yesterday: all.pace.yesterday, hour: (now - day0(now)) / 36e5,
+      label: 'Выручка с начала дня: сегодня ' + rub(all.today) + ', вчера к этому часу ' + rub(all.before),
     });
-    $('total').replaceChildren('За всё время ', h('b', { text: shortRub(total.rub) }),
+    $('total').replaceChildren('За всё время ', h('b', { text: shortRub(all.total) }),
       ' · ' + int(total.orders) + ' ' + plural(total.orders, 'оплата', 'оплаты', 'оплат'));
-    Wall.watch({ day: live.now.slice(0, 10), today: today.rub, yesterday: live.yesterday.rub, total: total.rub });
+    Wall.watch({ day: live.now.slice(0, 10), today: all.today, yesterday: all.yesterday, total: all.total });
   }
 
   const profitText = (p) => (p >= 0 ? '+' : '−') + rub(Math.abs(p || 0));
@@ -661,7 +677,7 @@
       if (document.hidden) return;                              // ушли, не дождавшись, — покажем при возвращении
       const orders = (data.orders || []).filter((order) => !mark.ids.includes(String(order[0])));
       S.caught = new Set(orders.map((order) => order[0]));
-      shown = Replay.missed({ orders: orders.map((order) => [order[1], order[2]]), today: live.today.rub }, endCatchUp);
+      shown = Replay.missed({ orders: orders.map((order) => [order[1], order[2]]), today: sums(live).today }, endCatchUp);
       if (shown) S.away = false;
       else if (Replay.running) S.away = true;                   // идёт звездопад за день — пропущенное покажем после него
     } catch (err) {

@@ -10,6 +10,7 @@ Gram-бот и Steam-бот читаются тем же ключом из св�
 а сбой или закрытый раздел одного бота не мешает ни другому, ни боту звёзд.
 """
 import logging
+import sqlite3
 import threading
 import time
 import typing
@@ -355,7 +356,11 @@ class Syncer(threading.Thread):
                 self._bot_failed(src, exc)
 
     def _bot_failed(self, src, exc):
-        if not isinstance(exc, ApiError):
+        if isinstance(exc, sqlite3.OperationalError):
+            # База была занята другой записью (кометы проектов, Buddy Pay, люди) — это на секунды, а не на час.
+            wait, text = RETRY_SOON, "база была занята, повторю через 2 минуты"
+            log.warning("%s: база занята (%s), повтор через 2 минуты", src.title, exc)
+        elif not isinstance(exc, ApiError):
             wait, text = RETRY_LATER, "не удалось разобрать данные (%s)" % exc
             log.exception("%s: сбой загрузки", src.title)
         elif exc.status in CLOSED:
