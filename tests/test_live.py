@@ -112,6 +112,11 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(got["rub"]["total"], 679 + 100)
         self.assertEqual(got["rub"]["pace"]["today"][11], 299 + 90 * 2 + 100 * 2)     # 11:xx по Москве
         self.assertEqual(sum(got["rub"]["pace"]["yesterday"]), 100)
+        # общий список: сегодняшние и последние оплаты, время по Москве, сумма в рублях, без возвратов
+        rows = got["rows"]
+        self.assertEqual([(r["product"], r["id"]) for r in rows], [("vpn", "1"), ("ai", "1"), ("ai", "3"), ("ai", "8"), ("ai", "7")])
+        self.assertEqual((rows[0]["ts"], rows[0]["rub"], rows[0]["first_name"]), ("2026-12-16 11:58:00", 200, "Имя"))
+        self.assertEqual(rows[2]["rub"], 180)
         # звездопад: секунда от полуночи по Москве и сумма в рублях; возвраты и будущее — мимо
         self.assertEqual(live.day_orders(self.con, "2026-12-16", 2.0),
                          [[11 * 3600 + 30 * 60, 180], [11 * 3600 + 50 * 60, 299], [11 * 3600 + 58 * 60, 200]])

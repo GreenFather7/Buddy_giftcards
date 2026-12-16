@@ -124,6 +124,7 @@
     tab: 'buyers', sort: 'rub', dir: 'desc', q: '', rows: [], total: 0,
     ov: null, bd: null, seq: 0, feedIds: null, away: true, hold: false, catching: false, mark: null, caught: new Set(), touch: null, sessionOk: false, metaOk: false, pending: null, aiAt: 0, wbAt: 0, projAt: 0, aiOn: false, projOn: false,
     projSeen: null,                                          // оплаты проектов, уже прилетевшие кометой (null — ещё не загружали)
+    projRows: null,                                          // оплаты проектов, уже стоявшие в ленте (null — лента ещё пуста)
     tilePrev: {}, tilesKey: null, chartKey: null, breakKey: null,
   };
 
@@ -538,7 +539,7 @@
   // Строки ленты живут между обновлениями: уже показанная оплата не пересоздаётся, поэтому фото, аватарки и значки
   // не мигают. Пересоздаём строку, только если в ней что-то поменялось (например, узнали имя покупателя).
   const feedNodes = new Map();                                // номер оплаты → { li, sig }
-  const rowSig = (o) => JSON.stringify([o.rub, o.profit, o.state, o.title, o.qty, o.product, o.first, o.self,
+  const rowSig = (o) => JSON.stringify([o.rub, o.profit, o.state, o.title, o.qty, o.product, o.project, o.amount, o.first, o.self,
     o.who ? [o.who.name, o.who.username] : null]);
   const FEED_SLIDE_MS = 520;
   const FEED_SLIDE_ROWS = 16;                                // плавно сдвигаем только верхние строки — их и видно
@@ -590,9 +591,60 @@
     if ($('feedMore').getBoundingClientRect().top < innerHeight + NEAR_END_PX) loadMoreToday();
   }
 
+  // ---------- оплаты GPT и VPN в той же ленте ----------
+  // Лента — оплаты бота звёзд; к ним по времени подмешиваются оплаты проектов (их кометы и столбики — отдельно).
+  // Сумма — в рублях (звёзды проектов по закупочной цене звезды), сколько было звёзд — во второй строке.
+  const PROJECT_TAG = { ai: 'GPT', vpn: 'VPN' };
+  const PROJECT_STARS = ['XTR', 'VPN_UNITS'];
+  function projectFeed() {
+    const rows = S.live && S.live.projects && Array.isArray(S.live.projects.rows) ? S.live.projects.rows : [];
+    return rows.filter((r) => PROJECT_TAG[r.product] && r.ts).map((r) => ({
+      id: 'p-' + r.product + '-' + r.id, project: r.product, ts: r.ts, title: r.title, rub: r.rub, amount: r.amount,
+      currency: r.currency, first: r.purchase_no === 1, user_id: r.telegram_id,
+      who: r.first_name || r.username ? { name: r.first_name || '', username: r.username || '' } : null,
+    }));
+  }
+
+  /** Оплаты бота звёзд и проектов вместе, новые сверху; оплаты проектов — не раньше самой ранней показанной оплаты бота. */
+  function withProjects(rows) {
+    const extra = projectFeed();
+    if (!extra.length) return rows;
+    const at = (o) => o.seen || o.ts;
+    const oldest = rows.reduce((min, o) => (at(o) < min ? at(o) : min), rows.length ? at(rows[0]) : '');
+    const merged = rows.concat(extra.filter((o) => at(o) >= oldest)).sort((a, b) => (at(a) < at(b) ? 1 : at(a) > at(b) ? -1 : 0));
+    return stacked.matches ? merged : merged.slice(0, FEED_ROWS);
+  }
+
+  // Строка проекта — как строка бота звёзд: значок проекта, что купили и сумма, ниже — кто, «новый» и когда.
+  // Нажатие открывает страницу проекта, имя — чат в Telegram.
+  function projectRow(o, nowMs, fresh) {
+    const tag = PROJECT_TAG[o.project], stars = PROJECT_STARS.includes(o.currency);
+    const who = People.whoLink(o.who, o.user_id, false);
+    const badge = o.who ? People.avatar(o.who, o.user_id, 'badge') : null;
+    const open = h('button', {
+      class: 'feed-open', type: 'button', onclick: () => goProject(o.project),
+      'aria-label': tag + ': ' + (o.title || 'покупка') + ', ' + (o.rub == null ? '' : rub(o.rub))
+        + (o.who ? ', ' + People.displayName(o.who, o.user_id) : '') + '. Открыть проект',
+    });
+    open.dataset.order = o.id;
+    const ico = h('span', { class: 'feed-ico proj-ico', 'aria-hidden': 'true', text: tag });
+    ico.dataset.logo = o.project;
+    const item = h('div', { class: 'feed-item' },
+      open, ico, badge,
+      h('span', { class: 'feed-title', text: tag + ' · ' + (o.title || 'покупка') }),
+      h('span', { class: 'feed-sum', text: o.rub == null ? '—' : rub(o.rub) }),
+      h('span', { class: 'feed-sub' }, who, who ? h('span', { class: 'sep', text: '·' }) : null,
+        stars ? [h('span', { class: 'feed-stars', text: int(o.amount) + ' ⭐' }), h('span', { class: 'sep', text: '·' })] : null,
+        newBadge(o), h('span', { class: 'ago' })));
+    const li = h('li', { class: fresh ? 'fresh' : null }, item);
+    li.dataset.order = o.id;
+    setRowTime(li, o, nowMs);
+    return li;
+  }
+
   function renderFeed(feed, quiet) {
     const list = $('feed'), seen = S.feedIds, nowMs = ts(S.now).getTime();
-    const rows = feedRowsToShow(feed);
+    const rows = withProjects(feedRowsToShow(feed));
     const live = new Set(feed.map((o) => o.id));
     if (!rows.length) { feedNodes.clear(); list.replaceChildren(h('li', { class: 'empty', text: 'Оплат пока нет' })); return; }
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.order : null;
@@ -613,9 +665,10 @@
         setRowTime(old.li, o, nowMs);
         return old.li;
       }
-      const li = feedRow(o, nowMs, !old && live.has(o.id) && !!seen && !seen.has(o.id));
+      const fresh = !old && (o.project ? !!S.projRows && !S.projRows.has(o.id) : live.has(o.id) && !!seen && !seen.has(o.id));
+      const li = o.project ? projectRow(o, nowMs, fresh) : feedRow(o, nowMs, fresh);
       if (old) li.classList.add('swap');                     // строка обновилась (пришло имя) — мягко проявляем
-      else if (!live.has(o.id)) li.classList.add('paged');   // подгружена при прокрутке — просто проявляется
+      else if (!fresh && !live.has(o.id)) li.classList.add('paged');   // подгружена при прокрутке — просто проявляется
       feedNodes.set(id, { li, sig });
       return li;
     });
@@ -642,6 +695,7 @@
       feed.filter((o) => !seen.has(o.id) && !S.caught.has(o.id)).reverse().forEach((o) => Wall.hit('+' + rub(o.rub)));
     }
     S.feedIds = new Set(feed.map((o) => o.id));
+    S.projRows = new Set(projectFeed().map((o) => o.id));   // какие оплаты проектов уже были в ленте (новые — подсвечиваем)
   }
 
   // Оплаты smartAIbot и VPN — на тот же глобус, своим цветом; под глобусом — суммы за сегодня в рублях

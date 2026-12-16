@@ -959,6 +959,12 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wall .feed-ico[data-logo="spotify"] { color: #1ed760; }
 .wall .feed-ico[data-logo="gift"] { color: #ff7f8e; }
 .wall .feed-ico[data-logo="other"] { color: var(--text-2); }
+/* оплаты проектов в ленте: в круге — название проекта цветом его комет */
+.feed-ico.proj-ico { font-size: 10px; font-weight: 800; letter-spacing: .02em; }
+.wall .feed-item .feed-ico.proj-ico { font-size: 12px; padding: 0 3px 8px 0; }   /* чуть выше и левее: внизу справа лежит аватарка */
+.wall .feed-ico[data-logo="ai"] { color: var(--proj-ai); }
+.wall .feed-ico[data-logo="vpn"] { color: var(--proj-vpn); }
+.feed-stars { white-space: nowrap; }
 .wall .feed-item .feed-sum { transition: color 1.6s ease, text-shadow 1.6s ease; }
 .wall .feed-item[data-heat] .feed-sum { color: #ffbd6e; text-shadow: 0 0 18px rgba(255, 150, 50, .55); }
 .wall .feed-sub .badge.new,

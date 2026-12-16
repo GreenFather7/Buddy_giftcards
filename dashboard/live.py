@@ -474,4 +474,25 @@ def pulse(con, rate=STAR_RATE_FALLBACK, now=None):
             (product, since, PULSE_ROWS))]
     feed.sort(key=lambda row: row["paid_at"], reverse=True)
     return {"feed": feed[:PULSE_ROWS], "today": {p: _sums(con, p, today)["amounts"] for p in PRODUCTS},
-            "star_rub": rate, "rub": rub}
+            "star_rub": rate, "rub": rub, "rows": feed_rows(con, today, rate)}
+
+
+FEED_LAST = 30            # в общий список оплат: все сегодняшние оплаты проектов и не меньше стольких последних
+FEED_TODAY_MAX = 300
+FEED_COLS = ("product", "id", "ts", "title", "amount", "currency", "purchase_no", "telegram_id", "username", "first_name")
+
+
+def feed_rows(con, today, rate):
+    """Оплаты GPT и VPN для общего списка на главном экране — рядом с оплатами бота звёзд.
+
+    ts — время по Москве (как у бота звёзд), rub — сумма в рублях (звёзды по курсу rate). Возвраты не показываем.
+    Имя и ник — как у покупателей бота звёзд в той же ленте: страница показывает, кто купил.
+    """
+    sql = ("SELECT product, id, strftime('%Y-%m-%d %H:%M:%S', paid_at, '+3 hours'), title, amount, currency, purchase_no, "
+           "telegram_id, username, first_name FROM live_payments WHERE refunded=0 AND {} ORDER BY paid_at DESC LIMIT ?")
+    rows = {}
+    for r in list(con.execute(sql.format("day=?"), (today, FEED_TODAY_MAX))) + list(con.execute(sql.format("1"), (FEED_LAST,))):
+        row = dict(zip(FEED_COLS, r))
+        rows.setdefault((row["product"], row["id"]), dict(row, rub=round(in_rub({row["currency"]: row["amount"] or 0}, rate))
+                                                           if row["currency"] else None))
+    return sorted(rows.values(), key=lambda row: row["ts"], reverse=True)
