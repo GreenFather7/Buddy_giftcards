@@ -23,7 +23,7 @@ from .client import ApiError, AuthError
 
 log = logging.getLogger("live")
 
-PRODUCTS = {"ai": "smartAIbot", "vpn": "BuddyVPN"}
+PRODUCTS = {"ai": "GPT", "vpn": "BuddyVPN"}            # названия на странице (smartAIbot показываем как GPT)
 SECTIONS = ("payments", "daily", "overview", "subscriptions")
 WAIT = 25                 # сколько вход держит запрос оплат без изменений
 PAGE = 200

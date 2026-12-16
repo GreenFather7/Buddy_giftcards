@@ -90,7 +90,7 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(rep["overview"], {"users": 25960, "active_24h": 1741})
         self.assertEqual([r["title"] for r in rep["last"]][:1], ["34 ток."])
         self.assertEqual(len(rep["last"]), 5)
-        self.assertEqual(rep["name"], "smartAIbot")
+        self.assertEqual(rep["name"], "GPT")
 
     def test_pulse_has_only_fresh_paid_rows_of_both_projects_without_names(self):
         now = dt.datetime(2026, 12, 16, 9, 0, tzinfo=dt.timezone.utc)

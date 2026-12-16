@@ -136,13 +136,13 @@ class Syncer(threading.Thread):
         try:
             report = self.green.report()
         except AuthError as exc:
-            wait, text = GREEN_LATER, "ключ smartAIbot не принят (%s)" % exc.status
+            wait, text = GREEN_LATER, "ключ GPT не принят (%s)" % exc.status
             log.error("smartAIbot: ключ не принят, следующая попытка через час")
         except ApiError as exc:
-            wait, text = GREEN_SOON, "smartAIbot не отвечает (%s)" % brief(exc)
+            wait, text = GREEN_SOON, "GPT не отвечает (%s)" % brief(exc)
             log.warning("smartAIbot: %s", exc)
         except Exception:  # фоновый поток не должен умирать из-за чужого отчёта
-            wait, text = GREEN_SOON, "сбой чтения отчёта smartAIbot"
+            wait, text = GREEN_SOON, "сбой чтения отчёта GPT"
             log.exception("smartAIbot: сбой")
         else:
             self.store.set_green(report)

@@ -188,10 +188,10 @@ class GreenClient:
         except urllib.error.HTTPError as exc:
             detail = exc.read()[:300].decode("utf-8", "replace")
             if exc.code in (401, 403):
-                raise AuthError(exc.code, detail or "ключ smartAIbot не принят")
+                raise AuthError(exc.code, detail or "ключ GPT не принят")
             raise ApiError(exc.code, detail)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise ApiError(0, "нет связи со smartAIbot: %s" % exc)
+            raise ApiError(0, "нет связи с GPT: %s" % exc)
         if "event-stream" in kind:
             data = [line[5:].strip() for line in body.splitlines() if line.startswith("data:")]
             body = data[-1] if data else ""
@@ -200,11 +200,11 @@ class GreenClient:
         try:
             return json.loads(body), session
         except ValueError:
-            raise ApiError(0, "smartAIbot ответил не JSON")
+            raise ApiError(0, "GPT ответил не JSON")
 
     def _result(self, answer):
         if not isinstance(answer, dict) or "error" in answer or not isinstance(answer.get("result"), dict):
-            raise ApiError(0, "smartAIbot: ошибка запроса %s" % (answer or {}).get("error"))
+            raise ApiError(0, "GPT: ошибка запроса %s" % (answer or {}).get("error"))
         return answer["result"]
 
     def report(self):
@@ -219,8 +219,8 @@ class GreenClient:
         content = result.get("content") or []
         text = content[0].get("text", "") if content and isinstance(content[0], dict) else ""
         if result.get("isError") or not text:
-            raise ApiError(0, "smartAIbot: отчёт не получен")
+            raise ApiError(0, "GPT: отчёт не получен")
         try:
             return clean(json.loads(text))
         except ValueError as exc:
-            raise ApiError(0, "smartAIbot: отчёт не разобран (%s)" % exc)
+            raise ApiError(0, "GPT: отчёт не разобран (%s)" % exc)
