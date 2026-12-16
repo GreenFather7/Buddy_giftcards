@@ -122,7 +122,7 @@
     trail: [{ preset: '30d' }], filter: null,
     metric: 'rub', grain: 'auto', view: 'chart', by: 'product', bsort: 'rub',
     tab: 'buyers', sort: 'rub', dir: 'desc', q: '', rows: [], total: 0,
-    ov: null, bd: null, seq: 0, feedIds: null, away: true, hold: false, catching: false, mark: null, caught: new Set(), touch: null, sessionOk: false, metaOk: false, pending: null, aiAt: 0,
+    ov: null, bd: null, seq: 0, feedIds: null, away: true, hold: false, catching: false, mark: null, caught: new Set(), touch: null, sessionOk: false, metaOk: false, pending: null, aiAt: 0, wbAt: 0,
     tilePrev: {}, tilesKey: null, chartKey: null, breakKey: null,
   };
 
@@ -407,10 +407,12 @@
   const Replay = window.BuddyReplay;                         // «звездопад за день» — в replay.js
   const Logos = window.BuddyLogos;                           // логотипы товаров — в logos.js
   const AI = window.BuddyAI;                                 // раздел smartAIbot — в ai.js
+  const Winback = window.BuddyWinback;                       // раздел «Возвраты» — в winback.js
   const Sound = window.BuddySound;                           // звон монет и щелчки счётчика — в sound.js
   const Partners = window.BuddyPartners;                     // вход партнёров по ссылке — в partners.js
   const People = window.BuddyPeople;                         // аватарка, имя и чат покупателя — в people.js
   const AI_EVERY_MS = 60000;                                 // отчёт smartAIbot сервер обновляет раз в 5 минут
+  const WB_EVERY_MS = 5 * 60000;                             // возвраты: выбор раз в день, итоги — с новыми оплатами
   const HEAT_SECONDS = 60;                                   // сколько остывает свежая строка (как --heat-time в style.css)
   const HEAT_HOT_SECONDS = 20;                               // первые секунды строка горит в полную силу
   const FEED_ROWS = 12;                                      // строк в ленте: на компьютере видно, сколько влезает по высоте, на телефоне — все
@@ -1224,6 +1226,7 @@
         const live = await get('live');
         applyLive(live);
         if (Date.now() - S.aiAt > AI_EVERY_MS) loadAI();
+        if (live.sync.ready && Date.now() - S.wbAt > WB_EVERY_MS) loadWinback();
         if (!live.sync.ready) wait = 3000;
       }
     } catch (err) {
@@ -1243,6 +1246,16 @@
       if (!data.enabled && document.body.dataset.view === 'ai') setView('now');
     } catch (err) {
       S.aiAt = 0;                                              // попробуем со следующим обновлением
+    }
+  }
+
+  // Возвраты — тоже сами по себе: раздел остаётся с прошлыми цифрами, если запрос не прошёл.
+  async function loadWinback() {
+    S.wbAt = Date.now();
+    try {
+      Winback.show(await get('winback'));
+    } catch (err) {
+      S.wbAt = 0;
     }
   }
 
@@ -1408,6 +1421,7 @@
     status: $('replayStatus'), load: () => get('replay'), shoot: Wall.shoot, odometer: Wall.odometer,
     restore: () => { if (S.live && !document.hidden) renderHero(S.live); },   // в фоне счётчик не трогаем: вернутся — дорастёт на глазах
   });
+  Winback.mount({ card: $('wbCard'), asOf: $('wbAsOf'), note: $('wbNote'), total: $('wbTotal'), groups: $('wbGroups') });
   AI.mount({ card: $('aiCard'), tab: $('tabbar').querySelector('[data-view="ai"]'), asOf: $('aiAsOf'), warn: $('aiWarn'),
     tiles: $('aiTiles'), legend: $('aiLegend'), quiet: $('aiQuiet') });
   // Долистали ленту почти до конца — подгружаем следующие оплаты за сегодня.

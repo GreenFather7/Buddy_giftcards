@@ -19,7 +19,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from dashboard import green, web  # noqa: E402
+from dashboard import green, web, winback  # noqa: E402
 from dashboard.people import People  # noqa: E402
 from dashboard.queries import ORDER_PREFIX  # noqa: E402
 from dashboard.store import FEEDS, Store  # noqa: E402
@@ -340,6 +340,24 @@ class DemoPeopleClient:
         return out
 
 
+def seed_winback(store, rnd, days=24, sent_from=12):
+    """Возвраты за прошлые дни: выбор каждый день, бот «пишет» последние sent_from дней — видно и замер, и итог."""
+    now = bot_now(store)
+    ids = [uid for (uid,) in store.db.execute("SELECT user_id FROM buyers")]
+    rows = []
+    for back in range(days, 0, -1):
+        at = (now - dt.timedelta(days=back)).replace(hour=winback.PICK_HOUR, minute=0, second=0)
+        day, stamp = at.strftime("%Y-%m-%d"), at.strftime("%Y-%m-%d %H:%M:%S")
+        for uid in rnd.sample(ids, min(len(ids), rnd.randint(120, 260))):
+            control = int(winback.in_control(day, uid))
+            sent = stamp if back <= sent_from and not control else None
+            ok = None if sent is None else int(rnd.random() > 0.04)
+            rows.append((day, uid, rnd.choice(winback.KEYS[1:] * 3 + winback.KEYS[:1]), control, stamp, 100, sent, ok))
+    store.db.executemany("INSERT OR IGNORE INTO winback(day,user_id,reason,control,at,qty,sent,ok) "
+                         "VALUES(?,?,?,?,?,?,?,?)", rows)
+    store.db.commit()
+
+
 def feed_forever(store, feeder, syncer, every, stop):
     """Новые оплаты приходят по одной-две раз в несколько секунд; имена покупателей — как от настоящих ботов."""
     rnd = feeder.rnd
@@ -362,6 +380,7 @@ def main():
         syncer.people = People(store.db_path, fetch=lambda username: None)   # фото не ищем: ники выдуманные
         seed(store, feeder)
         seed_green_history(store, feeder.rnd)
+        seed_winback(store, feeder.rnd)
         store.set_green(demo_green(store, feeder.rnd))
         server = web.serve(DemoConfig(args.port), store, syncer)
         threading.Thread(target=feed_forever, args=(store, feeder, syncer, args.every, stop), daemon=True).start()

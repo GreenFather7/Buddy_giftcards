@@ -14,6 +14,7 @@ import threading
 import time
 import typing
 
+from . import winback
 from .client import ApiError, AuthError
 from .green import EVERY as GREEN_EVERY, RETRY_LATER as GREEN_LATER, RETRY_SOON as GREEN_SOON
 from .store import DATE_COL, FEEDS, USER_TABLES
@@ -21,6 +22,7 @@ from .store import DATE_COL, FEEDS, USER_TABLES
 log = logging.getLogger("sync")
 
 PAGE = 20000
+WINBACK_RETRY = 3600   # сбой выбора возвратов — следующая попытка через час
 # (название, глубина окна в часах, как часто перечитывать, секунд)
 WINDOWS = (
     ("fast", 3, 0),
@@ -65,6 +67,7 @@ class Syncer(threading.Thread):
         self.green = green              # вход статистики smartAIbot (None — не настроен)
         self.people = people            # ники и имена покупателей, которых показывает страница
         self._green_next = 0.0
+        self._winback_retry = 0.0       # после сбоя выбора возвратов — когда пробовать снова
         self.poll_seconds = poll_seconds
         self.stop_event = threading.Event()
         self.status = {
@@ -106,6 +109,7 @@ class Syncer(threading.Thread):
                 self._tick()
                 self._other_bots()
                 self._refresh_people()
+                self._pick_winback()
             else:
                 self._backfill()
             self.status["last_ok"] = time.time()
@@ -157,6 +161,21 @@ class Syncer(threading.Thread):
             raise
         except Exception:  # фоновый поток не должен умирать из-за имён
             log.exception("ники и имена: сбой")
+
+    def _pick_winback(self):
+        """Раз в день выбирает, кому из покупателей пора напомнить о себе. Сбой не мешает оплатам."""
+        if time.time() < self._winback_retry:
+            return
+        try:
+            n = winback.assign(self.store.db, self.store.now())
+        except Exception:  # фоновый поток не должен умирать из-за возвратов
+            self.store.db.rollback()
+            self._winback_retry = time.time() + WINBACK_RETRY   # не перечитываем все оплаты каждые 30 секунд
+            log.exception("возвраты: сбой выбора")
+            return
+        if n:
+            log.info("возвраты: выбрано %d человек", n)
+            self.store.bump()
 
     def _undo(self):
         """Отменяет недописанный проход: иначе строки остались бы записанными, а итоги по ним — нет."""

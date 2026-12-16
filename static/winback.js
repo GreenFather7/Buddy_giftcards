@@ -1,0 +1,179 @@
+/* Раздел «Возвраты» (адрес api/winback): кого система выбрала для напоминания, какой текст им уйдёт
+   и что из этого вышло. Итог группы — через неделю после выбора: доля купивших среди тех, кому писали,
+   против контроля (им не писали). Разница — «вернула рассылка», остальное купили бы и так или писали вхолостую.
+   Дни, когда бот не писал, — замер: сколько выбранных возвращаются сами. */
+(() => {
+  'use strict';
+
+  const NF = new Intl.NumberFormat('ru-RU');
+  const int = (n) => NF.format(Math.round(n || 0));
+  const rub = (n) => NF.format(Math.round(n || 0)) + ' ₽';
+  const share = (part, all) => (all > 0 ? Math.round(part / all * 100) + '%' : '—');
+  // Что бот подставит каждому своё: подписи для плашек в тексте
+  const SLOTS = { 'звёзды': 'сколько брал', 'дата': 'дата конца' };
+
+  function plural(n, one, few, many) {
+    const t = Math.abs(n) % 100, u = t % 10;
+    if (t > 10 && t < 20) return many;
+    return u === 1 ? one : u >= 2 && u <= 4 ? few : many;
+  }
+  const people = (n) => int(n) + ' ' + plural(Math.round(n || 0), 'человек', 'человека', 'человек');
+
+  /** '2026-12-16' → «16 дек.» */
+  function dayLabel(day) {
+    const [y, m, d] = String(day).split('-').map(Number);
+    return new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(Date.UTC(y, m - 1, d));
+  }
+
+  /** Текст сообщения → куски: обычный текст и то, что бот подставит каждому своё ({звёзды}, {дата}). */
+  function parts(text) {
+    return String(text).split(/(\{[^}]+\})/).filter(Boolean).map((piece) => {
+      const slot = /^\{([^}]+)\}$/.exec(piece);
+      return slot ? { slot: slot[1], label: SLOTS[slot[1]] || slot[1] } : { text: piece };
+    });
+  }
+
+  /** Итог группы словами и долями для полоски. Без контроля «вернула» не посчитать — только купили. */
+  function verdict(res) {
+    if (!res || !res.send) return null;
+    const known = res.extra != null;
+    const extra = known ? Math.max(0, res.extra) : 0;
+    const anyway = known ? res.anyway : res.bought;
+    return {
+      known, extra, anyway, idle: res.idle, helped: known && res.extra > 0,
+      bar: [extra / res.send, anyway / res.send, res.idle / res.send],
+      line: 'Писали ' + people(res.send) + ', купили ' + share(res.bought, res.send)
+        + (res.control ? '; кому не писали — ' + share(res.control_bought, res.control) : ''),
+    };
+  }
+
+  // ---------- рисование ----------
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  function bar(fractions) {
+    const track = el('div', 'wb-bar');
+    track.setAttribute('aria-hidden', 'true');
+    ['extra', 'anyway', 'idle'].forEach((kind, i) => {
+      const seg = el('i', kind);
+      seg.style.width = (Math.max(0, fractions[i]) * 100).toFixed(2) + '%';
+      track.append(seg);
+    });
+    return track;
+  }
+
+  // Крупно — только число: «человек» и рубли — строкой ниже, чтобы три колонки влезали в телефон.
+  function numbers(v, res, big) {
+    const box = el('dl', big ? 'wb-nums big' : 'wb-nums');
+    const word = (n) => plural(Math.round(n || 0), 'человек', 'человека', 'человек');
+    const add = (cls, label, n, sub) => {
+      const item = el('div', 'wb-num ' + cls);
+      item.append(el('dt', null, label), el('dd', null, int(n)), el('dd', 'wb-num-sub', sub));
+      box.append(item);
+    };
+    if (v.known) {
+      add('extra', 'Вернула рассылка', v.extra, v.helped
+        ? word(v.extra) + (res.extra_rub > 0 ? ' · +' + rub(res.extra_rub) : '') : 'не помогла');
+      add('anyway', 'Купили бы и так', v.anyway, word(v.anyway));
+    } else {
+      add('anyway', 'Купили', res.bought, word(res.bought) + ' · сравнить не с кем');
+    }
+    add('idle', 'Вхолостую', v.idle, word(v.idle) + ' не купили');
+    return box;
+  }
+
+  function message(group) {
+    const bubble = el('div', 'wb-msg');
+    const text = el('p', 'wb-msg-text');
+    for (const piece of parts(group.text)) {
+      if (piece.text) { text.append(piece.text); continue; }
+      const slot = el('span', 'wb-slot', piece.label);
+      slot.title = 'Бот подставит каждому своё';
+      text.append(slot);
+    }
+    bubble.append(text, el('span', 'wb-msg-btn', group.button));
+    return bubble;
+  }
+
+  function groupResult(group, sending) {
+    const box = el('div', 'wb-result');
+    const v = verdict(group.result);
+    if (v) {
+      box.append(bar(v.bar), numbers(v, group.result, false), el('p', 'wb-line', v.line));
+      if (v.known && group.result.few) box.append(el('p', 'wb-few', 'Мало людей без сообщения — цифра пока неточная'));
+      if (v.known && !v.helped) box.append(el('p', 'wb-few', 'Пока не видно пользы: без сообщения покупают не реже'));
+    } else if (group.baseline) {
+      const b = group.baseline;
+      box.append(el('p', 'wb-base', 'Без сообщения за неделю купили сами: '),
+        el('p', 'wb-base-num', share(b.bought, b.n) + ' · ' + int(b.bought) + ' из ' + int(b.n)));
+    } else {
+      box.append(el('p', 'wb-line', sending ? 'Итог появится через неделю после первой отправки'
+        : 'Итог появится через неделю после выбора'));
+    }
+    if (group.waiting) box.append(el('p', 'wb-line', 'Ждём неделю: ' + people(group.waiting)));
+    return box;
+  }
+
+  function groupCard(group, sending, lastDay) {
+    const card = el('article', 'wb-group');
+    const head = el('div', 'wb-group-head');
+    head.append(el('h3', null, group.title));
+    const picked = group.last.send + group.last.control;
+    const today = el('p', 'wb-today');
+    today.append('Выбрано' + (lastDay ? ' ' + dayLabel(lastDay) : '') + ': ', el('b', null, int(picked)),
+      ' ' + plural(picked, 'человек', 'человека', 'человек')
+      + (group.last.control ? ', из них ' + int(group.last.control) + ' без сообщения' : ''));
+    head.append(today);
+    card.append(head, el('p', 'wb-who', group.who), message(group), groupResult(group, sending));
+    return card;
+  }
+
+  function totalBlock(data) {
+    const box = el('div', 'wb-total');
+    const v = verdict(data.total);
+    if (v) {
+      box.append(el('h3', null, 'Итог за ' + data.result_days + ' дней'), bar(v.bar), numbers(v, data.total, true),
+        el('p', 'wb-line', v.line + '. Считаем покупки за ' + data.window_days + ' дней после выбора.'));
+      return box;
+    }
+    const base = data.groups.reduce((acc, g) => (g.baseline ? [acc[0] + g.baseline.n, acc[1] + g.baseline.bought] : acc), [0, 0]);
+    if (base[0]) {
+      box.append(el('h3', null, 'Сами возвращаются за неделю'),
+        el('p', 'wb-total-num', share(base[1], base[0])),
+        el('p', 'wb-line', int(base[1]) + ' из ' + int(base[0]) + ' выбранных купили без всякого сообщения. С этим сравним рассылку.'));
+      return box;
+    }
+    const waiting = data.groups.reduce((acc, g) => acc + g.waiting, 0);
+    box.append(el('h3', null, 'Первые итоги — через неделю'),
+      el('p', 'wb-line', waiting ? 'Выбрано ' + people(waiting) + ': смотрим, кто из них купит за ' + data.window_days + ' дней.'
+        : 'Система выбирает людей каждый день в ' + data.pick_hour + ':00.'));
+    return box;
+  }
+
+  // ---------- раздел на странице ----------
+  let ui = null, shown = '';
+
+  /** @param {{card: HTMLElement, asOf: HTMLElement, note: HTMLElement, total: HTMLElement, groups: HTMLElement}} nodes */
+  function mount(nodes) { ui = nodes; }
+
+  /** Ответ api/winback. Ошибку (данные ещё грузятся) не показываем — раздел останется как был. */
+  function show(data) {
+    if (!ui || !data || !Array.isArray(data.groups)) return;
+    const key = JSON.stringify([data.groups, data.total, data.sending, data.last_day]);
+    if (key === shown) return;                                 // те же цифры — ничего не перерисовываем
+    ui.asOf.textContent = 'Выбор каждый день в ' + data.pick_hour + ':00'
+      + (data.last_day ? ' · последний ' + dayLabel(data.last_day) : '');
+    ui.note.hidden = data.sending;
+    ui.note.textContent = 'Бот пока не отправляет эти сообщения — для этого нужна небольшая правка бота. '
+      + 'До тех пор система каждый день выбирает людей и смотрит, сколько из них вернутся сами.';
+    ui.total.replaceChildren(totalBlock(data));
+    ui.groups.replaceChildren(...data.groups.map((g) => groupCard(g, data.sending, data.last_day)));
+    shown = key;                                               // только после удачной отрисовки
+  }
+
+  window.BuddyWinback = { mount, show, parts, verdict, dayLabel };
+})();

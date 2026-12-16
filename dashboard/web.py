@@ -18,7 +18,7 @@ import typing
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import green, queries
+from . import green, queries, winback
 from .partners import INVITE_DAYS, Partners
 
 log = logging.getLogger("web")
@@ -42,7 +42,8 @@ LABELS = {
 }
 
 
-DATA_PATHS = ("/api/overview", "/api/breakdown", "/api/buyers", "/api/payments", "/api/user", "/api/replay", "/api/missed")
+DATA_PATHS = ("/api/overview", "/api/breakdown", "/api/buyers", "/api/payments", "/api/user", "/api/replay", "/api/missed",
+              "/api/winback")
 
 SESSION_COOKIE = "buddy_session"
 SESSION_DAYS = 90        # вход помнится столько дней с последнего открытия
@@ -276,6 +277,8 @@ def make_handler(config, store, syncer):
             now = store.now()
             if path == "/api/replay":
                 return queries.replay(con, now)
+            if path == "/api/winback":
+                return winback.report(con, now)
             if path == "/api/missed":
                 return queries.missed(con, now, queries.fmt_ts(queries.parse_ts(q["since"])))
             if path == "/api/overview":

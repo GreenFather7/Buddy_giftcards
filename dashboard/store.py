@@ -33,6 +33,7 @@ import typing
 
 from .green import save_history as save_green_history
 from .people import SCHEMA as PEOPLE_SCHEMA
+from .winback import SCHEMA as WINBACK_SCHEMA
 
 # Заказ выполнен (выдан) — только он считается оплатой.
 PAID_STATUSES = {"COMPLETED"}
@@ -141,6 +142,7 @@ CREATE TABLE IF NOT EXISTS lookers(
   day TEXT, bot TEXT, product TEXT, channel TEXT, user_id INTEGER, n INTEGER, paid INTEGER,
   PRIMARY KEY(day, bot, product, channel, user_id)) WITHOUT ROWID"""
 SCHEMA += ATTEMPTS_TABLE + ";" + USER_DAYS_TABLE + ";" + LOOKERS_TABLE + ";" + PEOPLE_SCHEMA   # ники и имена — для поиска покупателей
+SCHEMA += WINBACK_SCHEMA                    # возвраты: кого выбрали для напоминания и что из этого вышло
 
 NOT_ADMIN = "user_id NOT IN (SELECT user_id FROM users WHERE is_admin=1)"
 

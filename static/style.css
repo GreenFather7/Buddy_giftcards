@@ -320,6 +320,57 @@ button { cursor: pointer; }
 .ai-step .track { height: 6px; }
 .ai-step-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text-2); }
 .ai-steps p { margin-top: 8px; }
+
+/* ── Возвраты: группы, текст сообщения и итог «вернула / купили бы и так / вхолостую» ── */
+.wb { --wb-extra: var(--good); --wb-anyway: rgba(255, 255, 255, .34); --wb-idle: rgba(255, 255, 255, .1); }
+.wb-asof { margin: 2px 0 0; text-align: right; }
+.wb-note { margin: 0 0 14px; padding: 10px 12px; border-radius: 10px; background: var(--warn-bg); color: #fde68a; font-size: 13.5px; }
+.wb-total { margin-bottom: 18px; padding: 16px 18px; border-radius: var(--r-tile); background: rgba(255, 255, 255, .03); border: 1px solid var(--border); }
+.wb-total h3 { margin: 0 0 10px; }
+.wb-total-num { margin: 0; font-size: 40px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--amber-hi); }
+.wb-bar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: var(--wb-idle); }
+.wb-bar i { display: block; height: 100%; transition: width .9s var(--ease); }
+.wb-bar i.extra { background: var(--wb-extra); }
+.wb-bar i.anyway { background: var(--wb-anyway); }
+.wb-bar i.idle { background: transparent; }
+.wb-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 12px 0 6px; }
+.wb-num { min-width: 0; padding-left: 10px; border-left: 3px solid var(--wb-idle); }
+.wb-num.extra { border-left-color: var(--wb-extra); }
+.wb-num.anyway { border-left-color: var(--wb-anyway); }
+.wb-num dt { color: var(--text-2); font-size: 12px; font-weight: 600; }
+.wb-num dd { margin: 0; font-size: 22px; font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wb-num.extra dd { color: var(--good-text); }
+.wb-num dd.wb-num-sub { font-size: 12px; font-weight: 600; color: var(--text-2); white-space: normal; }
+.wb-num.extra dd.wb-num-sub { color: var(--good-text); }
+.wb-nums.big .wb-num dd:not(.wb-num-sub) { font-size: 30px; }
+.wb-line, .wb-few, .wb-base { margin: 4px 0 0; color: var(--text-2); font-size: 13px; }
+.wb-few { color: #fde68a; }
+.wb-base-num { margin: 2px 0 0; font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.wb-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.wb-group { display: grid; align-content: start; gap: 10px; min-width: 0; padding: 16px; border-radius: var(--r-tile); background: rgba(255, 255, 255, .025); border: 1px solid var(--border); }
+.wb-group-head { display: grid; gap: 3px; }
+.wb .wb-group-head h3 { margin: 0; font-size: 17px; }
+.wb-today { margin: 0; color: var(--text-2); font-size: 13px; }
+.wb-today b { color: var(--text); font-variant-numeric: tabular-nums; }
+.wb-who { margin: 0; color: var(--text-2); font-size: 13px; }
+/* сообщение — как пузырь в Telegram: текст и кнопка под ним */
+.wb-msg { justify-self: start; max-width: 100%; display: grid; gap: 6px; }
+.wb-msg-text { margin: 0; padding: 10px 13px; border-radius: 16px 16px 16px 5px; background: #221d2b; font-size: 14.5px; line-height: 1.45; }
+.wb-slot { display: inline-block; margin: 0 2px; padding: 0 7px; border-radius: 6px; background: var(--series-soft); border: 1px dashed rgba(247, 169, 40, .55); color: var(--amber-hi); font-size: 13px; font-weight: 650; }
+.wb-msg-btn { padding: 8px 12px; border-radius: 10px; background: rgba(255, 255, 255, .07); color: var(--link); font-size: 13.5px; font-weight: 650; text-align: center; }
+.wb-result { display: grid; gap: 2px; padding-top: 10px; border-top: 1px solid var(--border); }
+.wb-legend { margin: 14px 0 0; font-size: 12.5px; }
+@media (max-width: 900px) { .wb-groups { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  .wb-asof { text-align: left; }
+  .wb-total { padding: 14px; }
+  .wb-group { padding: 14px 12px; }
+  .wb-nums { gap: 8px; }
+  .wb-num { padding-left: 8px; }
+  .wb-num dd { font-size: 20px; }
+  .wb-nums.big .wb-num dd:not(.wb-num-sub) { font-size: 24px; }
+  .wb-num dt { font-size: 11.5px; }
+}
 .feed-main { min-width: 0; display: grid; }
 .feed-title { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .feed-sub { color: var(--text-2); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -630,11 +681,12 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   body[data-view="trend"] .page > [data-v]:not([data-v~="trend"]),
   body[data-view="split"] .page > [data-v]:not([data-v~="split"]),
   body[data-view="people"] .page > [data-v]:not([data-v~="people"]),
-  body[data-view="ai"] .page > [data-v]:not([data-v~="ai"]) { display: none; }
+  body[data-view="ai"] .page > [data-v]:not([data-v~="ai"]),
+  body[data-view="winback"] .page > [data-v]:not([data-v~="winback"]) { display: none; }
 
   .tabbar {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
-    /* кнопок 4 или 5 (smartAIbot): ширина по подписи, чтобы длинные подписи не налезали друг на друга */
+    /* кнопок 5 или 6 (smartAIbot): ширина по подписи, чтобы длинные подписи не налезали друг на друга */
     display: grid; grid-auto-flow: column; grid-auto-columns: auto; justify-content: space-evenly;
     background: rgba(18, 15, 23, .86); -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%);
     border-top: 1px solid var(--border);

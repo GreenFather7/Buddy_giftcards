@@ -166,6 +166,23 @@
     <div class="ai-quiet" id="aiQuiet"></div>
   </section>
 
+  <!-- Возвраты: кому бот напомнит о себе, каким текстом и сколько людей вернула рассылка -->
+  <section class="card wb" id="wbCard" data-v="winback" aria-labelledby="wbTitle">
+    <div class="card-head wrap">
+      <div>
+        <div class="eyebrow">Рассылки</div>
+        <h2 id="wbTitle">Возвраты</h2>
+      </div>
+      <p class="muted wb-asof" id="wbAsOf"></p>
+    </div>
+    <p class="wb-note" id="wbNote" role="status" hidden></p>
+    <div id="wbTotal"></div>
+    <div class="wb-groups" id="wbGroups"></div>
+    <p class="muted wb-legend">Каждому дню 15% выбранных сообщение не получают — с ними и сравниваем.
+      «Вернула рассылка» — сколько купили сверх тех, кто купил бы и так. Пишем одному человеку не чаще раза в неделю
+      и не пишем тем, кто молчит дольше 3 месяцев.</p>
+  </section>
+
   <footer class="foot muted">
     Время — как в базе бота. Оплата считается, когда заказ выполнен. Заказы админов, промокоды и тестовые платежи не считаются.
     Конверсия — сколько людей из тех, кто смотрел цену (открывал экран оплаты), купили; человек считается
@@ -198,6 +215,10 @@
     <button type="button" data-view="ai" aria-pressed="false" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3.5l1.9 4.9 4.9 1.9-4.9 1.9L10 17.1l-1.9-4.9-4.9-1.9 4.9-1.9z"/><path d="M18 14l.9 2.1 2.1.9-2.1.9L18 20l-.9-2.1-2.1-.9 2.1-.9z"/></svg>
       <span>smartAIbot</span>
+    </button>
+    <button type="button" data-view="winback" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.500 12a7.500 7.500 0 1 0 2.200-5.300"/><path d="M4.500 3.500v3.700h3.700"/><path d="M12 8.500V12l2.500 1.800"/></svg>
+      <span>Возвраты</span>
     </button>
   </nav>
 </div>
@@ -259,6 +280,7 @@
 <script src="replay.js"></script>
 <script src="logos.js"></script>
 <script src="ai.js"></script>
+<script src="winback.js"></script>
 <script src="sound.js"></script>
 <script src="partners.js"></script>
 <script src="people.js"></script>
