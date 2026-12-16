@@ -118,15 +118,19 @@
     return box;
   }
 
-  function groupCard(group, sending, lastDay) {
+  function groupCard(group, sending, lastDay, pickHour) {
     const card = el('article', 'wb-group');
     const head = el('div', 'wb-group-head');
     head.append(el('h3', null, group.title));
     const picked = group.last.send + group.last.control;
     const today = el('p', 'wb-today');
-    today.append('Выбрано' + (lastDay ? ' ' + dayLabel(lastDay) : '') + ': ', el('b', null, int(picked)),
-      ' ' + plural(picked, 'человек', 'человека', 'человек')
-      + (group.last.control ? ', из них ' + int(group.last.control) + ' без сообщения' : ''));
+    if (lastDay) {
+      today.append('Выбрано ' + dayLabel(lastDay) + ': ', el('b', null, int(picked)),
+        ' ' + plural(picked, 'человек', 'человека', 'человек')
+        + (group.last.control ? ', из них ' + int(group.last.control) + ' без сообщения' : ''));
+    } else {
+      today.textContent = 'Первый выбор — в ' + pickHour + ':00';
+    }
     head.append(today);
     card.append(head, el('p', 'wb-who', group.who), message(group), groupResult(group, sending));
     return card;
@@ -171,7 +175,7 @@
     ui.note.textContent = 'Бот пока не отправляет эти сообщения — для этого нужна небольшая правка бота. '
       + 'До тех пор система каждый день выбирает людей и смотрит, сколько из них вернутся сами.';
     ui.total.replaceChildren(totalBlock(data));
-    ui.groups.replaceChildren(...data.groups.map((g) => groupCard(g, data.sending, data.last_day)));
+    ui.groups.replaceChildren(...data.groups.map((g) => groupCard(g, data.sending, data.last_day, data.pick_hour)));
     shown = key;                                               // только после удачной отрисовки
   }
 
