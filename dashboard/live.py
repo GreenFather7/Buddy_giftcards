@@ -89,7 +89,8 @@ def utc(stamp):
     """'2026-12-16T08:14:32.284+00:00' → '2026-12-16 08:14:32' по UTC; не дата — ValueError."""
     if not isinstance(stamp, str) or not STAMP.match(stamp):
         raise ValueError("не дата: %r" % (stamp,))
-    when = dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    # Доли секунды отбрасываем: Python до 3.11 не разбирает их, если знаков не 3 и не 6 (а вход шлёт и «.28»)
+    when = dt.datetime.fromisoformat(re.sub(r"\.\d+", "", stamp).replace("Z", "+00:00"))
     return when.astimezone(dt.timezone.utc).strftime(FMT)
 
 

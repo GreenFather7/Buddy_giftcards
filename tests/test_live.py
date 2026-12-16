@@ -26,6 +26,11 @@ class CleanTest(unittest.TestCase):
         self.assertEqual(row[:4], ("card:1", "2026-12-16 08:14:32", "2026-12-16", 0))
         self.assertEqual(row[5:7], (67.0, "RUB"))
 
+    def test_any_fraction_of_a_second(self):
+        for stamp in ("2026-12-16T08:14:32.2+00:00", "2026-12-16T08:14:32.28Z", "2026-12-16T08:14:32Z",
+                      "2026-12-16T08:14:32.1234567+00:00"):
+            self.assertEqual(live.utc(stamp), "2026-12-16 08:14:32", stamp)
+
     def test_bad_rows_and_fields(self):
         self.assertIsNone(live.clean_payment(pay("x", "вчера", "2026-12-16")))
         self.assertIsNone(live.clean_payment(pay("", "2026-12-16T08:00:00Z", "2026-12-16")))
