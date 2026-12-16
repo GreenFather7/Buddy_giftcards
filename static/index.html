@@ -63,7 +63,7 @@
       <h2 class="wall-label" id="heroLabel">Сегодня</h2>
       <div class="hero-num" id="heroNum">—</div>
       <p class="wall-sub" id="today"></p>
-      <dl class="wall-proj" id="wallProj" aria-label="Сегодня по проектам" hidden></dl>
+      <div class="wall-proj" id="wallProj" role="group" aria-label="Сегодня по проектам" hidden></div>
       <button class="replay-btn" id="replayBtn" type="button" hidden
         title="Показать все оплаты дня в ускоренном времени"><span class="replay-ico" id="replayIco" aria-hidden="true"></span><span id="replayText"></span></button>
       <span class="sr-only" id="replayStatus" role="status"></span>
@@ -153,7 +153,11 @@
     <div class="more"><button class="btn" id="more" type="button" hidden>Показать ещё</button></div>
   </section>
 
-  <!-- Проекты: живые оплаты и сводки smartAIbot и BuddyVPN; ниже — активность smartAIbot -->
+  <!-- Проекты: переключатель GPT · VPN · Buddy Pay и страница выбранного за период; на странице GPT ниже — активность smartAIbot -->
+  <section class="proj-top" id="projTop" data-v="ai" aria-label="Проект и период" hidden>
+    <div class="seg" id="projPick" role="group" aria-label="Проект"></div>
+    <div class="seg small" id="projPeriods" role="group" aria-label="Период"></div>
+  </section>
   <section class="projects" id="projects" data-v="ai" aria-label="Проекты" hidden></section>
 
   <section class="card ai" id="aiCard" data-v="ai" aria-labelledby="aiTitle" hidden>
@@ -284,6 +288,7 @@
 <script src="replay.js"></script>
 <script src="logos.js"></script>
 <script src="ai.js"></script>
+<script src="project.js"></script>
 <script src="projects.js"></script>
 <script src="winback.js"></script>
 <script src="sound.js"></script>

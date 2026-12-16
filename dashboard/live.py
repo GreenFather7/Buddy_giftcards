@@ -330,7 +330,7 @@ PERIODS = {"today": (0, 1), "yesterday": (1, 1), "7d": (0, 7), "30d": (0, 30), "
 STAR_CURRENCIES = ("XTR", "VPN_UNITS")
 STAR_RATE_FALLBACK = 1.3      # ₽ за звезду, если курс не передали (обычно его считает queries.star_rub)
 ROWS_MAX = 500
-PAY_COLS = ("paid_at", "title", "amount", "currency", "method", "purchase_no", "refunded", "username", "first_name")
+PAY_COLS = ("id", "paid_at", "title", "amount", "currency", "method", "purchase_no", "refunded", "username", "first_name")
 
 
 def in_rub(amounts, rate):

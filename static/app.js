@@ -199,6 +199,7 @@
     // Пока раздел скрыт, у графика нет ширины — рисуем его заново, когда он на экране.
     if (!same && view === 'trend' && S.ov) { S.chartKey = null; S.tilesKey = null; renderTiles(); renderChart(); }
     if (!same && view === 'split' && S.bd) { S.breakKey = null; renderBreakdown(); }
+    if (!same && view === 'ai') Projects.refresh();          // страница проекта грузится, когда её открыли
   }
 
   // ---------- кнопка «Назад»: закрывает карточку и возвращает из открытого периода ----------
@@ -1470,7 +1471,19 @@
     restore: () => { if (S.live && !document.hidden) renderHero(S.live); },   // в фоне счётчик не трогаем: вернутся — дорастёт на глазах
   });
   Winback.mount({ card: $('wbCard'), asOf: $('wbAsOf'), note: $('wbNote'), total: $('wbTotal'), groups: $('wbGroups') });
-  Projects.mount({ box: $('projects'), legend: $('wallProj') });
+  // Нажатие на столбик под «вчера в это время»: звёзды — график бота звёзд, GPT и VPN — страница проекта.
+  // На телефоне это вкладки нижнего меню; на компьютере все разделы на одной странице — прокручиваем к нужному.
+  function goProject(kind) {
+    const stars = kind === 'stars';
+    if (isPhone()) setView(stars ? 'trend' : 'ai');
+    if (!stars) Projects.open(kind);
+    if (!isPhone()) {
+      const target = stars ? $('presets').closest('section') : $('projTop');
+      target.scrollIntoView({ behavior: reduceMotion.matches ? 'auto' : 'smooth', block: 'start' });
+    }
+  }
+  Projects.mount({ box: $('projects'), top: $('projTop'), pick: $('projPick'), periods: $('projPeriods'), aiCard: $('aiCard'),
+    legend: $('wallProj'), load: (params) => get('project', params), go: goProject });
   AI.mount({ card: $('aiCard'), tab: null, asOf: $('aiAsOf'), warn: $('aiWarn'),
     tiles: $('aiTiles'), legend: $('aiLegend'), quiet: $('aiQuiet') });
   // Долистали ленту почти до конца — подгружаем следующие оплаты за сегодня.

@@ -10,11 +10,12 @@ import { dirname, join } from 'node:path';
 const STATIC = join(dirname(fileURLToPath(import.meta.url)), '..', 'static');
 const plain = (text) => text.replace(/\s/g, ' ');
 
-function load() {
+function load(file = 'projects.js', name = 'BuddyProjects') {
   const context = vm.createContext({ window: {}, document: {}, Intl, Date, Number, Math, JSON, String, Array, Object });
-  vm.runInContext(readFileSync(join(STATIC, 'projects.js'), 'utf8'), context, { filename: 'projects.js' });
-  return context.window.BuddyProjects;
+  vm.runInContext(readFileSync(join(STATIC, file), 'utf8'), context, { filename: file });
+  return context.window[name];
 }
+const loadPage = () => load('project.js', 'BuddyProject');
 
 test('суммы: главная валюта первой, нули не показываем', () => {
   const P = load();
@@ -31,7 +32,7 @@ test('сравнение со вчера к этому времени', () => {
 });
 
 test('время оплаты по Москве: сегодня, вчера, раньше', () => {
-  const P = load();
+  const P = loadPage();
   const now = new Date('2026-12-16T09:00:00Z');
   assert.equal(P.when('2026-12-16 08:14:32', now), '11:14');
   assert.equal(P.when('2026-12-15 18:30:00', now), 'вчера 21:30');
@@ -96,4 +97,28 @@ test('строка под глобусом: магазин и проекты з�
     JSON.stringify([['stars', 'Звёзды', '359 413 ₽'], ['ai', 'GPT', '1 568 ₽'], ['vpn', 'VPN', '354 ₽']]));
   assert.equal(Math.round(P.inRub({ RUB: 10, XTR: 100, USD: 5 }, 1.3)), 140);   // незнакомая валюта не в счёт
   assert.equal(plain(P.legend({ today: { ai: { XTR: 10 } } }, null)[1].sum), '13 ₽');  // курса нет — 1,3 ₽
+});
+
+test('страница проекта: сравнение с прошлым периодом и без истории', () => {
+  const P = loadPage();
+  const rep = (period, now, before) => ({ period, total: { rub: now }, prev: before == null ? null : { rub: before } });
+  assert.equal(P.versus(rep('7d', 150, 100)).text, '▲ +50% к прошлым 7 дням');
+  assert.equal(P.versus(rep('today', 50, 100)).text, '▼ −50% к вчера в это время');
+  assert.equal(P.versus(rep('yesterday', 100, 100)).text, '≈ как позавчера');
+  assert.equal(P.versus(rep('30d', 10, 0)).text, 'в прошлые 30 дней оплат не было');
+  assert.equal(P.versus(rep('90d', 10, null)), null);                 // история не дотягивается — не сравниваем
+});
+
+test('страница проекта: из чего сумма, подписи столбиков и активность', () => {
+  const P = loadPage();
+  assert.equal(plain(P.parts({ amounts: { XTR: 90, RUB: 1450 } }, 1.307)), '1 450 ₽ + 90 ⭐ · звезда по 1,31 ₽');
+  assert.equal(P.parts({ amounts: { RUB: 1450 } }, 1.3), '');           // только рубли — пояснять нечего
+  assert.equal(P.bucketLabel(9, 'hour'), '09:00–10:00');
+  assert.equal(plain(P.bucketLabel('2026-12-14', 'week')), 'неделя с 14 дек.');
+  const week = { grain: 'day', last: '2026-12-16', series: [{ key: '2026-12-10' }, { key: '2026-12-16' }] };
+  assert.equal(JSON.stringify(P.axis(week, '2026-12-16').map(plain)), JSON.stringify(['10 дек.', 'сегодня']));
+  const weeks = { grain: 'week', last: '2026-12-16', series: [{ key: '2026-09-14' }, { key: '2026-12-14' }] };
+  assert.equal(JSON.stringify(P.axis(weeks, '2026-12-16').map(plain)), JSON.stringify(['с 14 сент.', 'эта неделя']));
+  const act = P.activity([{ registrations: 100, active: 1700 }, { registrations: 50, active: 1800, generations: 9 }]);
+  assert.equal(JSON.stringify(act), JSON.stringify([['Регистраций', 150], ['Активны за день, в среднем', 1750], ['Генераций', 9]]));
 });

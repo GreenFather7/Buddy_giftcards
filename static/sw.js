@@ -1,7 +1,7 @@
 /* Оболочка приложения: страница открывается сразу и без сети показывает «нет связи».
    Данные (api/…) никогда не кешируются — только свежие с сервера. */
-const CACHE = 'buddy-shell-v38';
-const SHELL = ['./', 'style.css', 'land.js', 'wall.js', 'replay.js', 'logos.js', 'ai.js', 'projects.js', 'winback.js', 'sound.js', 'partners.js', 'people.js', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/stars.svg', 'icons/premium.svg', 'icons/gram.svg'];
+const CACHE = 'buddy-shell-v39';
+const SHELL = ['./', 'style.css', 'land.js', 'wall.js', 'replay.js', 'logos.js', 'ai.js', 'project.js', 'projects.js', 'winback.js', 'sound.js', 'partners.js', 'people.js', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/stars.svg', 'icons/premium.svg', 'icons/gram.svg'];
 const ROOT = new URL('./', self.location).pathname;
 
 self.addEventListener('install', (event) => {

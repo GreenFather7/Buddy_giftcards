@@ -325,7 +325,18 @@ button { cursor: pointer; }
 
 /* ── Возвраты: группы, текст сообщения и итог «вернула / купили бы и так / вхолостую» ── */
 /* ── Проекты: smartAIbot и BuddyVPN — сумма дня, плитки, столбики по дням, база и последние оплаты ── */
+.proj-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.proj-top[hidden], .proj-top .seg[hidden] { display: none; }
+.card.ai.off { display: none; }                            /* «Активность smartAIbot» — только на странице GPT */
 .projects { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.project-page .proj-hero { display: grid; gap: 2px; }
+.proj-mix { margin-top: 2px; font-size: 12.5px; }
+.proj-chart.big { display: grid; gap: 6px; }
+.proj-pick { margin: 0; min-height: 18px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.proj-bars.tall { height: 110px; }
+.proj-bars rect { cursor: pointer; }
+.proj-bars rect.zero { opacity: .18; }
+.proj-more { justify-self: center; }
 .projects[hidden] { display: none; }
 .proj { display: grid; align-content: start; gap: 14px; }
 .proj .card-head { margin-bottom: 0; }
@@ -375,6 +386,7 @@ button { cursor: pointer; }
   .proj-asof { text-align: left; }
   .proj-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .proj-base { grid-template-columns: minmax(0, 1fr); }
+  .proj-top .seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 100%; }
 }
 
 .wb { --wb-extra: var(--good); --wb-anyway: rgba(255, 255, 255, .34); --wb-idle: rgba(255, 255, 255, .1); }
@@ -882,13 +894,22 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wall .pace-chart svg { max-height: 118px; }
 .wall .wt:not(:has(#dayOrders, #dayProfit, #dayBuyers)), .wall .wall-total { display: none; }
 
-/* под «вчера в это время» — столбики по проектам: сверху сумма за сегодня, под ней цвет кометы и название */
-.wall-proj { display: flex; gap: 0 34px; margin-top: 22px; }
-.wall-proj .wp { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.wall-proj dd { order: 1; font-size: 21px; font-weight: 300; line-height: 1.1; letter-spacing: -.01em; color: var(--text);
+/* под «вчера в это время» — столбики по проектам: сверху сумма за сегодня, под ней цвет кометы и название;
+   каждый — кнопка: звёзды открывают график бота, GPT и VPN — страницу проекта */
+.wall-proj { display: flex; gap: 0 10px; margin: 16px 0 0 -12px; pointer-events: auto; }
+.wall-proj .wp {
+  display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 8px 12px; border: 0; border-radius: 12px;
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+  transition: background-color var(--duration-fast, .15s) ease, transform var(--duration-fast, .15s) ease;
+}
+.wall-proj .wp:hover { background: rgba(255, 255, 255, .06); }
+.wall-proj .wp:active { transform: scale(.97); }
+.wall-proj .wp:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.wall-proj .wp-sum { font-size: 21px; font-weight: 300; line-height: 1.1; letter-spacing: -.01em; color: var(--text);
   font-variant-numeric: tabular-nums; white-space: nowrap; }
-.wall-proj dt { order: 2; display: flex; align-items: center; gap: 7px; font-size: 10px; font-weight: 500; line-height: 1.3;
+.wall-proj .wp-name { display: flex; align-items: center; gap: 7px; font-size: 10px; font-weight: 500; line-height: 1.3;
   letter-spacing: .24em; text-transform: uppercase; color: rgba(255, 255, 255, .45); white-space: nowrap; }
+.wall-proj .wp:hover .wp-name { color: rgba(255, 255, 255, .75); }
 .wall-proj i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 8px rgba(247, 169, 40, .75); }
 .wall-proj [data-kind="ai"] i { background: var(--proj-ai); box-shadow: 0 0 8px rgba(61, 220, 151, .75); }
 .wall-proj [data-kind="vpn"] i { background: var(--proj-vpn); box-shadow: 0 0 8px rgba(92, 200, 255, .75); }
@@ -970,9 +991,9 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   .wall-sub { justify-content: center; margin: 0 auto; }
   .hero-num { justify-content: center; }
   .wall .globe-slot { position: relative; left: auto; right: auto; top: auto; bottom: auto; order: 2; height: min(40vh, 92vw); margin: 2vh 0 0; }
-  .wall-proj { justify-content: center; gap: 0 28px; margin-top: 18px; }
-  .wall-proj .wp { align-items: center; }
-  .wall-proj dt { padding-left: .24em; }                  /* разрядка даёт хвост справа — столько же слева, чтобы стояло по центру */
+  .wall-proj { justify-content: center; gap: 0 4px; margin: 10px 0 0; }
+  .wall-proj .wp { align-items: center; text-align: center; padding: 8px 10px; }
+  .wall-proj .wp-name { padding-left: .24em; }            /* разрядка даёт хвост справа — столько же слева, чтобы стояло по центру */
   .wall-side { display: flex; position: relative; order: 3; width: min(560px, 100%); margin: 2vh auto 0;
     flex-direction: column; align-items: stretch; gap: 22px; }
   .wall .wall-tiles { position: static; transform: none; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 8px; }

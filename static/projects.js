@@ -32,20 +32,6 @@
     return { dir: r > 0 ? 'up' : 'down', text: (r > 0 ? '▲ +' : '▼ −') + Math.abs(r) + '% к вчера в это время' };
   }
 
-  /** '2026-12-16 08:14:32' (UTC) → «11:14», вчерашнее — «вчера 21:30», раньше — «14 дек. 09:00» (по Москве). */
-  function when(paidAt, now) {
-    const t = new Date(String(paidAt).replace(' ', 'T') + 'Z');
-    if (Number.isNaN(t.getTime())) return '';
-    const day = (d) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
-    const clock = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit' }).format(t);
-    const ref = now || new Date();
-    if (day(t) === day(ref)) return clock;
-    if (day(t) === day(new Date(ref.getTime() - 86400000))) return 'вчера ' + clock;
-    return new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', day: 'numeric', month: 'short' }).format(t) + ' ' + clock;
-  }
-  const who = (row) => row.first_name || (row.username ? '@' + row.username : 'Без имени');
-  const nth = (n) => (n === 1 ? 'первая покупка' : n ? n + '-я покупка' : '');
-
   /** Главные цифры проекта: сегодня, к вчера в это время, плитки и база. */
   function summary(p) {
     const main = MAIN[p.product] || 'RUB';
@@ -111,63 +97,6 @@
     axis.append(el('span', null, dayShort(bars[0].day)), el('span', null, 'сегодня'));
     box.append(pic, axis);
     return box;
-  }
-
-  function card(p, now) {
-    const s = summary(p);
-    const node = el('article', 'card proj');
-    const head = el('div', 'card-head wrap');
-    const titles = el('div');
-    titles.append(el('div', 'eyebrow', 'Проект'), el('h2', null, p.name));
-    const asOf = p.as_of ? new Date(p.as_of) : null;
-    head.append(titles, el('p', 'muted proj-asof', asOf && !Number.isNaN(asOf.getTime())
-      ? 'Данные на ' + new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit' }).format(asOf) + ' МСК'
-      : 'Подключаюсь…'));
-    node.append(head);
-    const stale = asOf && now - asOf > STALE_MS;
-    if (p.error || stale) node.append(el('p', 'proj-warn', p.error ? 'Нет свежих данных: ' + p.error : 'Вход давно не отвечал — цифры могут отставать'));
-
-    const hero = el('div', 'proj-hero');
-    hero.append(el('div', 'proj-label', 'Сегодня'), el('div', 'proj-sum', s.sum));
-    if (s.delta) hero.append(el('div', 'proj-vs ' + s.delta.dir, s.delta.text));
-    node.append(hero);
-
-    const tiles = el('dl', 'proj-tiles');
-    for (const [label, value, sub] of s.tiles) {
-      const t = el('div', 'proj-tile');
-      t.append(el('dt', null, label), el('dd', null, value == null ? '—' : int(value)), el('dd', 'proj-sub', sub));
-      tiles.append(t);
-    }
-    node.append(tiles, chart(s.bars, s.main));
-
-    if (s.base.length) {
-      const base = el('dl', 'proj-base');
-      for (const [label, value] of s.base) {
-        const row = el('div');
-        row.append(el('dt', null, label), el('dd', null, int(value)));
-        base.append(row);
-      }
-      node.append(base);
-    }
-
-    node.append(el('h3', null, 'Последние оплаты'));
-    const list = el('ol', 'proj-last');
-    for (const row of p.last || []) {
-      const li = el('li', row.refunded ? 'refunded' : '');
-      const main = el('div', 'proj-last-main');
-      main.append(el('span', 'proj-last-title', row.title || 'Покупка'), el('span', 'proj-last-sum',
-        row.amount == null ? '—' : money(row.amount, row.currency)));
-      const sub = el('div', 'proj-last-sub');
-      sub.append(el('span', null, when(row.paid_at, now)), el('span', 'proj-last-who', who(row)));
-      const tag = row.refunded ? 'возврат' : nth(row.purchase_no);
-      if (tag) sub.append(el('span', row.purchase_no === 1 && !row.refunded ? 'proj-first' : 'proj-nth', tag));
-      li.append(main, sub);
-      list.append(li);
-    }
-    if (!list.children.length) list.append(el('li', 'proj-empty', 'Оплат пока нет'));
-    node.append(list);
-    if (p.product === 'vpn') node.append(el('p', 'muted proj-note', 'Суммы VPN — в звёздах по его учёту, это не рубли от платёжной системы.'));
-    return node;
   }
 
   // ---------- Buddy Pay: PRO в музыкальных ботах ----------
@@ -288,9 +217,10 @@
       .filter((p) => today[p]).map((p) => ({ kind: p, name: TAGS[p], sum: rubText(inRub(today[p], rate)) })));
   }
 
-  let ui = null, shown = '', shownLegend = '';
+  let ui = null, shownLegend = '';
 
-  /** Столбики по проектам: сверху сумма, снизу точка цвета кометы и название. Без проектов (нет ключа) — скрыты. */
+  /** Столбики по проектам на главном экране: сверху сумма, снизу точка цвета кометы и название.
+   *  Нажатие открывает проект (звёзды — график бота звёзд). Без проектов (нет ключа) — скрыты. */
   function showLegend(pulse, shopRub) {
     const node = ui && ui.legend;
     if (!node) return;
@@ -299,34 +229,140 @@
     if (key === shownLegend) return;
     node.hidden = items.length < 2;
     node.replaceChildren(...items.map((it) => {
-      const item = el('div', 'wp'), name = el('dt');
+      const item = el('button', 'wp'), name = el('span', 'wp-name');
+      item.type = 'button';
       item.dataset.kind = it.kind;
+      item.setAttribute('aria-label', it.name + ': сегодня ' + it.sum + '. Открыть');
       name.append(el('i'), it.name);
-      item.append(name, el('dd', null, it.sum));             // в разметке название первым, на экране сумма сверху (style.css)
+      item.append(el('span', 'wp-sum', it.sum), name);
+      item.addEventListener('click', () => { if (ui.go) ui.go(it.kind); });
       return item;
     }));
     shownLegend = key;
   }
 
-  // ---------- раздел на странице ----------
-  /** @param {{box: HTMLElement, legend: ?HTMLElement}} nodes */
+  // ---------- вкладка «Проекты»: переключатель и страница выбранного проекта ----------
+  const PICK_NAMES = { ai: 'GPT', vpn: 'VPN', pay: 'Buddy Pay' };
+  const REFRESH_MS = 20000;                                 // страницу проекта на экране обновляем с той же частотой, что и сводку
+  const PAGE_ROWS = 50;
+  const ROWS_MAX = 500;
+  let data = null, sel = null, period = 'today', rep = null, loadedAt = 0, loadingMore = false, shownPage = '';
+
+  // Страница проекта на экране: на телефоне — открыта вкладка «Проекты», на компьютере раздел виден всегда.
+  const visible = () => !!ui && !ui.box.hidden && ui.box.offsetParent !== null;
+
+  function choices() {
+    const on = data && data.enabled;
+    const list = on && Array.isArray(data.projects) ? data.projects : [];
+    return list.map((p) => [p.product, PICK_NAMES[p.product] || p.name]).concat(on && data.paybot ? [['pay', PICK_NAMES.pay]] : []);
+  }
+
+  function segButtons(host, options, current, onPick) {
+    host.replaceChildren(...options.map(([key, label]) => {
+      const b = el('button', null, label);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(key === current));
+      b.addEventListener('click', () => onPick(key));
+      return b;
+    }));
+  }
+
+  /** Свежесть и база выбранного проекта — из сводки api/projects. */
+  function infoOf(product, now) {
+    const p = ((data && data.projects) || []).find((x) => x.product === product);
+    if (!p) return { asOf: null, error: null, stale: false, base: [] };
+    const asOf = p.as_of ? new Date(p.as_of) : null;
+    const ok = asOf && !Number.isNaN(asOf.getTime());
+    return {
+      asOf: ok ? new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit' }).format(asOf) : null,
+      error: p.error || null, stale: !!ok && now - asOf > STALE_MS, base: summary(p).base,
+    };
+  }
+
+  function waiting(name) {
+    const node = el('article', 'card proj');
+    node.append(el('h2', null, name), el('p', 'muted', 'Загружаю…'));
+    return node;
+  }
+
+  function render() {
+    if (!ui) return;
+    const opts = choices(), now = new Date();
+    if (!opts.some(([key]) => key === sel)) sel = opts.length ? opts[0][0] : null;
+    if (ui.pick) segButtons(ui.pick, opts, sel, (key) => open(key));
+    if (ui.periods) {
+      ui.periods.hidden = !sel || sel === 'pay';
+      segButtons(ui.periods, window.BuddyProject.PERIODS, period, (key) => { period = key; render(); load(false); });
+    }
+    if (ui.aiCard) ui.aiCard.classList.toggle('off', sel !== 'ai');   // «Активность smartAIbot» — только на странице GPT
+    const ready = rep && rep.product === sel && rep.period === period;
+    const info = sel && sel !== 'pay' ? infoOf(sel, now) : null;
+    const key = JSON.stringify([sel, period, sel === 'pay' ? data.paybot : ready ? rep : null, info, loadingMore])
+      + Math.floor(now.getTime() / 60000);                  // раз в минуту — «вчера/сегодня» у времени оплат
+    if (key === shownPage) return;
+    shownPage = key;
+    if (!sel) { ui.box.replaceChildren(); return; }
+    if (sel === 'pay') { ui.box.replaceChildren(payCard(data.paybot)); return; }
+    ui.box.replaceChildren(ready
+      ? window.BuddyProject.page(rep, info, { more: () => load(true), loading: loadingMore }, now)
+      : waiting(PICK_NAMES[sel] || sel));
+  }
+
+  /** Загружает страницу проекта: первую (или столько, сколько уже долистали) либо следующую порцию оплат. */
+  async function load(more) {
+    if (!ui || !ui.load || !sel || sel === 'pay') return;
+    const product = sel, per = period, same = rep && rep.product === product && rep.period === per;
+    if (more && (!same || loadingMore)) return;
+    const offset = more ? rep.rows.length : 0;
+    const limit = more ? PAGE_ROWS : Math.min(ROWS_MAX, Math.max(PAGE_ROWS, same ? rep.rows.length : 0));
+    if (more) { loadingMore = true; render(); }
+    try {
+      const got = await ui.load({ product, period: per, offset, limit });
+      if (product !== sel || per !== period || !got || !got.enabled) return;
+      if (more) {
+        const have = new Set(rep.rows.map((r) => r.id));    // пока листали, пришли новые оплаты и сдвинули страницы
+        rep = { ...got, rows: rep.rows.concat(got.rows.filter((r) => !have.has(r.id))) };
+      } else {
+        rep = got;
+      }
+      loadedAt = Date.now();
+    } catch (err) {
+      if (!more) loadedAt = 0;                              // попробуем со следующим обновлением
+    } finally {
+      if (more) loadingMore = false;
+      render();
+    }
+  }
+
+  /** Вкладку открыли или пришла свежая сводка: обновляем страницу проекта, если она на экране и давно не обновлялась. */
+  function refresh() {
+    if (visible() && sel && sel !== 'pay' && !loadingMore && Date.now() - loadedAt > REFRESH_MS - 1000) load(false);
+  }
+
+  /** Открыть проект: ai, vpn или pay (с главного экрана или переключателем). */
+  function open(product) {
+    if (product !== sel) { sel = product; loadedAt = 0; }
+    render();
+    refresh();
+  }
+
+  /** @param {{box: HTMLElement, top: ?HTMLElement, pick: ?HTMLElement, periods: ?HTMLElement, aiCard: ?HTMLElement,
+   *           legend: ?HTMLElement, load: function(object): Promise<object>, go: function(string)}} nodes */
   function mount(nodes) { ui = nodes; }
 
   /** Ответ api/projects: {enabled, projects: [...], paybot}. Возвращает, включён ли раздел. */
-  function show(data) {
+  function show(next) {
     if (!ui) return false;
-    const list = data && data.enabled && Array.isArray(data.projects) ? data.projects : [];
-    const pay = data && data.enabled ? data.paybot : null;
-    const on = list.length > 0 || !!pay;
+    data = next;
+    const on = choices().length > 0;
     ui.box.hidden = !on;
+    if (ui.top) ui.top.hidden = !on;
     if (!on) return false;
-    const now = new Date();
-    const key = JSON.stringify([list, pay]) + Math.floor(now.getTime() / 60000);   // раз в минуту — «вчера/сегодня» у времени
-    if (key === shown) return true;
-    ui.box.replaceChildren(...list.map((p) => card(p, now)), ...(pay ? [payCard(pay)] : []));
-    shown = key;
+    render();
+    refresh();
     return true;
   }
 
-  window.BuddyProjects = { mount, show, showLegend, summary, paySummary, amountsText, when, change, arrivals, legend, cometText, inRub };
+  window.BuddyProjects = { mount, show, open, refresh, showLegend, summary, paySummary, amountsText, change, arrivals, legend,
+    cometText, inRub };
 })();
