@@ -93,7 +93,7 @@ test('строка под глобусом: магазин и проекты з�
   const P = load();
   const items = P.legend({ star_rub: 1.31, today: { ai: { RUB: 1450, XTR: 90 }, vpn: { VPN_UNITS: 270 }, x: {} } }, 359413);
   assert.equal(JSON.stringify(items.map((it) => [it.kind, it.name, plain(it.sum)])),
-    JSON.stringify([['stars', 'Магазин', '359 413 ₽'], ['ai', 'GPT', '1 568 ₽'], ['vpn', 'VPN', '354 ₽']]));
+    JSON.stringify([['stars', 'Звёзды', '359 413 ₽'], ['ai', 'GPT', '1 568 ₽'], ['vpn', 'VPN', '354 ₽']]));
   assert.equal(Math.round(P.inRub({ RUB: 10, XTR: 100, USD: 5 }, 1.3)), 140);   // незнакомая валюта не в счёт
   assert.equal(plain(P.legend({ today: { ai: { XTR: 10 } } }, null)[1].sum), '13 ₽');  // курса нет — 1,3 ₽
 });

@@ -279,18 +279,18 @@
     return { seen: new Set([...(seen || []), ...feed.map(key)].slice(-SEEN_MAX)), fresh };
   }
 
-  /** Строка под глобусом: чьи кометы каким цветом и сколько каждый собрал сегодня, в рублях.
-   *  Оранжевые — магазин (звёзды, Gram, Steam, карты): это тот же большой счётчик вверху.
-   *  @param {number} shopRub выручка магазина за сегодня @returns {Array<{kind: string, name: string, sum: string}>} */
+  /** Столбики под «вчера в это время»: чьи кометы каким цветом и сколько каждый собрал сегодня, в рублях.
+   *  Оранжевые — бот звёзд (с ним Gram и Steam): это тот же большой счётчик вверху.
+   *  @param {number} shopRub выручка бота звёзд за сегодня @returns {Array<{kind: string, name: string, sum: string}>} */
   function legend(pulse, shopRub) {
     const today = (pulse && pulse.today) || {}, rate = rateOf(pulse);
-    return [{ kind: 'stars', name: 'Магазин', sum: shopRub == null ? '' : rubText(shopRub) }].concat(Object.keys(TAGS)
+    return [{ kind: 'stars', name: 'Звёзды', sum: shopRub == null ? '—' : rubText(shopRub) }].concat(Object.keys(TAGS)
       .filter((p) => today[p]).map((p) => ({ kind: p, name: TAGS[p], sum: rubText(inRub(today[p], rate)) })));
   }
 
   let ui = null, shown = '', shownLegend = '';
 
-  /** Строка под глобусом; без проектов (нет ключа) — скрыта. */
+  /** Столбики по проектам: сверху сумма, снизу точка цвета кометы и название. Без проектов (нет ключа) — скрыты. */
   function showLegend(pulse, shopRub) {
     const node = ui && ui.legend;
     if (!node) return;
@@ -299,10 +299,10 @@
     if (key === shownLegend) return;
     node.hidden = items.length < 2;
     node.replaceChildren(...items.map((it) => {
-      const item = el('span', 'wp');
+      const item = el('div', 'wp'), name = el('dt');
       item.dataset.kind = it.kind;
-      item.append(el('i', null), it.name);
-      if (it.sum) item.append(' ', el('b', null, it.sum));
+      name.append(el('i'), it.name);
+      item.append(name, el('dd', null, it.sum));             // в разметке название первым, на экране сумма сверху (style.css)
       return item;
     }));
     shownLegend = key;
