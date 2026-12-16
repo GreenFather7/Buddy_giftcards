@@ -33,6 +33,8 @@ DAILY_DAYS = 35
 RETRY_AUTH = 3600         # ключ не принят — не стучимся час и ничего не повторяем
 RETRY_MAX = 300
 LAST_ROWS = 12
+PULSE_MINUTES = 15        # кометы на главном экране — только свежие оплаты (догрузка старых не прилетает)
+PULSE_ROWS = 12
 MOSCOW = dt.timezone(dt.timedelta(hours=3))
 FMT = "%Y-%m-%d %H:%M:%S"
 
@@ -320,3 +322,21 @@ def report(con, product, status, now=None):
     return dict(status, product=product, name=PRODUCTS[product], today=_sums(con, product, today.isoformat()),
                 yesterday_same=_sums(con, product, yesterday, same_time), daily=daily, last=last,
                 **(json.loads(extra[0]) if extra else {}))
+
+
+def pulse(con, now=None):
+    """Для главного экрана: оплаты проектов за последние минуты (кометы) и суммы за сегодня по валютам.
+
+    Без имён и ников: глобусу нужны только проект, номер, сумма и валюта. Возвраты не показываем.
+    """
+    now = now or dt.datetime.now(dt.timezone.utc)
+    today = now.astimezone(MOSCOW).date().isoformat()
+    since = (now - dt.timedelta(minutes=PULSE_MINUTES)).astimezone(dt.timezone.utc).strftime(FMT)
+    feed = []
+    for product in PRODUCTS:
+        feed += [dict(zip(("product", "id", "paid_at", "amount", "currency"), r)) for r in con.execute(
+            "SELECT product, id, paid_at, amount, currency FROM live_payments "
+            "WHERE product=? AND paid_at>=? AND refunded=0 ORDER BY paid_at DESC LIMIT ?",
+            (product, since, PULSE_ROWS))]
+    feed.sort(key=lambda row: row["paid_at"], reverse=True)
+    return {"feed": feed[:PULSE_ROWS], "today": {p: _sums(con, p, today)["amounts"] for p in PRODUCTS}}

@@ -91,6 +91,19 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(len(rep["last"]), 5)
         self.assertEqual(rep["name"], "smartAIbot")
 
+    def test_pulse_has_only_fresh_paid_rows_of_both_projects_without_names(self):
+        now = dt.datetime(2026, 12, 16, 9, 0, tzinfo=dt.timezone.utc)
+        self.live.save_payments("ai", [
+            pay("1", "2026-12-16T08:50:00Z", "2026-12-16", amount="299"),
+            pay("2", "2026-12-16T08:55:00Z", "2026-12-16", refunded=True),        # возврат — кометы нет
+            pay("3", "2026-12-16T08:30:00Z", "2026-12-16", amount="90", currency="XTR"),   # давно — только в сумме
+        ])
+        self.live.save_payments("vpn", [pay("1", "2026-12-16T08:58:00Z", "2026-12-16", amount="100", currency="VPN_UNITS")])
+        got = live.pulse(self.con, now)
+        self.assertEqual([(r["product"], r["id"]) for r in got["feed"]], [("vpn", "1"), ("ai", "1")])
+        self.assertEqual(set(got["feed"][0]), {"product", "id", "paid_at", "amount", "currency"})
+        self.assertEqual(got["today"], {"ai": {"RUB": 299.0, "XTR": 90.0}, "vpn": {"VPN_UNITS": 100.0}})
+
 
 if __name__ == "__main__":
     unittest.main()

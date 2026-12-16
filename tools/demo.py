@@ -440,9 +440,14 @@ def seed_pay(syncer, store, rnd, days=30):
 
 def feed_forever(store, feeder, syncer, every, stop):
     """Новые оплаты приходят по одной-две раз в несколько секунд; имена покупателей — как от настоящих ботов."""
-    rnd = feeder.rnd
+    rnd, n = feeder.rnd, 10**6
     while not stop.wait(rnd.uniform(every * 0.5, every * 1.5)):
         add_payments(store, feeder, rnd.choice([1, 1, 1, 2]))
+        if getattr(syncer, "live", None) and rnd.random() < 0.6:     # оплата smartAIbot или VPN — своя комета
+            n += 1
+            product = rnd.choice(["ai", "ai", "vpn"])
+            syncer.live.save_payments(product, [dict(live_payment(rnd, product, dt.datetime.now(dt.timezone.utc), n),
+                                                     refunded=False)])
         syncer.people.refresh(DemoPeopleClient())
         syncer.status["last_ok"] = time.time()
 

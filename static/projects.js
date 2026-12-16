@@ -250,10 +250,53 @@
     return node;
   }
 
-  // ---------- раздел на странице ----------
-  let ui = null, shown = '';
+  // ---------- главный экран: кометы проектов и строка под глобусом ----------
+  const TAGS = { ai: 'GPT', vpn: 'VPN' };
+  const SEEN_MAX = 200;
 
-  /** @param {{box: HTMLElement}} nodes */
+  /** Подпись кометы: «+299 ₽ · GPT», у VPN — «+100 ⭐ · VPN». */
+  const cometText = (row) => '+' + money(row.amount, row.currency) + ' · ' + (TAGS[row.product] || row.product);
+
+  /** Какие оплаты проектов ещё не прилетали. seen — уже показанные (null: страницу только открыли —
+   *  тогда всё, что есть, считаем показанным, без комет). Порядок — от ранней к поздней, как в ленте.
+   *  @param {?Set<string>} seen @param {?{feed: Array}} pulse часть ответа api/live
+   *  @returns {{seen: Set<string>, fresh: Array<{kind: string, text: string}>}} */
+  function arrivals(seen, pulse) {
+    const feed = (pulse && Array.isArray(pulse.feed) ? pulse.feed : []).filter((r) => TAGS[r.product] && r.amount > 0);
+    const key = (r) => r.product + ':' + r.id;
+    const fresh = seen ? feed.filter((r) => !seen.has(key(r))).reverse().map((r) => ({ kind: r.product, text: cometText(r) })) : [];
+    return { seen: new Set([...(seen || []), ...feed.map(key)].slice(-SEEN_MAX)), fresh };
+  }
+
+  /** Строка под глобусом: цвет кометы и сумма проекта за сегодня. @returns {Array<{kind: string, name: string, sum: string}>} */
+  function legend(pulse) {
+    const today = (pulse && pulse.today) || {};
+    return [{ kind: 'stars', name: 'Звёзды', sum: '' }].concat(Object.keys(TAGS).filter((p) => today[p])
+      .map((p) => ({ kind: p, name: TAGS[p], sum: amountsText(today[p], MAIN[p]) })));
+  }
+
+  let ui = null, shown = '', shownLegend = '';
+
+  /** Строка под глобусом; без проектов (нет ключа) — скрыта. */
+  function showLegend(pulse) {
+    const node = ui && ui.legend;
+    if (!node) return;
+    const items = pulse ? legend(pulse) : [];
+    const key = JSON.stringify(items);
+    if (key === shownLegend) return;
+    node.hidden = items.length < 2;
+    node.replaceChildren(...items.map((it) => {
+      const item = el('span', 'wp');
+      item.dataset.kind = it.kind;
+      item.append(el('i', null), it.name);
+      if (it.sum) item.append(' ', el('b', null, it.sum));
+      return item;
+    }));
+    shownLegend = key;
+  }
+
+  // ---------- раздел на странице ----------
+  /** @param {{box: HTMLElement, legend: ?HTMLElement}} nodes */
   function mount(nodes) { ui = nodes; }
 
   /** Ответ api/projects: {enabled, projects: [...], paybot}. Возвращает, включён ли раздел. */
@@ -272,5 +315,5 @@
     return true;
   }
 
-  window.BuddyProjects = { mount, show, summary, paySummary, amountsText, when, change };
+  window.BuddyProjects = { mount, show, showLegend, summary, paySummary, amountsText, when, change, arrivals, legend, cometText };
 })();

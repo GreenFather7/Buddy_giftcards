@@ -1,4 +1,4 @@
-/* Живой экран: глобус из точек, «кометы» на каждую оплату, монеты на круглой сумме, график темпа.
+/* Живой экран: глобус из точек, «кометы» на каждую оплату (цвет — по проекту), монеты на круглой сумме, график темпа.
    Глобус — украшение: стран в данных бота нет, место попадания кометы выбирается случайно.
    Его можно крутить мышью или пальцем; двойной щелчок возвращает обычный наклон. */
 (() => {
@@ -54,6 +54,15 @@
   const TOTAL_STEP = 1000000;        // ₽: круглые суммы за всё время
   const ODO_DELAY_MS = 45;           // каждый следующий разряд счётчика трогается чуть позже
 
+  // Цвет кометы по проекту: звёзды — тёплые, как были; smartAIbot — мятный, VPN — голубой
+  // (те же цвета у точек в строке под глобусом — --proj-ai и --proj-vpn в style.css).
+  const KINDS = {
+    stars: { head: '255, 236, 200', trail: '255, 255, 255', hit: '247, 169, 40', core: '255, 246, 228', ink: '#fff' },
+    ai: { head: '61, 220, 151', trail: '170, 245, 210', hit: '61, 220, 151', core: '232, 255, 244', ink: '#a6f2cf' },
+    vpn: { head: '92, 200, 255', trail: '180, 228, 255', hit: '92, 200, 255', core: '236, 248, 255', ink: '#b0e4ff' },
+  };
+  const kindOf = (kind) => KINDS[kind] || KINDS.stars;
+
   const W = {
     space: null, ctx: null, slot: null, grip: null, party: null, pctx: null, milestone: null, sound: null, onTap: null, tapTimer: 0,
     w: 0, h: 0, cx: 0, cy: 0, r: 0, font: 'sans-serif',
@@ -62,8 +71,18 @@
     // Взгляд на глобус: yaw — поворот в момент since, tilt — наклон, push — скорость броска рукой.
     view: { yaw: -START_LON * RAD, tilt: VIEW_TILT, since: performance.now(), push: 0 }, grab: null,
     coins: [], coinSprite: null, partyRaf: 0, partyEnd: 0, milestoneTimer: 0, marks: null,
-    onScreen: true, watched: false, hitGlow: null, cometGlow: null, back: null, ratio: 1,
+    onScreen: true, watched: false, glows: {}, back: null, ratio: 1,
   };
+
+  // Свечения рисуются один раз на проект и дальше только ставятся.
+  function hitGlow(kind) {
+    const k = kindOf(kind), key = 'hit:' + kind;
+    return W.glows[key] || (W.glows[key] = glowSprite([[0, 'rgba(' + k.core + ', 1)'], [0.35, 'rgba(' + k.hit + ', .5)'], [1, 'rgba(' + k.hit + ', 0)']]));
+  }
+  function cometGlow(kind) {
+    const k = kindOf(kind), key = 'comet:' + kind;
+    return W.glows[key] || (W.glows[key] = glowSprite([[0, 'rgba(255, 255, 255, 1)'], [0.3, 'rgba(' + k.head + ', .6)'], [1, 'rgba(' + k.head + ', 0)']]));
+  }
 
   // ---------- суша ----------
   function inPolygon(poly, lon, lat) {
@@ -243,7 +262,7 @@
   }
 
   // Подпись суммы рисуем один раз в маленькую картинку (обводка + текст) — в кадре её только ставим и гасим.
-  function labelSprite(text, size) {
+  function labelSprite(text, size, ink) {
     const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d'), font = '700 ' + size + 'px ' + W.font;
     ctx.font = font;
     const pad = 4, w = Math.ceil(ctx.measureText(text).width) + pad * 2, h = Math.ceil(size * 1.5) + pad * 2, base = pad + Math.ceil(size * 1.1);
@@ -256,19 +275,18 @@
     ctx.lineJoin = 'round';
     ctx.strokeStyle = 'rgba(11, 10, 15, .85)';
     ctx.strokeText(text, w / 2, base);
-    ctx.fillStyle = '#fff';
+    ctx.fillStyle = ink || '#fff';
     ctx.fillText(text, w / 2, base);
     return { canvas, w, h, base, size, ratio: W.ratio };
   }
 
   function drawHits(ctx, now, angle) {
     const { r } = W, glow = r * 0.085, size = Math.max(14, Math.round(r * 0.058));
-    if (!W.hitGlow) W.hitGlow = glowSprite([[0, 'rgba(255, 246, 228, 1)'], [0.35, 'rgba(247, 169, 40, .5)'], [1, 'rgba(247, 169, 40, 0)']]);
     for (const hit of W.hits) {
       const age = now - hit.at, p = project(hit.dot, angle);
       if (p.depth <= 0.02 || age < 0 || age >= HIT_GLOW_MS) continue;
       ctx.globalAlpha = Math.pow(1 - age / HIT_GLOW_MS, 1.4);
-      ctx.drawImage(W.hitGlow, p.x - glow, p.y - glow, glow * 2, glow * 2);
+      ctx.drawImage(hitGlow(hit.kind), p.x - glow, p.y - glow, glow * 2, glow * 2);
       ctx.globalAlpha = 1;
       if (age < HIT_RING_MS) {
         const k = age / HIT_RING_MS;
@@ -278,7 +296,7 @@
       }
       if (age < HIT_LABEL_MS && hit.text) {
         const k = age / HIT_LABEL_MS;
-        if (!hit.label || hit.label.size !== size || hit.label.ratio !== W.ratio) hit.label = labelSprite(hit.text, size);
+        if (!hit.label || hit.label.size !== size || hit.label.ratio !== W.ratio) hit.label = labelSprite(hit.text, size, kindOf(hit.kind).ink);
         const label = hit.label;
         ctx.globalAlpha = k < HIT_LABEL_IN ? k / HIT_LABEL_IN : k < HIT_LABEL_HOLD ? 1 : (1 - k) / (1 - HIT_LABEL_HOLD);
         ctx.drawImage(label.canvas, p.x - label.w / 2, p.y - r * 0.05 - 26 * k - label.base, label.w, label.h);
@@ -288,20 +306,19 @@
   }
 
   function drawComets(ctx, now, angle) {
-    if (!W.cometGlow) W.cometGlow = glowSprite([[0, 'rgba(255, 255, 255, 1)'], [0.3, 'rgba(255, 236, 200, .55)'], [1, 'rgba(255, 236, 200, 0)']]);
     ctx.lineCap = 'round';
     for (const comet of W.comets) {
       const k = Math.min(1, Math.max(0, (now - comet.at) / COMET_MS)), e = Math.pow(k, 1.7);
-      const target = project(comet.dot, angle);
+      const target = project(comet.dot, angle), tint = kindOf(comet.kind).trail;
       const at = (f) => ({ x: comet.fromX + (target.x - comet.fromX) * f, y: comet.fromY + (target.y - comet.fromY) * f });
       const head = at(e), tail = at(Math.max(0, e - COMET_TAIL));
       const trail = ctx.createLinearGradient(tail.x, tail.y, head.x, head.y);
-      trail.addColorStop(0, 'rgba(255, 255, 255, 0)');
-      trail.addColorStop(1, 'rgba(255, 255, 255, .95)');
+      trail.addColorStop(0, 'rgba(' + tint + ', 0)');
+      trail.addColorStop(1, 'rgba(' + tint + ', .95)');
       ctx.strokeStyle = trail;
       ctx.lineWidth = 1.6;
       ctx.beginPath(); ctx.moveTo(tail.x, tail.y); ctx.lineTo(head.x, head.y); ctx.stroke();
-      ctx.drawImage(W.cometGlow, head.x - 8, head.y - 8, 16, 16);
+      ctx.drawImage(cometGlow(comet.kind), head.x - 8, head.y - 8, 16, 16);
     }
   }
 
@@ -327,7 +344,7 @@
   function step(now) {
     for (const comet of W.comets) {
       if (now - comet.at < COMET_MS) continue;
-      W.hits.push({ dot: comet.dot, at: now, text: comet.text });
+      W.hits.push({ dot: comet.dot, at: now, text: comet.text, kind: comet.kind });
       if (W.sound) W.sound.coin(comet.text);                 // комета долетела — звенит монета
     }
     W.comets = W.comets.filter((comet) => now - comet.at < COMET_MS);
@@ -363,20 +380,21 @@
     return fallback;
   }
 
-  function launch(text) {
+  function launch(text, kind) {
     if (!W.dots || !W.dots.length || !W.r || document.hidden || reduceMotion.matches) return;
     const now = performance.now();
     const dot = pickDot(angleAt(now + COMET_MS));
     if (dot < 0) return;
     const from = (-160 + Math.random() * 140) * RAD, far = W.r * (1.9 + Math.random() * 0.9);
-    W.comets.push({ dot, at: now, text, fromX: W.cx + Math.cos(from) * far, fromY: W.cy + Math.sin(from) * far });
+    W.comets.push({ dot, at: now, text, kind: kind || 'stars', fromX: W.cx + Math.cos(from) * far, fromY: W.cy + Math.sin(from) * far });
     run();
   }
 
-  /** Показать оплату: комета летит к глобусу, в месте попадания вспыхивает подпись. @param {string} text */
-  function hit(text) {
+  /** Показать оплату: комета летит к глобусу, в месте попадания вспыхивает подпись.
+   *  @param {string} text @param {string=} kind проект: stars (по умолчанию), ai или vpn — от него цвет кометы */
+  function hit(text, kind) {
     if (!W.ctx || reduceMotion.matches || W.pending >= COMET_QUEUE_MAX) return;
-    setTimeout(() => { W.pending = Math.max(0, W.pending - 1); launch(text); }, W.pending * COMET_GAP_MS);
+    setTimeout(() => { W.pending = Math.max(0, W.pending - 1); launch(text, kind); }, W.pending * COMET_GAP_MS);
     W.pending += 1;
   }
 

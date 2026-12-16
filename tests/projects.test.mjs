@@ -76,3 +76,22 @@ test('Buddy Pay: сегодня по его часам, звёзды из под
   assert.equal(s.clock, '12:35');
   assert.equal(s.bars[1].value, 900);
 });
+
+test('кометы проектов: при открытии — без комет, потом только новые, от ранней к поздней', () => {
+  const P = load();
+  const row = (product, id, amount, currency) => ({ product, id, paid_at: '2026-12-16 08:5' + id + ':00', amount, currency });
+  const first = P.arrivals(null, { feed: [row('ai', '1', 299, 'RUB')] });
+  assert.equal(first.fresh.length, 0);
+  const next = P.arrivals(first.seen, { feed: [row('vpn', '1', 100, 'VPN_UNITS'), row('ai', '2', 90, 'XTR'), row('ai', '1', 299, 'RUB')] });
+  assert.equal(JSON.stringify(next.fresh.map((a) => [a.kind, plain(a.text)])),
+    JSON.stringify([['ai', '+90 ⭐ · GPT'], ['vpn', '+100 ⭐ · VPN']]));
+  assert.equal(P.arrivals(next.seen, { feed: [row('vpn', '1', 100, 'VPN_UNITS')] }).fresh.length, 0);
+  assert.equal(P.arrivals(next.seen, null).fresh.length, 0);
+});
+
+test('строка под глобусом: звёзды и суммы проектов за сегодня', () => {
+  const P = load();
+  const items = P.legend({ today: { ai: { RUB: 639, XTR: 90 }, vpn: {} } });
+  assert.equal(JSON.stringify(items.map((it) => [it.kind, it.name, plain(it.sum)])),
+    JSON.stringify([['stars', 'Звёзды', ''], ['ai', 'GPT', '639 ₽ + 90 ⭐'], ['vpn', 'VPN', '0 ⭐']]));
+});

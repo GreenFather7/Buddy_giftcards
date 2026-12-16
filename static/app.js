@@ -123,6 +123,7 @@
     metric: 'rub', grain: 'auto', view: 'chart', by: 'product', bsort: 'rub',
     tab: 'buyers', sort: 'rub', dir: 'desc', q: '', rows: [], total: 0,
     ov: null, bd: null, seq: 0, feedIds: null, away: true, hold: false, catching: false, mark: null, caught: new Set(), touch: null, sessionOk: false, metaOk: false, pending: null, aiAt: 0, wbAt: 0, projAt: 0, aiOn: false, projOn: false,
+    projSeen: null,                                          // оплаты проектов, уже прилетевшие кометой (null — ещё не загружали)
     tilePrev: {}, tilesKey: null, chartKey: null, breakKey: null,
   };
 
@@ -624,6 +625,16 @@
       feed.filter((o) => !seen.has(o.id) && !S.caught.has(o.id)).reverse().forEach((o) => Wall.hit('+' + rub(o.rub)));
     }
     S.feedIds = new Set(feed.map((o) => o.id));
+  }
+
+  // Оплаты smartAIbot и VPN — на тот же глобус, своим цветом; под глобусом — их суммы за сегодня.
+  // Большой счётчик и праздник круглых сумм — только бот звёзд: у проектов часть оплат в звёздах Telegram.
+  function projectComets(pulse) {
+    Projects.showLegend(pulse);
+    if (!pulse) return;
+    const got = Projects.arrivals(S.projSeen, pulse);
+    S.projSeen = got.seen;
+    if (!document.hidden) got.fresh.forEach((a) => Wall.hit(a.text, a.kind));
   }
 
   // ---------- оплаты, пришедшие, пока страницу не открывали ----------
@@ -1200,6 +1211,7 @@
     else if (back) S.hold = false;
     renderHero(live);
     renderFeed(live.feed, back);
+    projectComets(live.projects);
     if (unseen) catchUp(live, mark);
     else if (!document.hidden && !S.catching) saveMark(live.feed);   // пока летят пропущенные, отметку двигает только endCatchUp
     if (sync.error) setSync('err', sync.error);
@@ -1442,7 +1454,7 @@
     restore: () => { if (S.live && !document.hidden) renderHero(S.live); },   // в фоне счётчик не трогаем: вернутся — дорастёт на глазах
   });
   Winback.mount({ card: $('wbCard'), asOf: $('wbAsOf'), note: $('wbNote'), total: $('wbTotal'), groups: $('wbGroups') });
-  Projects.mount({ box: $('projects') });
+  Projects.mount({ box: $('projects'), legend: $('wallProj') });
   AI.mount({ card: $('aiCard'), tab: null, asOf: $('aiAsOf'), warn: $('aiWarn'),
     tiles: $('aiTiles'), legend: $('aiLegend'), quiet: $('aiQuiet') });
   // Долистали ленту почти до конца — подгружаем следующие оплаты за сегодня.
