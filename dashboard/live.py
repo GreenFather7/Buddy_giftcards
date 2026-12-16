@@ -330,7 +330,8 @@ PERIODS = {"today": (0, 1), "yesterday": (1, 1), "7d": (0, 7), "30d": (0, 30), "
 STAR_CURRENCIES = ("XTR", "VPN_UNITS")
 STAR_RATE_FALLBACK = 1.3      # ₽ за звезду, если курс не передали (обычно его считает queries.star_rub)
 ROWS_MAX = 500
-PAY_COLS = ("id", "paid_at", "title", "amount", "currency", "method", "purchase_no", "refunded", "username", "first_name")
+PAY_COLS = ("id", "paid_at", "title", "amount", "currency", "method", "purchase_no", "refunded", "username", "first_name",
+            "telegram_id")
 
 
 def in_rub(amounts, rate):
@@ -477,7 +478,41 @@ def pulse(con, rate=STAR_RATE_FALLBACK, now=None):
             "star_rub": rate, "rub": rub, "rows": feed_rows(con, today, rate)}
 
 
-FEED_LAST = 30            # в общий список оплат: все сегодняшние оплаты проектов и не меньше стольких последних
+PERSON_ROWS = 300
+
+
+def person(con, telegram_id, rate):
+    """Оплаты одного человека в GPT и VPN — для общей карточки покупателя.
+
+    Связь — по Telegram ID: он тот же, что у покупателя в боте звёзд, так карточка собирает всё, что человек
+    платил у нас. ts — по Москве, rub — в рублях (звёзды по курсу rate). Возвраты в списке есть, в итогах — нет.
+    """
+    tid = str(int(telegram_id))
+    totals = {}
+    for product in PRODUCTS:
+        n, first, last = con.execute(
+            "SELECT COUNT(*), MIN(strftime('%Y-%m-%d %H:%M:%S', paid_at, '+3 hours')), "
+            "MAX(strftime('%Y-%m-%d %H:%M:%S', paid_at, '+3 hours')) FROM live_payments "
+            "WHERE product=? AND telegram_id=? AND refunded=0", (product, tid)).fetchone()
+        if n:
+            amounts = {cur: total or 0 for cur, total in con.execute(
+                "SELECT currency, SUM(amount) FROM live_payments WHERE product=? AND telegram_id=? AND refunded=0 "
+                "AND currency IS NOT NULL GROUP BY currency", (product, tid))}
+            totals[product] = {"name": PRODUCTS[product], "payments": n, "rub": round(in_rub(amounts, rate)),
+                               "amounts": {cur: round(v, 2) for cur, v in amounts.items()}, "first": first, "last": last}
+    rows = [dict(zip(("product", "id", "ts", "title", "amount", "currency", "refunded", "purchase_no"), r),
+                 rub=None) for r in con.execute(
+        "SELECT product, id, strftime('%Y-%m-%d %H:%M:%S', paid_at, '+3 hours'), title, amount, currency, refunded, "
+        "purchase_no FROM live_payments WHERE telegram_id=? ORDER BY paid_at DESC LIMIT ?", (tid, PERSON_ROWS))]
+    for row in rows:
+        row["rub"] = round(in_rub({row["currency"]: row["amount"] or 0}, rate)) if row["currency"] else None
+    name = con.execute("SELECT first_name, username FROM live_payments WHERE telegram_id=? AND "
+                       "(first_name IS NOT NULL OR username IS NOT NULL) ORDER BY paid_at DESC LIMIT 1", (tid,)).fetchone()
+    who = {"name": name[0] or "", "username": name[1] or ""} if name else None
+    return {"totals": totals, "rows": rows, "who": who, "rate": rate}
+
+
+FEED_LAST = 30           # в общий список оплат: все сегодняшние оплаты проектов и не меньше стольких последних
 FEED_TODAY_MAX = 300
 FEED_COLS = ("product", "id", "ts", "title", "amount", "currency", "purchase_no", "telegram_id", "username", "first_name")
 

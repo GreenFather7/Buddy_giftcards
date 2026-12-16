@@ -622,15 +622,15 @@
   }
 
   // Строка проекта — как строка бота звёзд: значок проекта, что купили и сумма, ниже — кто, «новый» и когда.
-  // Нажатие открывает страницу проекта, имя — чат в Telegram.
+  // Нажатие открывает карточку покупателя (все его оплаты у нас), имя — чат в Telegram.
   function projectRow(o, nowMs, fresh) {
     const tag = PROJECT_TAG[o.project], stars = PROJECT_STARS.includes(o.currency);
     const who = People.whoLink(o.who, o.user_id, false);
     const badge = o.who ? People.avatar(o.who, o.user_id, 'badge') : null;
     const open = h('button', {
-      class: 'feed-open', type: 'button', onclick: () => goProject(o.project),
+      class: 'feed-open', type: 'button', onclick: () => (o.user_id ? openUser(o.user_id, o.who) : goProject(o.project)),
       'aria-label': tag + ': ' + (o.title || 'покупка') + ', ' + (o.rub == null ? '' : rub(o.rub))
-        + (o.who ? ', ' + People.displayName(o.who, o.user_id) : '') + '. Открыть проект',
+        + (o.who ? ', ' + People.displayName(o.who, o.user_id) : '') + '. Открыть покупателя',
     });
     open.dataset.order = o.id;
     const ico = h('span', { class: 'feed-ico proj-ico', 'aria-hidden': 'true', text: tag });
@@ -1133,6 +1133,44 @@
       url ? h('a', { class: 'btn primary', href: url, target: '_blank', rel: 'noopener noreferrer', text: 'Написать в Telegram' }) : null);
   }
 
+  // ---------- карточка покупателя: он же в GPT и VPN (тот же Telegram ID) ----------
+  /** «Всего у нас»: сумма во всех проектах и строка на каждый, где платил; строка проекта открывает его страницу. */
+  function personPlaces(u, pr) {
+    const places = [['stars', 'Звёзды', u.orders, u.rub, u.last]]
+      .concat(Object.entries(pr).map(([key, t]) => [key, PROJECT_TAG[key] || t.name, t.payments, t.rub, t.last]))
+      .filter(([, , n]) => n > 0);
+    const total = places.reduce((sum, place) => sum + place[3], 0);
+    return h('div', { class: 'card person-all' },
+      h('div', { class: 'eyebrow', text: 'Всего у нас' }),
+      h('div', { class: 'person-total', text: rub(total) }),
+      h('ul', { class: 'person-places' }, places.map(([kind, name, n, sum, last]) => {
+        const row = [h('i'), h('span', { class: 'pp-name', text: name }), h('span', { class: 'pp-sum', text: rub(sum) }),
+          h('span', { class: 'pp-sub', text: int(n) + ' ' + plural(n, 'оплата', 'оплаты', 'оплат') + (last ? ' · последняя ' + whenText(last) : '') })];
+        const li = h('li', {}, kind === 'stars' ? row : h('button', {
+          type: 'button', class: 'pp-open', 'aria-label': name + ': открыть страницу проекта',
+          onclick: () => { closeUser(); goProject(kind); },
+        }, row));
+        li.dataset.kind = kind;
+        return li;
+      })));
+  }
+
+  /** Все оплаты человека в GPT и VPN: сумма в рублях, сколько было звёзд, номер покупки или возврат. */
+  function personProjectPays(rows) {
+    return h('div', { class: 'card' }, h('h3', { text: 'Оплаты в GPT и VPN' }),
+      h('ol', { class: 'proj-last' }, rows.map((r) => {
+        const stars = PROJECT_STARS.includes(r.currency);
+        const tag = r.refunded ? 'возврат' : r.purchase_no === 1 ? 'первая покупка' : r.purchase_no ? r.purchase_no + '-я покупка' : '';
+        return h('li', { class: r.refunded ? 'refunded' : null },
+          h('div', { class: 'proj-last-main' },
+            h('span', { class: 'proj-last-title', text: (PROJECT_TAG[r.product] || r.product) + ' · ' + (r.title || 'покупка') }),
+            h('span', { class: 'proj-last-sum', text: r.rub == null ? '—' : rub(r.rub) })),
+          h('div', { class: 'proj-last-sub' }, h('span', { text: whenText(r.ts) }),
+            stars ? h('span', { text: int(r.amount) + ' ⭐' }) : null,
+            tag ? h('span', { class: r.purchase_no === 1 && !r.refunded ? 'proj-first' : 'proj-nth', text: tag }) : null));
+      })));
+  }
+
   async function openUser(id, who) {
     hideTip();
     if ($('drawer').hidden) {
@@ -1155,8 +1193,17 @@
     const fact = (name, value) => h('div', {}, h('dt', { text: name }), h('dd', { text: value }));
     const known = u.who || who;
     $('userTitle').textContent = People.displayName(known, id);
-    const body = [
-      whoCard(known, id),
+    const pr = (u.projects && u.projects.totals) || {};
+    const inProjects = Object.keys(pr).length > 0;
+    const body = [whoCard(known, id)];
+    if (inProjects) body.push(personPlaces(u, pr), personProjectPays(u.projects.rows || []));
+    if (inProjects && !u.orders) {                          // в боте звёзд не покупал — его цифр не показываем
+      body.push(h('p', { class: 'muted person-none', text: 'В боте звёзд (и в Gram и Steam) не покупал.' }));
+      $('userBody').replaceChildren(...body);
+      return;
+    }
+    if (inProjects) body.push(h('h3', { class: 'person-section', text: 'Бот звёзд' }));
+    body.push(
       h('div', { class: 'mini-tiles' },
         tile('Принёс выручки', shortRub(u.rub)), tile('Принёс прибыли', shortRub(u.profit)),
         tile('Оплат', int(u.orders)), tile('Средний чек', rub(u.avg))),
@@ -1166,8 +1213,7 @@
         fact('В боте', u.registered ? 'с ' + dateText(u.registered) : (u.registered_before ? 'раньше ' + dateText(u.registered_before) : '—')),
         fact('Откуда пришёл', dimLabel('label', u.label)),
         fact('Начинал покупку и не оплатил', int(Math.max(0, u.attempts - u.attempts_paid)) + ' ' + plural(Math.max(0, u.attempts - u.attempts_paid), 'раз', 'раза', 'раз')),
-        fact('Язык', u.lang || '—'))),
-    ];
+        fact('Язык', u.lang || '—'))));
     const chartHost = h('div', { class: 'chart', id: 'userChart' });
     if (u.months.length > 1) body.push(h('div', { class: 'card' }, h('h3', { text: 'Выручка от покупателя по месяцам' }), chartHost));
     if (u.products.length) {
@@ -1543,7 +1589,8 @@
     }
   }
   Projects.mount({ box: $('projects'), top: $('projTop'), pick: $('projPick'), periods: $('projPeriods'), aiCard: $('aiCard'),
-    legend: $('wallProj'), load: (params) => get('project', params), go: goProject });
+    legend: $('wallProj'), load: (params) => get('project', params), go: goProject,
+    person: (id, who) => openUser(id, who) });
   AI.mount({ card: $('aiCard'), tab: null, asOf: $('aiAsOf'), warn: $('aiWarn'),
     tiles: $('aiTiles'), legend: $('aiLegend'), quiet: $('aiQuiet') });
   // Долистали ленту почти до конца — подгружаем следующие оплаты за сегодня.

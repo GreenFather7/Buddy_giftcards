@@ -337,6 +337,10 @@ def make_handler(config, store, syncer):
             if path == "/api/user":
                 out = queries.user(con, q["id"])
                 who = people.who(q["id"]) if people else None
+                if live is not None and isinstance(out, dict):     # он же в GPT и VPN — по тому же Telegram ID
+                    projects = live_data.person(con, q["id"], queries.star_rub(con, now))
+                    out = dict(out, projects=projects)
+                    who = who or projects["who"]                    # в ботах звёзд не знаем — имя из оплат проекта
                 return dict(out, who=who) if who and isinstance(out, dict) else out
         finally:
             con.close()

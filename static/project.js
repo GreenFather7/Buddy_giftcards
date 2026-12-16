@@ -175,9 +175,19 @@
     return box;
   }
 
-  /** Оплата в списке: сумма в рублях; если платили звёздами — сколько звёзд, строкой ниже. */
-  function payment(row, rate, now) {
+  /** Оплата в списке: сумма в рублях; если платили звёздами — сколько звёзд, строкой ниже.
+   *  Нажатие открывает карточку покупателя — все его оплаты у нас. */
+  function payment(row, rate, now, person) {
     const li = el('li', row.refunded ? 'refunded' : '');
+    if (person && row.telegram_id) {
+      const open = el('button', 'proj-row-open');
+      open.type = 'button';
+      open.setAttribute('aria-label', who(row) + ': ' + (row.title || 'покупка') + '. Открыть покупателя');
+      open.addEventListener('click', () => person(row.telegram_id, row.first_name || row.username
+        ? { name: row.first_name || '', username: row.username || '' } : null));
+      li.classList.add('tap');
+      li.append(open);
+    }
     const stars = STARS.includes(row.currency);
     const inRub = row.amount == null ? null : row.currency === 'RUB' ? row.amount : stars ? row.amount * rate : null;
     const main = el('div', 'proj-last-main');
@@ -219,7 +229,7 @@
 
     node.append(el('h3', null, 'Оплаты · ' + int(rep.count)));
     const listNode = el('ol', 'proj-last');
-    for (const row of rep.rows || []) listNode.append(payment(row, rep.rate, now));
+    for (const row of rep.rows || []) listNode.append(payment(row, rep.rate, now, list.person));
     if (!listNode.children.length) listNode.append(el('li', 'proj-empty', 'Оплат за этот период нет'));
     node.append(listNode);
     if ((rep.rows || []).length < rep.count) {

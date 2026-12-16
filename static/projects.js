@@ -304,7 +304,7 @@
     if (!sel) { ui.box.replaceChildren(); return; }
     if (sel === 'pay') { ui.box.replaceChildren(payCard(data.paybot)); return; }
     ui.box.replaceChildren(ready
-      ? window.BuddyProject.page(rep, info, { more: () => load(true), loading: loadingMore }, now)
+      ? window.BuddyProject.page(rep, info, { more: () => load(true), loading: loadingMore, person: ui.person }, now)
       : waiting(PICK_NAMES[sel] || sel));
   }
 

@@ -169,6 +169,20 @@ class PeriodTest(unittest.TestCase):
         self.assertEqual(weeks["series"][-1]["key"], "2026-12-14")      # понедельник последней недели
         self.assertEqual(sum(b["rub"] for b in weeks["series"]), 320)
 
+    def test_person_card_gathers_one_telegram_id_across_projects(self):
+        self.live.save_payments("vpn", [pay("9", "2026-12-14T10:00:00Z", "2026-12-14", amount="100", currency="VPN_UNITS", tg="1",
+                                            first_name="Аня")])
+        got = live.person(self.con, 1, 2.0)
+        self.assertEqual(set(got["totals"]), {"ai", "vpn"})
+        self.assertEqual((got["totals"]["ai"]["payments"], got["totals"]["ai"]["rub"]), (2, 100 + 90 * 2))
+        self.assertEqual((got["totals"]["vpn"]["rub"], got["totals"]["vpn"]["last"]), (200, "2026-12-14 13:00:00"))
+        self.assertEqual([r["id"] for r in got["rows"]], ["2", "1", "9"])
+        self.assertEqual(got["rows"][0]["rub"], 180)
+        self.assertEqual(got["who"]["name"], "Имя")              # самое свежее имя из оплат
+        self.assertEqual(live.person(self.con, 777, 2.0), {"totals": {}, "rows": [], "who": None, "rate": 2.0})
+        with self.assertRaises(ValueError):
+            live.person(self.con, "abc", 2.0)
+
     def test_paging_and_bad_input(self):
         rep = live.period_report(self.con, "ai", "90d", 1.0, offset=2, limit=2, now=self.NOW)
         self.assertEqual((rep["count"], len(rep["rows"]), rep["rows"][0]["paid_at"]), (6, 2, "2026-12-16 08:00:00"))

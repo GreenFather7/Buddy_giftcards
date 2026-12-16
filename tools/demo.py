@@ -363,7 +363,7 @@ def seed_winback(store, rnd, days=24, sent_from=12):
 DEMO_NAMES = ("Аня", "Максим", "Лиза", "Дима", "Катя", "Артём", "Соня", "Илья", None)
 
 
-def live_payment(rnd, product, when, n):
+def live_payment(rnd, product, when, n, ids=None):
     utc = when.astimezone(dt.timezone.utc)
     moscow = when.astimezone(dt.timezone(dt.timedelta(hours=3)))
     if product == "ai":
@@ -377,13 +377,15 @@ def live_payment(rnd, product, when, n):
                 "currency": "VPN_UNITS", "method": "Stars"}
     return dict(item, id="%s:%d" % (product, n), paid_at=utc.strftime("%Y-%m-%dT%H:%M:%S.000+00:00"),
                 day=moscow.strftime("%Y-%m-%d"), refunded=rnd.random() < 0.02, purchase_no=rnd.choice([1, 1, 2, 3, 5, 9]),
-                telegram_id=str(rnd.randint(10**8, 10**9)), username=None, first_name=rnd.choice(DEMO_NAMES))
+                telegram_id=str(rnd.choice(ids) if ids and rnd.random() < 0.5 else rnd.randint(10**8, 10**9)),   # половина — покупатели бота звёзд
+                username=None, first_name=rnd.choice(DEMO_NAMES))
 
 
 def seed_live(syncer, store, rnd, days=30):
     """Проекты smartAIbot и BuddyVPN на выдуманных данных: оплаты за 30 дней и сводки (вход не нужен)."""
     syncer.live = Live(store.db_path, client=None)
     now = dt.datetime.now(dt.timezone.utc)
+    ids = [uid for (uid,) in store.db.execute("SELECT user_id FROM buyers ORDER BY n DESC LIMIT 300")]
     for product, per_day in (("ai", 16), ("vpn", 9)):
         rows, daily = [], []
         for back in range(days, -1, -1):
@@ -391,7 +393,7 @@ def seed_live(syncer, store, rnd, days=30):
             for _ in range(rnd.randint(per_day // 2, per_day * 3 // 2)):
                 when = now - dt.timedelta(days=back, seconds=rnd.randint(0, 86399))
                 if when <= now:
-                    day_rows.append(live_payment(rnd, product, when, len(rows) + len(day_rows)))
+                    day_rows.append(live_payment(rnd, product, when, len(rows) + len(day_rows), ids))
             rows += day_rows
         by_day = {}
         for r in rows:
