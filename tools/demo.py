@@ -20,6 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from dashboard import green, web, winback  # noqa: E402
+from dashboard.live import Live  # noqa: E402
 from dashboard.people import People  # noqa: E402
 from dashboard.queries import ORDER_PREFIX  # noqa: E402
 from dashboard.store import FEEDS, Store  # noqa: E402
@@ -358,6 +359,54 @@ def seed_winback(store, rnd, days=24, sent_from=12):
     store.db.commit()
 
 
+DEMO_NAMES = ("Аня", "Максим", "Лиза", "Дима", "Катя", "Артём", "Соня", "Илья", None)
+
+
+def live_payment(rnd, product, when, n):
+    utc = when.astimezone(dt.timezone.utc)
+    moscow = when.astimezone(dt.timezone(dt.timedelta(hours=3)))
+    if product == "ai":
+        credits = rnd.choice([34, 46, 120, 300])
+        star = rnd.random() < 0.15
+        item = {"title": "%d ток." % credits, "amount": str(credits * 2 if not star else 90),
+                "currency": "XTR" if star else "RUB", "method": "Stars" if star else "SBP"}
+    else:
+        tariff = rnd.choice(["basic / monthly", "basic / monthly", "pro / monthly", "+1 device"])
+        item = {"title": tariff, "amount": {"basic / monthly": "70", "pro / monthly": "150", "+1 device": "130"}[tariff],
+                "currency": "VPN_UNITS", "method": "Stars"}
+    return dict(item, id="%s:%d" % (product, n), paid_at=utc.strftime("%Y-%m-%dT%H:%M:%S.000+00:00"),
+                day=moscow.strftime("%Y-%m-%d"), refunded=rnd.random() < 0.02, purchase_no=rnd.choice([1, 1, 2, 3, 5, 9]),
+                telegram_id=str(rnd.randint(10**8, 10**9)), username=None, first_name=rnd.choice(DEMO_NAMES))
+
+
+def seed_live(syncer, store, rnd, days=30):
+    """Проекты smartAIbot и BuddyVPN на выдуманных данных: оплаты за 30 дней и сводки (вход не нужен)."""
+    syncer.live = Live(store.db_path, client=None)
+    now = dt.datetime.now(dt.timezone.utc)
+    for product, per_day in (("ai", 16), ("vpn", 9)):
+        rows, daily = [], []
+        for back in range(days, -1, -1):
+            day_rows = []
+            for _ in range(rnd.randint(per_day // 2, per_day * 3 // 2)):
+                when = now - dt.timedelta(days=back, seconds=rnd.randint(0, 86399))
+                if when <= now:
+                    day_rows.append(live_payment(rnd, product, when, len(rows) + len(day_rows)))
+            rows += day_rows
+        by_day = {}
+        for r in rows:
+            d = by_day.setdefault(r["day"], {"day": r["day"], "payments": 0, "payers": 0, "registrations": rnd.randint(60, 400), "amounts": {}})
+            if not r["refunded"]:
+                d["payments"] += 1
+                d["payers"] += 1
+                d["amounts"][r["currency"]] = str(float(d["amounts"].get(r["currency"], 0)) + float(r["amount"]))
+        syncer.live.save_payments(product, rows)
+        overview = {"users": 25960, "active_24h": 1741, "active_7d": 5907, "active_plans": 28} if product == "ai" else \
+            {"users": 76567, "unexpired_paid_or_granted": 627, "unexpired_trials": 210}
+        subs = [{"tariff": "basic", "trial": False, "total": 2299, "unexpired": 617, "expiring_7d": 134}] if product == "vpn" else None
+        syncer.live.save_aggregates(product, list(by_day.values()), overview, subs)
+        syncer.live.status[product] = {"state": "live", "error": None, "as_of": now.strftime("%Y-%m-%dT%H:%M:%S.000Z")}
+
+
 def feed_forever(store, feeder, syncer, every, stop):
     """Новые оплаты приходят по одной-две раз в несколько секунд; имена покупателей — как от настоящих ботов."""
     rnd = feeder.rnd
@@ -381,6 +430,7 @@ def main():
         seed(store, feeder)
         seed_green_history(store, feeder.rnd)
         seed_winback(store, feeder.rnd)
+        seed_live(syncer, store, feeder.rnd)
         store.set_green(demo_green(store, feeder.rnd))
         server = web.serve(DemoConfig(args.port), store, syncer)
         threading.Thread(target=feed_forever, args=(store, feeder, syncer, args.every, stop), daemon=True).start()

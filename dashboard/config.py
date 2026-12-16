@@ -39,6 +39,9 @@ class Config:
         # Статистика smartAIbot (необязательно): адрес входа и ключ. Без ключа раздел на странице скрыт.
         self.green_url = env.get("GREEN_METRICS_URL", "https://si.buddygpt.ru/api/green-metrics/mcp").strip()
         self.green_key = env.get("GREEN_METRICS_KEY", "").strip()
+        # Живые данные проектов smartAIbot и BuddyVPN (необязательно). Без ключа вкладка «Проекты» их не показывает.
+        self.live_url = env.get("GREEN_LIVE_URL", "https://si.buddygpt.ru/api/green-metrics/live").strip()
+        self.live_key = env.get("GREEN_LIVE_KEY", "").strip()
         self.host = env.get("DASH_HOST", "127.0.0.1").strip()
         self.port = _int("DASH_PORT", 8080)
         self.password = env.get("DASH_PASSWORD", "")

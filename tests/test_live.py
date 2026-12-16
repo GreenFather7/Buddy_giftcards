@@ -1,0 +1,91 @@
+"""Живые данные проектов (smartAIbot и BuddyVPN): проверка строк, хранение и сводка для страницы.
+
+Запуск: python3 -m unittest discover -s tests
+"""
+import datetime as dt
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from dashboard import live  # noqa: E402
+
+
+def pay(pid, paid_at, day, amount="67", currency="RUB", refunded=False, no=2, tg="111", **more):
+    return dict({"id": pid, "paid_at": paid_at, "day": day, "refunded": refunded, "item": "x34", "title": "34 ток.",
+                 "amount": amount, "currency": currency, "method": "SBP", "purchase_no": no, "telegram_id": tg,
+                 "username": "some_user", "first_name": "Имя"}, **more)
+
+
+class CleanTest(unittest.TestCase):
+    def test_payment_is_checked_and_time_goes_to_utc(self):
+        row = live.clean_payment(pay("card:1", "2026-12-16T11:14:32.284+03:00", "2026-12-16"))
+        self.assertEqual(row[:4], ("card:1", "2026-12-16 08:14:32", "2026-12-16", 0))
+        self.assertEqual(row[5:7], (67.0, "RUB"))
+
+    def test_bad_rows_and_fields(self):
+        self.assertIsNone(live.clean_payment(pay("x", "вчера", "2026-12-16")))
+        self.assertIsNone(live.clean_payment(pay("", "2026-12-16T08:00:00Z", "2026-12-16")))
+        self.assertIsNone(live.clean_payment("строка"))
+        row = live.clean_payment(pay("x", "2026-12-16T08:00:00Z", "2026-12-16", amount="abc", currency="rub<",
+                                     tg="12a", username="bad name", first_name="A\u0000B" * 50))
+        self.assertEqual((row[5], row[6], row[9], row[10]), (None, None, None, None))
+        self.assertLessEqual(len(row[11]), 64)
+
+    def test_daily_keeps_known_counts_and_amounts(self):
+        day, data = live.clean_daily({"day": "2026-12-16", "payments": 12, "payers": 4, "secret": "x",
+                                      "amounts": {"RUB": "639", "XTR": "90", "bad": "1"}})
+        self.assertEqual(day, "2026-12-16")
+        self.assertEqual(data, {"payments": 12, "payers": 4, "amounts": {"RUB": 639.0, "XTR": 90.0}})
+        self.assertIsNone(live.clean_daily({"day": "16.12"}))
+
+
+class StoreTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "t.db")
+        self.live = live.Live(self.path, client=None)
+        self.con = sqlite3.connect(self.path)
+
+    def tearDown(self):
+        self.con.close()
+        self.live.db.close()
+        self.dir.cleanup()
+
+    def test_repeat_updates_refund_and_same_row_changes_nothing(self):
+        rows = [pay("a", "2026-12-16T08:00:00Z", "2026-12-16")]
+        self.assertEqual(self.live.save_payments("ai", rows), 1)
+        version = self.live.version
+        self.assertEqual(self.live.save_payments("ai", rows), 0)
+        self.assertEqual(self.live.version, version)
+        self.assertEqual(self.live.save_payments("ai", [pay("a", "2026-12-16T08:00:00Z", "2026-12-16", refunded=True)]), 1)
+        self.assertEqual(self.con.execute("SELECT refunded FROM live_payments").fetchone(), (1,))
+        self.live.save_payments("vpn", rows)                    # тот же id у другого проекта — другая строка
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM live_payments").fetchone(), (2,))
+
+    def test_report_today_and_yesterday_by_this_time(self):
+        now = dt.datetime(2026, 12, 16, 9, 0, tzinfo=dt.timezone.utc)          # 12:00 по Москве
+        self.live.save_payments("ai", [
+            pay("1", "2026-12-16T08:00:00Z", "2026-12-16", tg="1", no=1),
+            pay("2", "2026-12-16T08:30:00Z", "2026-12-16", tg="1", amount="90", currency="XTR"),
+            pay("3", "2026-12-16T08:40:00Z", "2026-12-16", tg="2", refunded=True),
+            pay("4", "2026-12-15T08:00:00Z", "2026-12-15", tg="3"),
+            pay("5", "2026-12-15T15:00:00Z", "2026-12-15", tg="4"),           # вчера, но позже этого часа
+        ])
+        self.live.save_aggregates("ai", [{"day": "2026-12-16", "registrations": 104, "amounts": {"RUB": "67"}}],
+                                  {"users": 25960, "active_24h": 1741})
+        rep = live.report(self.con, "ai", {"state": "live", "error": None, "as_of": None}, now)
+        self.assertEqual(rep["today"], {"payments": 2, "payers": 1, "first": 1, "amounts": {"RUB": 67.0, "XTR": 90.0}})
+        self.assertEqual(rep["yesterday_same"]["payments"], 1)
+        self.assertEqual(rep["daily"][0]["registrations"], 104)
+        self.assertEqual(rep["overview"], {"users": 25960, "active_24h": 1741})
+        self.assertEqual([r["title"] for r in rep["last"]][:1], ["34 ток."])
+        self.assertEqual(len(rep["last"]), 5)
+        self.assertEqual(rep["name"], "smartAIbot")
+
+
+if __name__ == "__main__":
+    unittest.main()

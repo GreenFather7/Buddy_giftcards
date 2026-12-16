@@ -7,6 +7,7 @@ import sys
 from .client import ApiClient
 from .config import Config
 from .green import GreenClient
+from .live import Live, LiveClient
 from .people import People
 from .store import Store
 from .sync import Syncer
@@ -27,11 +28,17 @@ def main():
     green = GreenClient(config.green_url, config.green_key) if config.green_key else None
     syncer = Syncer(store, ApiClient(config.api_url, config.api_key), config.poll_seconds, green=green,
                     people=People(config.db_path))
+    # Проекты smartAIbot и BuddyVPN: свои потоки, свой ключ; сбой входа не мешает оплатам ботов
+    syncer.live = Live(config.db_path, LiveClient(config.live_url, config.live_key)) if config.live_key else None
     server = serve(config, store, syncer)
     syncer.start()
+    if syncer.live:
+        syncer.live.start()
 
     def stop(*_):
         syncer.stop_event.set()
+        if syncer.live:
+            syncer.live.stop_event.set()
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, stop)

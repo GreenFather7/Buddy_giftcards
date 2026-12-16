@@ -122,7 +122,7 @@
     trail: [{ preset: '30d' }], filter: null,
     metric: 'rub', grain: 'auto', view: 'chart', by: 'product', bsort: 'rub',
     tab: 'buyers', sort: 'rub', dir: 'desc', q: '', rows: [], total: 0,
-    ov: null, bd: null, seq: 0, feedIds: null, away: true, hold: false, catching: false, mark: null, caught: new Set(), touch: null, sessionOk: false, metaOk: false, pending: null, aiAt: 0, wbAt: 0,
+    ov: null, bd: null, seq: 0, feedIds: null, away: true, hold: false, catching: false, mark: null, caught: new Set(), touch: null, sessionOk: false, metaOk: false, pending: null, aiAt: 0, wbAt: 0, projAt: 0, aiOn: false, projOn: false,
     tilePrev: {}, tilesKey: null, chartKey: null, breakKey: null,
   };
 
@@ -408,10 +408,12 @@
   const Logos = window.BuddyLogos;                           // логотипы товаров — в logos.js
   const AI = window.BuddyAI;                                 // раздел smartAIbot — в ai.js
   const Winback = window.BuddyWinback;                       // раздел «Возвраты» — в winback.js
+  const Projects = window.BuddyProjects;                     // вкладка «Проекты»: smartAIbot и BuddyVPN — в projects.js
   const Sound = window.BuddySound;                           // звон монет и щелчки счётчика — в sound.js
   const Partners = window.BuddyPartners;                     // вход партнёров по ссылке — в partners.js
   const People = window.BuddyPeople;                         // аватарка, имя и чат покупателя — в people.js
   const AI_EVERY_MS = 60000;                                 // отчёт smartAIbot сервер обновляет раз в 5 минут
+  const PROJ_EVERY_MS = 20000;                               // оплаты проектов сервер получает сразу, сводки — раз в 2 минуты
   const WB_EVERY_MS = 5 * 60000;                             // возвраты: выбор раз в день, итоги — с новыми оплатами
   const HEAT_SECONDS = 60;                                   // сколько остывает свежая строка (как --heat-time в style.css)
   const HEAT_HOT_SECONDS = 20;                               // первые секунды строка горит в полную силу
@@ -1226,6 +1228,7 @@
         const live = await get('live');
         applyLive(live);
         if (Date.now() - S.aiAt > AI_EVERY_MS) loadAI();
+        if (Date.now() - S.projAt > PROJ_EVERY_MS) loadProjects();
         if (live.sync.ready && Date.now() - S.wbAt > WB_EVERY_MS) loadWinback();
         if (!live.sync.ready) wait = 3000;
       }
@@ -1243,9 +1246,26 @@
     try {
       const data = await get('ai');
       AI.show(data);
-      if (!data.enabled && document.body.dataset.view === 'ai') setView('now');
+      S.aiOn = !!data.enabled;
+      projectsTab();
     } catch (err) {
       S.aiAt = 0;                                              // попробуем со следующим обновлением
+    }
+  }
+
+  // Вкладка «Проекты» видна, если есть хоть что-то: активность smartAIbot или оплаты проектов.
+  function projectsTab() {
+    const on = S.aiOn || S.projOn;
+    $('tabbar').querySelector('[data-view="ai"]').hidden = !on;
+    if (!on && document.body.dataset.view === 'ai') setView('now');
+  }
+  async function loadProjects() {
+    S.projAt = Date.now();
+    try {
+      S.projOn = Projects.show(await get('projects'));
+      projectsTab();
+    } catch (err) {
+      S.projAt = 0;
     }
   }
 
@@ -1422,7 +1442,8 @@
     restore: () => { if (S.live && !document.hidden) renderHero(S.live); },   // в фоне счётчик не трогаем: вернутся — дорастёт на глазах
   });
   Winback.mount({ card: $('wbCard'), asOf: $('wbAsOf'), note: $('wbNote'), total: $('wbTotal'), groups: $('wbGroups') });
-  AI.mount({ card: $('aiCard'), tab: $('tabbar').querySelector('[data-view="ai"]'), asOf: $('aiAsOf'), warn: $('aiWarn'),
+  Projects.mount({ box: $('projects') });
+  AI.mount({ card: $('aiCard'), tab: null, asOf: $('aiAsOf'), warn: $('aiWarn'),
     tiles: $('aiTiles'), legend: $('aiLegend'), quiet: $('aiQuiet') });
   // Долистали ленту почти до конца — подгружаем следующие оплаты за сегодня.
   if ('IntersectionObserver' in window) {

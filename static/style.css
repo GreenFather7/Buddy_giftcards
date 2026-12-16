@@ -322,6 +322,55 @@ button { cursor: pointer; }
 .ai-steps p { margin-top: 8px; }
 
 /* ── Возвраты: группы, текст сообщения и итог «вернула / купили бы и так / вхолостую» ── */
+/* ── Проекты: smartAIbot и BuddyVPN — сумма дня, плитки, столбики по дням, база и последние оплаты ── */
+.projects { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.projects[hidden] { display: none; }
+.proj { display: grid; align-content: start; gap: 14px; }
+.proj .card-head { margin-bottom: 0; }
+.proj-asof { margin: 2px 0 0; text-align: right; }
+.proj-warn { margin: 0; padding: 9px 12px; border-radius: 10px; background: var(--warn-bg); color: #fde68a; font-size: 13px; }
+.proj-label { color: var(--text-2); font-size: 13px; font-weight: 600; letter-spacing: .04em; }
+.proj-sum { font-size: clamp(30px, 4.2vw, 44px); font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.proj-vs { margin-top: 4px; font-size: 13px; font-weight: 700; }
+.proj-vs.up { color: var(--good-text); }
+.proj-vs.down { color: var(--bad-text); }
+.proj-vs.flat { color: var(--text-2); }
+.proj-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.proj-tile { min-width: 0; padding: 10px 12px; border-radius: var(--r-row); background: rgba(255, 255, 255, .035); border: 1px solid var(--border); }
+.proj-tile dt { color: var(--text-2); font-size: 12px; font-weight: 600; }
+.proj-tile dd { margin: 0; font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.proj-tile dd.proj-sub { font-size: 11.5px; font-weight: 600; color: var(--text-2); }
+.proj-bars { display: block; width: 100%; height: 46px; }
+.proj-bars rect { fill: var(--series); opacity: .5; }
+.proj-bars rect.today { opacity: 1; fill: var(--amber-hi); }
+.proj-bars rect:hover { opacity: 1; }
+.proj-axis { display: flex; justify-content: space-between; margin-top: 4px; color: var(--text-2); font-size: 11px; }
+.proj-base { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; margin: 0; padding-top: 12px; border-top: 1px solid var(--border); }
+.proj-base div { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; }
+.proj-base dt { color: var(--text-2); }
+.proj-base dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.proj h3 { margin: 4px 0 -6px; }
+.proj-last { list-style: none; margin: 0; padding: 0; display: grid; }
+.proj-last li { display: grid; gap: 2px; padding: 9px 0; border-bottom: 1px solid var(--border); min-width: 0; }
+.proj-last li:last-child { border-bottom: 0; }
+.proj-last-main { display: flex; justify-content: space-between; gap: 12px; font-weight: 650; }
+.proj-last-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj-last-sum { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.proj-last-sub { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--text-2); font-size: 12.5px; min-width: 0; }
+.proj-last-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; }
+.proj-first { color: var(--good-text); font-weight: 700; }
+.proj-last li.refunded .proj-last-sum { text-decoration: line-through; color: var(--text-2); }
+.proj-last li.refunded .proj-nth { color: var(--bad-text); font-weight: 700; }
+.proj-empty { color: var(--text-2); font-size: 13px; }
+.proj-note { margin: 0; font-size: 12px; }
+@media (max-width: 1080px) { .projects { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  .projects { gap: 12px; }
+  .proj-asof { text-align: left; }
+  .proj-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .proj-base { grid-template-columns: minmax(0, 1fr); }
+}
+
 .wb { --wb-extra: var(--good); --wb-anyway: rgba(255, 255, 255, .34); --wb-idle: rgba(255, 255, 255, .1); }
 .wb-asof { margin: 2px 0 0; text-align: right; }
 .wb-note { margin: 0 0 14px; padding: 10px 12px; border-radius: 10px; background: var(--warn-bg); color: #fde68a; font-size: 13.5px; }

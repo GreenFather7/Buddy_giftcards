@@ -259,6 +259,18 @@ cmd_green_key() {
   say "Раздел smartAIbot появится на странице в течение минуты."
 }
 
+cmd_live_key() {
+  need_root
+  [ -e "$MARK" ] || fail "сначала установите: bash install.sh"
+  local key
+  say "Ключ живых данных smartAIbot и BuddyVPN. Вставьте его один раз и сразу нажмите Enter (на экране он не появится)."
+  read -rsp "Ключ: " key; echo
+  case "$key" in ""|*[[:space:]]*) fail "ключ пустой или с пробелами — ничего не изменено";; esac
+  set_env GREEN_LIVE_KEY "$key"
+  start_service
+  say "Вкладка «Проекты» появится на странице в течение минуты."
+}
+
 cmd_status() {
   systemctl --no-pager --lines=15 status "$APP" || true
   say "Порт: $(env_get DASH_PORT)"
@@ -283,7 +295,8 @@ case "${1:-install}" in
   install) cmd_install ;;
   secrets) cmd_secrets ;;
   green-key) cmd_green_key ;;
+  live-key) cmd_live_key ;;
   status)  cmd_status ;;
   remove)  cmd_remove ;;
-  *) fail "неизвестная команда: $1 (install, secrets, green-key, status, remove)" ;;
+  *) fail "неизвестная команда: $1 (install, secrets, green-key, live-key, status, remove)" ;;
 esac

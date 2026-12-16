@@ -18,7 +18,7 @@ import typing
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import green, queries, winback
+from . import green, live as live_data, queries, winback
 from .partners import INVITE_DAYS, Partners
 
 log = logging.getLogger("web")
@@ -211,13 +211,14 @@ def make_handler(config, store, syncer):
     throttle = Throttle()
     static_root = os.path.realpath(config.static_dir)
     people = getattr(syncer, "people", None)       # ники, имена и аватарки покупателей (None — выключено)
+    live = getattr(syncer, "live", None)           # проекты smartAIbot и BuddyVPN (None — ключа нет)
 
     def named(rows):
         return people.attach(rows) if people else rows
 
     def data_version():
         """Ответы пересчитываются и при новых оплатах, и когда узнали новых людей."""
-        return (store.version, people.version if people else 0)
+        return (store.version, people.version if people else 0, live.version if live else 0)
 
     def sync_state():
         st = syncer.status
@@ -245,6 +246,16 @@ def make_handler(config, store, syncer):
         return {"enabled": True, "state": state["state"], "error": state["error"], "report": saved.get("report"),
                 "age": None if not fetched else round(time.time() - fetched), "history": past}
 
+    def projects_state():
+        """Вкладка «Проекты»: оплаты и сводки smartAIbot и BuddyVPN. Без ключа — выключено."""
+        if live is None:
+            return {"enabled": False}
+        con = store.reader()
+        try:
+            return {"enabled": True, "projects": [live_data.report(con, p, live.status[p]) for p in live_data.PRODUCTS]}
+        finally:
+            con.close()
+
     def period(q):
         a = queries.fmt_ts(queries.parse_ts(q["from"]))
         b = queries.fmt_ts(queries.parse_ts(q["to"]))
@@ -258,6 +269,8 @@ def make_handler(config, store, syncer):
             return {"labels": LABELS, "gifts": store.gifts}
         if path == "/api/ai":
             return ai_state()
+        if path == "/api/projects":
+            return projects_state()
         if path == "/api/live":
             out = {"sync": sync_state()}
             if store.ready:
@@ -592,7 +605,8 @@ def make_handler(config, store, syncer):
                 key = path + "?" + urllib.parse.urlencode(sorted(q.items()))
                 # Живой экран и повтор дня зависят от текущей минуты; у пропущенных оплат отметка у каждого
                 # устройства своя — такие ответы не копим, чтобы не вытеснять из памяти остальные.
-                ttl = 4 if path in ("/api/live", "/api/replay") else 0 if path in ("/api/missed", "/api/ai") else 300
+                ttl = 4 if path in ("/api/live", "/api/replay") else 0 if path in ("/api/missed", "/api/ai") \
+                    else 10 if path == "/api/projects" else 300
                 version = cache_version(path, q, data_version())
                 body = cache.get(key, version, ttl) if ttl else None
                 if body is None:
