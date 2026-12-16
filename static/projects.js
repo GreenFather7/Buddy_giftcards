@@ -170,25 +170,107 @@
     return node;
   }
 
+  // ---------- Buddy Pay: PRO в музыкальных ботах ----------
+  const PROJECT_NAMES = { stars: 'Звёзды', gpt: 'GPT', steam: 'Steam' };
+  const PAY_STALE_S = 20 * 60;
+
+  /** Сводка Buddy Pay: сегодня по его часам, звёзды по дням (считает сервер), итоги за 30 дней. */
+  function paySummary(pb) {
+    const st = pb.stats || {};
+    const days = Array.isArray(st.by_day) ? st.by_day : [];
+    const today = days[days.length - 1] || {};
+    const yest = days[days.length - 2] || {};
+    const stars = pb.stars_by_day || {};
+    const sToday = stars[today.day] || { payments: 0, stars: 0 };
+    const sYest = stars[yest.day] || { payments: 0, stars: 0 };
+    const got = st.pro_granted || {}, lost = st.pro_removed || {}, made = st.bots_created || {}, clicks = st.start_clicks || {};
+    const forBot = got.for_bot || {}, paid = got.stars || {}, deleted = lost.bot_deleted || {};
+    const base = [
+      ['PRO за ботов выдано', forBot.grants != null ? int(forBot.grants) + ' · ' + int(forBot.people) + ' чел.' : null],
+      ['Снято — бот удалён', deleted.grants != null ? int(deleted.grants)
+        + (deleted.avg_hours_after_grant != null ? ' · в среднем через ' + int(deleted.avg_hours_after_grant) + ' ч' : '') : null],
+      ['Оплат звёздами', paid.payments != null ? int(paid.payments) + ' на ' + money(paid.stars, 'XTR') : null],
+      ['Ботов живо сейчас', made.by_status_now && made.by_status_now.active != null ? int(made.by_status_now.active)
+        + ' из ' + int(made.bots) : null],
+      ['Переходов', clicks.clicks != null ? int(clicks.clicks) + ' · создали бота за сутки ' + int(clicks.people_created_bot_within_24h) : null],
+    ].filter(([, v]) => v != null);
+    return {
+      sum: money(sToday.stars, 'XTR'),
+      vs: 'оплат ' + int(sToday.payments) + ' · вчера за весь день ' + money(sYest.stars, 'XTR'),
+      tiles: [
+        ['Ботов создано', today.bots_created, 'вчера ' + int(yest.bots_created)],
+        ['PRO за бота', today.bot_pro_granted, 'снято ' + int(today.bot_pro_revoked)],
+        ['Переходов', today.start_clicks, 'вчера ' + int(yest.start_clicks)],
+        ['С PRO за бота', st.people_with_active_bot_pro_now, 'человек сейчас'],
+      ],
+      base,
+      bars: days.slice(-BARS).map((d) => ({ day: d.day, value: (stars[d.day] || {}).stars || 0, payments: (stars[d.day] || {}).payments || 0 })),
+      projects: (Array.isArray(made.by_project) ? made.by_project : []).map((r) => [PROJECT_NAMES[r.project] || 'Без проекта',
+        int(r.bots) + (r.deleted_by_now ? ' · удалено ' + int(r.deleted_by_now) : '')]),
+      sources: (Array.isArray(made.by_source) ? made.by_source : []).slice(0, 5).map((r) => [r.source || 'без метки', int(r.bots)]),
+      clock: typeof st.server_time === 'string' ? st.server_time.slice(11, 16) : '',
+    };
+  }
+
+  function rows(cls, list) {
+    const box = el('dl', cls);
+    for (const [label, value] of list) {
+      const row = el('div');
+      row.append(el('dt', null, label), el('dd', null, value));
+      box.append(row);
+    }
+    return box;
+  }
+
+  function payCard(pb) {
+    const s = paySummary(pb);
+    const node = el('article', 'card proj');
+    const head = el('div', 'card-head wrap');
+    const titles = el('div');
+    titles.append(el('div', 'eyebrow', 'Проект'), el('h2', null, pb.name || 'Buddy Pay'));
+    head.append(titles, el('p', 'muted proj-asof', s.clock ? 'Данные на ' + s.clock + ' по часам бота' : 'Подключаюсь…'));
+    node.append(head);
+    if (pb.error || (pb.age != null && pb.age > PAY_STALE_S)) {
+      node.append(el('p', 'proj-warn', pb.error ? 'Нет свежих данных: ' + pb.error : 'Сводка давно не обновлялась'));
+    }
+    if (!pb.stats) return node;
+    const hero = el('div', 'proj-hero');
+    hero.append(el('div', 'proj-label', 'Сегодня · PRO за звёзды'), el('div', 'proj-sum', s.sum), el('div', 'proj-vs flat', s.vs));
+    const tiles = el('dl', 'proj-tiles');
+    for (const [label, value, sub] of s.tiles) {
+      const t = el('div', 'proj-tile');
+      t.append(el('dt', null, label), el('dd', null, value == null ? '—' : int(value)), el('dd', 'proj-sub', sub));
+      tiles.append(t);
+    }
+    node.append(hero, tiles, chart(s.bars, 'XTR'), el('h3', null, 'За 30 дней'), rows('proj-base wide', s.base));
+    if (s.projects.length) node.append(el('h3', null, 'Боты по проектам'), rows('proj-base', s.projects));
+    if (s.sources.length) node.append(el('h3', null, 'Откуда создают ботов'), rows('proj-base', s.sources));
+    node.append(el('p', 'muted proj-note', 'PRO включается во всех музыкальных ботах: за созданного бота (31 день) или за звёзды. '
+      + 'Звёзды по дням — без админов и возвратов.'));
+    return node;
+  }
+
   // ---------- раздел на странице ----------
   let ui = null, shown = '';
 
   /** @param {{box: HTMLElement}} nodes */
   function mount(nodes) { ui = nodes; }
 
-  /** Ответ api/projects: {enabled, projects: [...]}. Возвращает, включён ли раздел. */
+  /** Ответ api/projects: {enabled, projects: [...], paybot}. Возвращает, включён ли раздел. */
   function show(data) {
     if (!ui) return false;
-    const on = !!(data && data.enabled && Array.isArray(data.projects));
+    const list = data && data.enabled && Array.isArray(data.projects) ? data.projects : [];
+    const pay = data && data.enabled ? data.paybot : null;
+    const on = list.length > 0 || !!pay;
     ui.box.hidden = !on;
     if (!on) return false;
     const now = new Date();
-    const key = JSON.stringify(data.projects) + Math.floor(now.getTime() / 60000);   // раз в минуту — «вчера/сегодня» у времени
+    const key = JSON.stringify([list, pay]) + Math.floor(now.getTime() / 60000);   // раз в минуту — «вчера/сегодня» у времени
     if (key === shown) return true;
-    ui.box.replaceChildren(...data.projects.map((p) => card(p, now)));
+    ui.box.replaceChildren(...list.map((p) => card(p, now)), ...(pay ? [payCard(pay)] : []));
     shown = key;
     return true;
   }
 
-  window.BuddyProjects = { mount, show, summary, amountsText, when, change };
+  window.BuddyProjects = { mount, show, summary, paySummary, amountsText, when, change };
 })();

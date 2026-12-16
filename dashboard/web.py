@@ -212,13 +212,14 @@ def make_handler(config, store, syncer):
     static_root = os.path.realpath(config.static_dir)
     people = getattr(syncer, "people", None)       # ники, имена и аватарки покупателей (None — выключено)
     live = getattr(syncer, "live", None)           # проекты smartAIbot и BuddyVPN (None — ключа нет)
+    pay = getattr(syncer, "pay", None)             # Buddy Pay (None — ключа нет)
 
     def named(rows):
         return people.attach(rows) if people else rows
 
     def data_version():
         """Ответы пересчитываются и при новых оплатах, и когда узнали новых людей."""
-        return (store.version, people.version if people else 0, live.version if live else 0)
+        return (store.version, people.version if people else 0, live.version if live else 0, pay.version if pay else 0)
 
     def sync_state():
         st = syncer.status
@@ -247,14 +248,17 @@ def make_handler(config, store, syncer):
                 "age": None if not fetched else round(time.time() - fetched), "history": past}
 
     def projects_state():
-        """Вкладка «Проекты»: оплаты и сводки smartAIbot и BuddyVPN. Без ключа — выключено."""
-        if live is None:
+        """Вкладка «Проекты»: оплаты и сводки smartAIbot и BuddyVPN, сводка Buddy Pay. Без ключей — выключено."""
+        if live is None and pay is None:
             return {"enabled": False}
-        con = store.reader()
-        try:
-            return {"enabled": True, "projects": [live_data.report(con, p, live.status[p]) for p in live_data.PRODUCTS]}
-        finally:
-            con.close()
+        out = {"enabled": True, "projects": [], "paybot": pay.state() if pay else None}
+        if live is not None:
+            con = store.reader()
+            try:
+                out["projects"] = [live_data.report(con, p, live.status[p]) for p in live_data.PRODUCTS]
+            finally:
+                con.close()
+        return out
 
     def period(q):
         a = queries.fmt_ts(queries.parse_ts(q["from"]))

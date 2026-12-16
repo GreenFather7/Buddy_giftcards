@@ -52,3 +52,27 @@ test('сводка VPN: база и истекающие платные', () => 
     ['Пробных сейчас', 210], ['Платных истекает за неделю', 134]]);
   assert.equal(s.tiles[3][1], 28);
 });
+
+test('Buddy Pay: сегодня по его часам, звёзды из подсчёта сервера, итоги за 30 дней', () => {
+  const s = load().paySummary({
+    name: 'Buddy Pay',
+    stats: {
+      server_time: '2026-12-16 12:35:04', people_with_active_bot_pro_now: 462,
+      by_day: [{ day: '2026-12-15', bots_created: 137, bot_pro_granted: 123, bot_pro_revoked: 73, start_clicks: 3202 },
+        { day: '2026-12-16', bots_created: 47, bot_pro_granted: 40, bot_pro_revoked: 34, start_clicks: 1023 }],
+      pro_granted: { for_bot: { grants: 842, people: 806 }, stars: { payments: 300, stars: 44400 } },
+      pro_removed: { bot_deleted: { grants: 380, avg_hours_after_grant: 24.3 } },
+      bots_created: { bots: 902, by_status_now: { active: 343 }, by_project: [{ project: 'gpt', bots: 162, deleted_by_now: 3 }],
+        by_source: [{ source: 'Buddy_musicbot_subscribe', bots: 194 }] },
+      start_clicks: { clicks: 18563, people_created_bot_within_24h: 682 },
+    },
+    stars_by_day: { '2026-12-16': { payments: 5, stars: 900 }, '2026-12-15': { payments: 6, stars: 1100 } },
+  });
+  assert.equal(plain(s.sum), '900 ⭐');
+  assert.equal(plain(s.vs), 'оплат 5 · вчера за весь день 1 100 ⭐');
+  assert.deepEqual(JSON.parse(JSON.stringify(s.tiles.map((t) => t[1]))), [47, 40, 1023, 462]);
+  assert.equal(plain(s.base[2][1]), '300 на 44 400 ⭐');
+  assert.deepEqual(JSON.parse(JSON.stringify(s.projects)), [['GPT', '162 · удалено 3']]);
+  assert.equal(s.clock, '12:35');
+  assert.equal(s.bars[1].value, 900);
+});

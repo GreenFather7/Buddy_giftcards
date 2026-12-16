@@ -349,7 +349,10 @@ button { cursor: pointer; }
 .proj-base div { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; }
 .proj-base dt { color: var(--text-2); }
 .proj-base dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
-.proj h3 { margin: 4px 0 -6px; }
+.proj-base.wide { grid-template-columns: minmax(0, 1fr); max-width: 620px; }
+.proj-base dd { text-align: right; }
+.proj h3 + .proj-base { border-top: 0; padding-top: 6px; }
+.card.proj > h3 { margin: 4px 0 -8px; }
 .proj-last { list-style: none; margin: 0; padding: 0; display: grid; }
 .proj-last li { display: grid; gap: 2px; padding: 9px 0; border-bottom: 1px solid var(--border); min-width: 0; }
 .proj-last li:last-child { border-bottom: 0; }
@@ -364,6 +367,7 @@ button { cursor: pointer; }
 .proj-empty { color: var(--text-2); font-size: 13px; }
 .proj-note { margin: 0; font-size: 12px; }
 @media (max-width: 1080px) { .projects { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 1081px) { .projects > .proj:last-child:nth-child(odd) { grid-column: 1 / -1; } }   /* третья карточка — во всю ширину */
 @media (max-width: 640px) {
   .projects { gap: 12px; }
   .proj-asof { text-align: left; }

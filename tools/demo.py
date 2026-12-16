@@ -21,6 +21,7 @@ sys.path.insert(0, ROOT)
 
 from dashboard import green, web, winback  # noqa: E402
 from dashboard.live import Live  # noqa: E402
+from dashboard.paybot import PayBot  # noqa: E402
 from dashboard.people import People  # noqa: E402
 from dashboard.queries import ORDER_PREFIX  # noqa: E402
 from dashboard.store import FEEDS, Store  # noqa: E402
@@ -407,6 +408,36 @@ def seed_live(syncer, store, rnd, days=30):
         syncer.live.status[product] = {"state": "live", "error": None, "as_of": now.strftime("%Y-%m-%dT%H:%M:%S.000Z")}
 
 
+def seed_pay(syncer, store, rnd, days=30):
+    """Buddy Pay на выдуманных данных: сводка за 30 дней и звёзды по дням (вход не нужен)."""
+    syncer.pay = PayBot(store.db_path, client=None)
+    now = bot_now(store)
+    by_day, stars = [], {}
+    for back in range(days, -1, -1):
+        day = (now - dt.timedelta(days=back)).strftime("%Y-%m-%d")
+        part = 1.0 if back else now.hour / 24
+        made = int(rnd.randint(90, 150) * part)
+        by_day.append({"day": day, "bots_created": made, "bots_deleted": int(made * 0.6), "bot_pro_granted": int(made * 0.9),
+                       "bot_pro_revoked": int(made * 0.55), "stars_payments": 0, "free_pro": 0, "promo_activated": 0,
+                       "start_clicks": int(rnd.randint(2500, 3400) * part)})
+        n = int(rnd.randint(5, 14) * part)
+        stars[day] = {"payments": n, "stars": sum(rnd.choice([100, 100, 100, 500, 900]) for _ in range(n))}
+        by_day[-1]["stars_payments"] = n
+    stats = {"days": days, "server_time": now.strftime("%Y-%m-%d %H:%M:%S"), "people_with_active_bot_pro_now": 462,
+             "pro_granted": {"for_bot": {"grants": 842, "people": 806}, "stars": {"payments": 300, "stars": 44400}},
+             "pro_removed": {"bot_deleted": {"grants": 380, "avg_hours_after_grant": 24.3}},
+             "bots_created": {"bots": 902, "by_status_now": {"active": 343, "waiting": 147, "deleted": 408},
+                              "by_project": [{"project": "stars", "bots": 544, "deleted_by_now": 390},
+                                             {"project": "gpt", "bots": 162, "deleted_by_now": 3},
+                                             {"project": "steam", "bots": 161, "deleted_by_now": 2}],
+                              "by_source": [{"source": "Buddy_musicbot_subscribe", "bots": 194},
+                                            {"source": "Buddy_musicbot_restore_pro", "bots": 192},
+                                            {"source": "search_Buddy_musicbot", "bots": 138}]},
+             "start_clicks": {"clicks": 18563, "people_created_bot_within_24h": 682}, "by_day": by_day}
+    syncer.pay.saved = {"stats": stats, "stars_by_day": stars, "fetched": time.time()}
+    syncer.pay.status = {"state": "live", "error": None}
+
+
 def feed_forever(store, feeder, syncer, every, stop):
     """Новые оплаты приходят по одной-две раз в несколько секунд; имена покупателей — как от настоящих ботов."""
     rnd = feeder.rnd
@@ -431,6 +462,7 @@ def main():
         seed_green_history(store, feeder.rnd)
         seed_winback(store, feeder.rnd)
         seed_live(syncer, store, feeder.rnd)
+        seed_pay(syncer, store, feeder.rnd)
         store.set_green(demo_green(store, feeder.rnd))
         server = web.serve(DemoConfig(args.port), store, syncer)
         threading.Thread(target=feed_forever, args=(store, feeder, syncer, args.every, stop), daemon=True).start()

@@ -8,6 +8,7 @@ from .client import ApiClient
 from .config import Config
 from .green import GreenClient
 from .live import Live, LiveClient
+from .paybot import PayBot, PayClient
 from .people import People
 from .store import Store
 from .sync import Syncer
@@ -30,15 +31,20 @@ def main():
                     people=People(config.db_path))
     # Проекты smartAIbot и BuddyVPN: свои потоки, свой ключ; сбой входа не мешает оплатам ботов
     syncer.live = Live(config.db_path, LiveClient(config.live_url, config.live_key)) if config.live_key else None
+    syncer.pay = PayBot(config.db_path, PayClient(config.pay_url, config.pay_key)) if config.pay_key else None
     server = serve(config, store, syncer)
     syncer.start()
     if syncer.live:
         syncer.live.start()
+    if syncer.pay:
+        syncer.pay.start()
 
     def stop(*_):
         syncer.stop_event.set()
         if syncer.live:
             syncer.live.stop_event.set()
+        if syncer.pay:
+            syncer.pay.stop_event.set()
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, stop)
