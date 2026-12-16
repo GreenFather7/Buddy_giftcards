@@ -271,6 +271,18 @@ cmd_live_key() {
   say "Вкладка «Проекты» появится на странице в течение минуты."
 }
 
+cmd_pay_key() {
+  need_root
+  [ -e "$MARK" ] || fail "сначала установите: bash install.sh"
+  local key
+  say "Ключ API бота Buddy Pay. Вставьте его один раз и сразу нажмите Enter (на экране он не появится)."
+  read -rsp "Ключ: " key || [ -n "$key" ]; echo
+  case "$key" in ""|*[[:space:]]*) fail "ключ пустой или с пробелами — ничего не изменено";; esac
+  set_env BUDDY_PAY_KEY "$key"
+  start_service
+  say "Ключ сохранён. Данные Buddy Pay появятся на странице, когда раздел будет готов."
+}
+
 cmd_status() {
   systemctl --no-pager --lines=15 status "$APP" || true
   say "Порт: $(env_get DASH_PORT)"
@@ -296,7 +308,8 @@ case "${1:-install}" in
   secrets) cmd_secrets ;;
   green-key) cmd_green_key ;;
   live-key) cmd_live_key ;;
+  pay-key) cmd_pay_key ;;
   status)  cmd_status ;;
   remove)  cmd_remove ;;
-  *) fail "неизвестная команда: $1 (install, secrets, green-key, live-key, status, remove)" ;;
+  *) fail "неизвестная команда: $1 (install, secrets, green-key, live-key, pay-key, status, remove)" ;;
 esac
