@@ -251,11 +251,22 @@
   }
 
   // ---------- главный экран: кометы проектов и строка под глобусом ----------
+  // На главном экране всё в рублях: звёзды Telegram (и «звёзды» VPN) — по курсу, который присылает сервер
+  // (закупочная цена звезды в боте за 30 дней).
   const TAGS = { ai: 'GPT', vpn: 'VPN' };
+  const STAR_CURRENCIES = ['XTR', 'VPN_UNITS'];
+  const STAR_RUB_DEFAULT = 1.3;
   const SEEN_MAX = 200;
 
-  /** Подпись кометы: «+299 ₽ · GPT», у VPN — «+100 ⭐ · VPN». */
-  const cometText = (row) => '+' + money(row.amount, row.currency) + ' · ' + (TAGS[row.product] || row.product);
+  /** Сумма в рублях: {'RUB': 1450, 'XTR': 90}, курс 1.31 → 1567.9. Незнакомые валюты не считаем. */
+  const inRub = (amounts, rate) => Object.entries(amounts || {})
+    .reduce((sum, [cur, v]) => sum + (cur === 'RUB' ? v : STAR_CURRENCIES.includes(cur) ? v * rate : 0), 0);
+  const rateOf = (pulse) => (pulse && pulse.star_rub > 0 ? pulse.star_rub : STAR_RUB_DEFAULT);
+  const rubText = (value) => int(value) + ' ₽';
+
+  /** Подпись кометы в рублях: «+299 ₽ · GPT», оплата VPN звёздами — «+131 ₽ · VPN». */
+  const cometText = (row, rate) => '+' + rubText(inRub({ [row.currency]: row.amount }, rate || STAR_RUB_DEFAULT))
+    + ' · ' + (TAGS[row.product] || row.product);
 
   /** Какие оплаты проектов ещё не прилетали. seen — уже показанные (null: страницу только открыли —
    *  тогда всё, что есть, считаем показанным, без комет). Порядок — от ранней к поздней, как в ленте.
@@ -263,25 +274,27 @@
    *  @returns {{seen: Set<string>, fresh: Array<{kind: string, text: string}>}} */
   function arrivals(seen, pulse) {
     const feed = (pulse && Array.isArray(pulse.feed) ? pulse.feed : []).filter((r) => TAGS[r.product] && r.amount > 0);
-    const key = (r) => r.product + ':' + r.id;
-    const fresh = seen ? feed.filter((r) => !seen.has(key(r))).reverse().map((r) => ({ kind: r.product, text: cometText(r) })) : [];
+    const key = (r) => r.product + ':' + r.id, rate = rateOf(pulse);
+    const fresh = seen ? feed.filter((r) => !seen.has(key(r))).reverse().map((r) => ({ kind: r.product, text: cometText(r, rate) })) : [];
     return { seen: new Set([...(seen || []), ...feed.map(key)].slice(-SEEN_MAX)), fresh };
   }
 
-  /** Строка под глобусом: цвет кометы и сумма проекта за сегодня. @returns {Array<{kind: string, name: string, sum: string}>} */
-  function legend(pulse) {
-    const today = (pulse && pulse.today) || {};
-    return [{ kind: 'stars', name: 'Звёзды', sum: '' }].concat(Object.keys(TAGS).filter((p) => today[p])
-      .map((p) => ({ kind: p, name: TAGS[p], sum: amountsText(today[p], MAIN[p]) })));
+  /** Строка под глобусом: чьи кометы каким цветом и сколько каждый собрал сегодня, в рублях.
+   *  Оранжевые — магазин (звёзды, Gram, Steam, карты): это тот же большой счётчик вверху.
+   *  @param {number} shopRub выручка магазина за сегодня @returns {Array<{kind: string, name: string, sum: string}>} */
+  function legend(pulse, shopRub) {
+    const today = (pulse && pulse.today) || {}, rate = rateOf(pulse);
+    return [{ kind: 'stars', name: 'Магазин', sum: shopRub == null ? '' : rubText(shopRub) }].concat(Object.keys(TAGS)
+      .filter((p) => today[p]).map((p) => ({ kind: p, name: TAGS[p], sum: rubText(inRub(today[p], rate)) })));
   }
 
   let ui = null, shown = '', shownLegend = '';
 
   /** Строка под глобусом; без проектов (нет ключа) — скрыта. */
-  function showLegend(pulse) {
+  function showLegend(pulse, shopRub) {
     const node = ui && ui.legend;
     if (!node) return;
-    const items = pulse ? legend(pulse) : [];
+    const items = pulse ? legend(pulse, shopRub) : [];
     const key = JSON.stringify(items);
     if (key === shownLegend) return;
     node.hidden = items.length < 2;
@@ -315,5 +328,5 @@
     return true;
   }
 
-  window.BuddyProjects = { mount, show, showLegend, summary, paySummary, amountsText, when, change, arrivals, legend, cometText };
+  window.BuddyProjects = { mount, show, showLegend, summary, paySummary, amountsText, when, change, arrivals, legend, cometText, inRub };
 })();

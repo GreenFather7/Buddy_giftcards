@@ -11,7 +11,8 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from dashboard import live  # noqa: E402
+from dashboard import live, queries  # noqa: E402
+from dashboard.store import Store  # noqa: E402
 
 
 def pay(pid, paid_at, day, amount="67", currency="RUB", refunded=False, no=2, tg="111", **more):
@@ -103,6 +104,31 @@ class StoreTest(unittest.TestCase):
         self.assertEqual([(r["product"], r["id"]) for r in got["feed"]], [("vpn", "1"), ("ai", "1")])
         self.assertEqual(set(got["feed"][0]), {"product", "id", "paid_at", "amount", "currency"})
         self.assertEqual(got["today"], {"ai": {"RUB": 299.0, "XTR": 90.0}, "vpn": {"VPN_UNITS": 100.0}})
+
+
+class StarRateTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.store = Store(os.path.join(self.dir.name, "t.db"))
+        self.db = self.store.db
+
+    def tearDown(self):
+        self.db.close()
+        self.dir.cleanup()
+
+    def buy(self, oid, ts, product, rub, profit, qty, state=1):
+        self.db.execute("INSERT INTO orders(kind,id,user_id,ts,seen,product,channel,method,label,rub,profit,qty,title,state,self,bot) "
+                        "VALUES(0,?,1,?,?,?,'bot','SBP','',?,?,?,'',?,1,'stars')", (oid, ts, ts, product, rub, profit, qty, state))
+
+    def test_star_costs_what_we_pay_for_it_over_last_month(self):
+        now = "2026-12-16 12:00:00"
+        self.assertEqual(queries.star_rub(self.db, now), queries.STAR_RATE_DEFAULT)      # продаж звёзд нет
+        self.buy(1, "2026-12-10 10:00:00", "stars", 1570, 260, 1000)     # закупка 1 310 ₽ за 1 000 звёзд
+        self.buy(2, "2026-12-12 10:00:00", "stars", 157, 27, 100)        # 130 ₽ за 100
+        self.buy(3, "2026-10-01 10:00:00", "stars", 5000, 0, 1000)       # давно — не в счёт
+        self.buy(4, "2026-12-12 11:00:00", "premium", 2000, 100, 3)      # не звёзды
+        self.buy(5, "2026-12-12 12:00:00", "stars", 999, 0, 100, state=0)   # не оплачено
+        self.assertEqual(queries.star_rub(self.db, now), round(1440 / 1100, 3))
 
 
 if __name__ == "__main__":

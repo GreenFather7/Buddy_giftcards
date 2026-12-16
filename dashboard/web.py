@@ -282,7 +282,7 @@ def make_handler(config, store, syncer):
                 try:
                     out.update(queries.live(with_con, store.now()))
                     if live is not None:                 # оплаты smartAIbot и VPN — своими кометами на том же глобусе
-                        out["projects"] = live_data.pulse(with_con)
+                        out["projects"] = dict(live_data.pulse(with_con), star_rub=queries.star_rub(with_con, store.now()))
                 finally:
                     with_con.close()
                 out["feed"] = named(out["feed"])

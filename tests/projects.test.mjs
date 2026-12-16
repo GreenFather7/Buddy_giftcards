@@ -82,16 +82,18 @@ test('кометы проектов: при открытии — без коме
   const row = (product, id, amount, currency) => ({ product, id, paid_at: '2026-12-16 08:5' + id + ':00', amount, currency });
   const first = P.arrivals(null, { feed: [row('ai', '1', 299, 'RUB')] });
   assert.equal(first.fresh.length, 0);
-  const next = P.arrivals(first.seen, { feed: [row('vpn', '1', 100, 'VPN_UNITS'), row('ai', '2', 90, 'XTR'), row('ai', '1', 299, 'RUB')] });
+  const next = P.arrivals(first.seen, { star_rub: 1.31, feed: [row('vpn', '1', 100, 'VPN_UNITS'), row('ai', '2', 90, 'XTR'), row('ai', '1', 299, 'RUB')] });
   assert.equal(JSON.stringify(next.fresh.map((a) => [a.kind, plain(a.text)])),
-    JSON.stringify([['ai', '+90 ⭐ · GPT'], ['vpn', '+100 ⭐ · VPN']]));
+    JSON.stringify([['ai', '+118 ₽ · GPT'], ['vpn', '+131 ₽ · VPN']]));
   assert.equal(P.arrivals(next.seen, { feed: [row('vpn', '1', 100, 'VPN_UNITS')] }).fresh.length, 0);
   assert.equal(P.arrivals(next.seen, null).fresh.length, 0);
 });
 
-test('строка под глобусом: звёзды и суммы проектов за сегодня', () => {
+test('строка под глобусом: магазин и проекты за сегодня — всё в рублях, звёзды по курсу', () => {
   const P = load();
-  const items = P.legend({ today: { ai: { RUB: 639, XTR: 90 }, vpn: {} } });
+  const items = P.legend({ star_rub: 1.31, today: { ai: { RUB: 1450, XTR: 90 }, vpn: { VPN_UNITS: 270 }, x: {} } }, 359413);
   assert.equal(JSON.stringify(items.map((it) => [it.kind, it.name, plain(it.sum)])),
-    JSON.stringify([['stars', 'Звёзды', ''], ['ai', 'GPT', '639 ₽ + 90 ⭐'], ['vpn', 'VPN', '0 ⭐']]));
+    JSON.stringify([['stars', 'Магазин', '359 413 ₽'], ['ai', 'GPT', '1 568 ₽'], ['vpn', 'VPN', '354 ₽']]));
+  assert.equal(Math.round(P.inRub({ RUB: 10, XTR: 100, USD: 5 }, 1.3)), 140);   // незнакомая валюта не в счёт
+  assert.equal(plain(P.legend({ today: { ai: { XTR: 10 } } }, null)[1].sum), '13 ₽');  // курса нет — 1,3 ₽
 });

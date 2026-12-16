@@ -627,10 +627,10 @@
     S.feedIds = new Set(feed.map((o) => o.id));
   }
 
-  // Оплаты smartAIbot и VPN — на тот же глобус, своим цветом; под глобусом — их суммы за сегодня.
-  // Большой счётчик и праздник круглых сумм — только бот звёзд: у проектов часть оплат в звёздах Telegram.
-  function projectComets(pulse) {
-    Projects.showLegend(pulse);
+  // Оплаты smartAIbot и VPN — на тот же глобус, своим цветом; под глобусом — суммы за сегодня в рублях
+  // (звёзды проектов — по закупочной цене звезды). Большой счётчик и праздник круглых сумм — только магазин.
+  function projectComets(pulse, shopRub) {
+    Projects.showLegend(pulse, shopRub);
     if (!pulse) return;
     const got = Projects.arrivals(S.projSeen, pulse);
     S.projSeen = got.seen;
@@ -1211,7 +1211,7 @@
     else if (back) S.hold = false;
     renderHero(live);
     renderFeed(live.feed, back);
-    projectComets(live.projects);
+    projectComets(live.projects, live.today.rub);
     if (unseen) catchUp(live, mark);
     else if (!document.hidden && !S.catching) saveMark(live.feed);   // пока летят пропущенные, отметку двигает только endCatchUp
     if (sync.error) setSync('err', sync.error);

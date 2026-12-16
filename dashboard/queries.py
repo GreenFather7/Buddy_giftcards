@@ -564,6 +564,22 @@ def missed(con, now, since):
             "orders": [[order_id(kind, oid), round(rub or 0), int(ts[:10] == today)] for kind, oid, rub, ts in rows]}
 
 
+STAR_RATE_DAYS = 30
+STAR_RATE_DEFAULT = 1.3   # ₽ за звезду, пока в боте нет продаж звёзд с известной закупкой
+
+
+def star_rub(con, now):
+    """Сколько рублей стоит одна звезда: закупочная цена звёзд в боте (сумма минус прибыль) за 30 дней.
+
+    По ней звёзды, которыми платят в smartAIbot и VPN, пересчитываются в рубли на главном экране.
+    """
+    since = fmt_ts(parse_ts(now) - dt.timedelta(days=STAR_RATE_DAYS))
+    cost, qty = con.execute(
+        "SELECT SUM(rub-profit), SUM(qty) FROM orders WHERE state=1 AND product='stars' AND qty>0 "
+        "AND profit IS NOT NULL AND ts>=?", (since,)).fetchone()
+    return round(cost / qty, 3) if qty and cost and cost > 0 else STAR_RATE_DEFAULT
+
+
 def live(con, now):
     """Живой экран: счётчики, сегодня против вчера к этому же часу, темп по часам и лента оплат."""
     n, rub, profit, stars = con.execute(
