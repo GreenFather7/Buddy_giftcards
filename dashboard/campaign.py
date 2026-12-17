@@ -63,8 +63,11 @@ PREMIUM_EMOJI = TEXT_EMOJI["👑"]
 PREMIUM_BY_MONTHS = {3: "5375455512894677387", 6: "5375081172135091610", 12: "5373294263876492320"}
 STAR_ICON = "5958413064658228696"         # кнопка «Звёзды» в меню бота
 MENU_ICON = "5960672896060756972"         # кнопка «Главное меню» бота
-# Значок в начале заголовка у группы (выбрал владелец): у рассылок Premium — анимированная звезда.
-HEAD_EMOJI = {"premium": ("6136464120779638846", "⭐")}
+# Значки, которые выбрал владелец. У рассылок Premium — своя звезда в начале заголовка; у рассылок про звёзды
+# (rhythm, second) — звезда «Купить ещё звёзды» бота (BUY_STAR_EMOJI_ID): и в начале заголовка, и вместо ⭐ в тексте.
+BUY_STAR = ("6005661956931850799", "⭐")
+HEAD_EMOJI = {"premium": ("6136464120779638846", "⭐"), "rhythm": BUY_STAR, "second": BUY_STAR}
+GROUP_EMOJI = {"rhythm": {"⭐": BUY_STAR[0]}, "second": {"⭐": BUY_STAR[0]}}
 NAME_MAX = 24
 NAME_OK = re.compile(r"[^\W\d_]", re.U)  # в имени должна быть хоть одна буква
 NAME_SAFE = re.compile(r"[^\w\s'’-]", re.U)
@@ -208,29 +211,31 @@ def premium_icon(months):
         return PREMIUM_EMOJI
 
 
-def _emojis(text, premium):
-    """Обычный текст; ⭐ 👑 🎁 🔄 и др. — анимированными эмодзи бота (👑 — значком Premium этого человека)."""
+def _emojis(text, table):
+    """Обычный текст; ⭐ 👑 🎁 🔄 и др. — анимированными эмодзи бота (table: эмодзи → номер анимированного)."""
     out, pos = [], 0
     for m in EMOJI_RE.finditer(text):
         if m.start() > pos:
             out.append(text[pos:m.start()])
         char = m.group(1)
-        out.append(_emoji(premium if char == "👑" else TEXT_EMOJI[char], char))
+        out.append(_emoji(table[char], char))
         pos = m.end()
     if pos < len(text):
         out.append(text[pos:])
     return out
 
 
-def rich_text(line, premium=PREMIUM_EMOJI):
-    """Строка в RichText: как есть, **так** — жирным, эмодзи — анимированными эмодзи бота. Разметку строят
-    только эти правила (это не HTML): ни имя из профиля, ни текст варианта не могут добавить свою."""
+def rich_text(line, table=None):
+    """Строка в RichText: как есть, **так** — жирным, эмодзи — анимированными эмодзи бота (table — какими;
+    по умолчанию TEXT_EMOJI). Разметку строят только эти правила (это не HTML): ни имя из профиля, ни текст
+    варианта не могут добавить свою."""
+    table = table or TEXT_EMOJI
     parts, pos = [], 0
     for m in BOLD.finditer(line):
-        parts += _emojis(line[pos:m.start()], premium)
-        parts.append({"type": "bold", "text": _emojis(m.group(1), premium)})
+        parts += _emojis(line[pos:m.start()], table)
+        parts.append({"type": "bold", "text": _emojis(m.group(1), table)})
         pos = m.end()
-    return parts + _emojis(line[pos:], premium)
+    return parts + _emojis(line[pos:], table)
 
 
 def emoji_ids(rich):
@@ -265,13 +270,15 @@ HEADING_SIZE = 2                          # заголовок-приветст�
 def rich_message(text, group, label, months=None):
     """InputRichMessage: первая строка — заголовок («Привет, Аня!»), если строк больше одной; остальные —
     абзацы; в конце — кнопка раздела в самом сообщении. У группы со своим значком (HEAD_EMOJI) он стоит
-    в начале заголовка. Анимированный эмодзи есть в тексте — кнопка без значка.
-    months — срок Premium человека: от него значок 👑, если он есть в тексте группы premium."""
+    в начале заголовка, а свои эмодзи группы (GROUP_EMOJI) — в тексте. Анимированный эмодзи есть в тексте —
+    кнопка без значка. months — срок Premium человека: от него значок 👑 в тексте и на кнопке."""
     premium = premium_icon(months)
+    table = dict(TEXT_EMOJI, **GROUP_EMOJI.get(group, {}))
+    table["👑"] = premium
     lines = [line.strip() for line in text.split("\n") if line.strip()]
-    blocks = [{"type": "paragraph", "text": rich_text(line, premium)} for line in lines]
+    blocks = [{"type": "paragraph", "text": rich_text(line, table)} for line in lines]
     if len(blocks) > 1:
-        blocks[0] = {"type": "heading", "text": rich_text(lines[0], premium), "size": HEADING_SIZE}
+        blocks[0] = {"type": "heading", "text": rich_text(lines[0], table), "size": HEADING_SIZE}
     if group in HEAD_EMOJI and blocks:
         blocks[0] = dict(blocks[0], text=[_emoji(*HEAD_EMOJI[group]), " "] + blocks[0]["text"])
     blocks.append({"type": "buttons", "buttons": [button(group, label, premium, bare=bool(emoji_ids(blocks)))]})

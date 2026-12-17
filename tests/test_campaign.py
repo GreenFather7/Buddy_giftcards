@@ -80,11 +80,11 @@ class PiecesTest(unittest.TestCase):
                           campaign._emoji(campaign.TEXT_EMOJI["🔄"], "🔄"), " 😉"])  # 😉 у бота нет — остаётся обычным
 
     def test_greeting_line_becomes_a_heading_above_the_text(self):
-        msg = campaign.rich_message("Привет, Аня!\n\nЗвёзды ещё остались?\nВторой абзац", "rhythm", "Купить")
+        msg = campaign.rich_message("Привет, Аня!\n\nЗвёзды ещё остались?\nВторой абзац", "lapsing", "Открыть")
         self.assertEqual([b["type"] for b in msg["blocks"]], ["heading", "paragraph", "paragraph", "buttons"])
         self.assertEqual(msg["blocks"][0]["text"], ["Привет, Аня!"])
         self.assertEqual(msg["blocks"][0]["size"], campaign.HEADING_SIZE)
-        one = campaign.rich_message("Одна строка", "rhythm", "Купить")       # одна строка — без заголовка
+        one = campaign.rich_message("Одна строка", "lapsing", "Открыть")     # одна строка — без заголовка
         self.assertEqual([b["type"] for b in one["blocks"]], ["paragraph", "buttons"])
         self.assertEqual(campaign.fill("Привет, {имя}!\nТекст", {}), "Привет!\nТекст")   # без имени строки не слипаются
         self.assertEqual(campaign.fill("{имя}, давно!\nТекст", {}), "Давно!\nТекст")
@@ -108,6 +108,16 @@ class PiecesTest(unittest.TestCase):
         self.assertEqual(campaign.premium_icon(None), campaign.PREMIUM_EMOJI)      # срок неизвестен — общий значок
         shop = campaign.rich_message("Звёзды ⭐, Premium 👑", "lapsing", "Открыть")
         self.assertIn(campaign._emoji(campaign.PREMIUM_EMOJI, "👑"), shop["blocks"][0]["text"])
+
+    def test_star_broadcasts_use_the_owners_star_in_heading_and_text(self):
+        star = campaign._emoji("6005661956931850799", "⭐")
+        for group in ("rhythm", "second"):
+            msg = campaign.rich_message("Привет, Грин!\nЕщё **500 ⭐**?", group, "Повторить заказ")
+            self.assertEqual(msg["blocks"][0]["text"][:2], [star, " "])                  # в начале заголовка
+            self.assertIn({"type": "bold", "text": ["500 ", star]}, msg["blocks"][1]["text"])   # и вместо ⭐ в тексте
+        other = campaign.rich_message("Привет!\nЗвёзды ⭐", "lapsing", "Открыть магазин")
+        self.assertIn(campaign._emoji(campaign.TEXT_EMOJI["⭐"], "⭐"), other["blocks"][1]["text"])   # другим — как было
+        self.assertNotIn(star, other["blocks"][0]["text"])
 
     def test_button_icons_are_the_bots_own(self):
         icon = lambda group, label: campaign.button(group, label)["text"][0]["custom_emoji_id"]
@@ -361,8 +371,9 @@ class SenderTest(Base):
         self.assertIn("500 ⭐", plain(msg))
         blocks = msg["rich_message"]["blocks"]
         self.assertEqual(blocks[0]["type"], "heading")                  # «Привет!» — заголовком, ниже текст
-        self.assertIn({"type": "bold", "text": ["500 ", campaign._emoji(campaign.TEXT_EMOJI["⭐"], "⭐")]},
-                      blocks[1]["text"])                                # жирным, звезда — анимированная
+        self.assertIn({"type": "bold", "text": ["500 ", campaign._emoji(*campaign.BUY_STAR)]},
+                      blocks[1]["text"])                                # жирным, звезда — та, что выбрал владелец
+        self.assertEqual(blocks[0]["text"][0], campaign._emoji(*campaign.BUY_STAR))   # и перед заголовком
         btn = button_of(msg)
         self.assertEqual((btn["callback_data"], btn["style"]), ("MENU_BUY_SELF", "success"))   # кнопка меню бота
 
@@ -390,10 +401,10 @@ class SenderTest(Base):
         bot = FakeBot()
         s = sender.Sender(self.store.db_path, bot, lambda: "2026-12-16 17:10:00")    # 5 минут после выбора
         self.assertEqual(s.tick(), 1)
-        self.assertEqual(plain(bot.sent[0]), "Привет, Аня! Звёзды?")
+        self.assertEqual(plain(bot.sent[0]), "⭐ Привет, Аня! Звёзды?")             # звезда перед заголовком
         s.now = lambda: "2026-12-16 17:20:00"                                         # имя так и не пришло
         self.assertEqual(s.tick(), 1)
-        self.assertEqual(plain(bot.sent[1]), "Привет! Звёзды?")
+        self.assertEqual(plain(bot.sent[1]), "⭐ Привет! Звёзды?")
 
     def test_daily_cap_holds_even_if_switched_on_after_the_pick(self):
         self.queue(range(1, 31))
