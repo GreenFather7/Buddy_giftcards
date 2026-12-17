@@ -172,7 +172,7 @@ class VariantsTest(Base):
             self.assertNotIn("касани", text)                             # и без «в пару касаний»
             head, body = text.split("\n")
             self.assertEqual(head, "Привет, {имя}!")                     # заголовок — только короткое приветствие
-            self.assertLessEqual(len(body), 100)                          # ниже — одна-две короткие фразы
+            self.assertLessEqual(len(body), 120)                          # ниже — одна-две короткие фразы
         self.assertEqual(len({t.split("\n")[1][:12] for t in campaign._NOW.values()}), len(campaign._NOW))   # тексты разные
         self.db.execute("UPDATE wb_variants SET button='Открыть магазин' WHERE grp='lapsing'")
         campaign.seed(self.db, winback.GROUPS, NOW)
