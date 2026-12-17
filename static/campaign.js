@@ -137,7 +137,7 @@
     meta.append(el('span', 'wb-chip ' + v.status, STATUS[v.status] || v.status), el('span', 'wb-var-no', '№' + v.id));
     if (v.id === best) meta.append(el('span', 'wb-chip best', 'лучший'));
     meta.append(el('span', 'wb-var-src', SOURCE[v.source] || v.source));
-    card.append(meta, message({ text: v.text, button: v.button }), el('p', 'wb-line', variantLine(v)));
+    card.append(meta, message({ text: v.text, button: v.button, grp: v.grp }), el('p', 'wb-line', variantLine(v)));
     if (v.why && v.source !== 'base') card.append(el('p', 'wb-why', v.why));
     const acts = el('div', 'wb-var-acts');
     if (v.status === 'pending') {

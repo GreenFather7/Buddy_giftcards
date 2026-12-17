@@ -63,6 +63,8 @@ PREMIUM_EMOJI = TEXT_EMOJI["👑"]
 PREMIUM_BY_MONTHS = {3: "5375455512894677387", 6: "5375081172135091610", 12: "5373294263876492320"}
 STAR_ICON = "5958413064658228696"         # кнопка «Звёзды» в меню бота
 MENU_ICON = "5960672896060756972"         # кнопка «Главное меню» бота
+# Значок в начале заголовка у группы (выбрал владелец): у рассылок Premium — анимированная звезда.
+HEAD_EMOJI = {"premium": ("6136464120779638846", "⭐")}
 NAME_MAX = 24
 NAME_OK = re.compile(r"[^\W\d_]", re.U)  # в имени должна быть хоть одна буква
 NAME_SAFE = re.compile(r"[^\w\s'’-]", re.U)
@@ -103,7 +105,7 @@ GENERIC = {
 # Первые тексты прошлых версий → нынешние (заголовок-приветствие, обращение по имени, эмодзи бота), пока они
 # никому не уходили. Нынешние — те же, что в winback.GROUPS и GENERIC.
 _NOW = {
-    "premium": "Привет, {имя}!\nВаш Telegram Premium 👑 закончится **{дата}**. Продлить можно за минуту, как в прошлый раз.",
+    "premium": "Привет, {имя}!\nВаш Telegram Premium закончится **{дата}**. Продлить можно за минуту, как в прошлый раз.",
     "rhythm": "Привет, {имя}!\nЗвёзды ещё остались? 😉 Повторить прошлый заказ 🔄 — **{звёзды} ⭐** — можно в одно касание.",
     "second": "{имя}, спасибо, что выбрали нас!\nКогда снова понадобятся звёзды — **{звёзды} ⭐** в одно касание, как в прошлый раз.",
     "lapsing": "{имя}, давно не виделись!\nЗвёзды ⭐, Premium 👑 и подарки 🎁 — **всё так же быстро**, в пару касаний.",
@@ -113,7 +115,8 @@ _EARLIER = {
     _NOW["premium"]: (
         "Ваш Telegram Premium закончится {дата}. Продлить можно за минуту, как в прошлый раз.",
         "Ваш Telegram Premium закончится **{дата}**. Продлить можно за минуту, как в прошлый раз.",
-        "{имя}, ваш Telegram Premium закончится **{дата}**. Продлить можно за минуту, как в прошлый раз."),
+        "{имя}, ваш Telegram Premium закончится **{дата}**. Продлить можно за минуту, как в прошлый раз.",
+        "Привет, {имя}!\nВаш Telegram Premium 👑 закончится **{дата}**. Продлить можно за минуту, как в прошлый раз."),
     _NOW["rhythm"]: (
         "Привет! Звёзды ещё остались? 😉 Повторить прошлый заказ — {звёзды} ⭐ — можно в одно касание.",
         "Привет! Звёзды ещё остались? 😉 Повторить прошлый заказ — **{звёзды} ⭐** — можно в одно касание.",
@@ -240,19 +243,20 @@ def emoji_ids(rich):
     return []
 
 
-def button(group, label, premium=PREMIUM_EMOJI, used=()):
+def button(group, label, premium=PREMIUM_EMOJI, bare=False):
     """Кнопка внутри сообщения — как в меню бота: нажатие сразу открывает раздел (Premium, звёзды или меню).
-    Значок — как у той же кнопки в боте: Premium (срока человека), «Повторить», «Звёзды», «Главное меню».
-    Если такой же значок уже есть в тексте (used), кнопка без значка — один значок дважды не ставим."""
+    Значок — как у той же кнопки в боте: Premium, «Повторить», «Звёзды», «Главное меню». bare — без значка:
+    в сообщении один значок, и если анимированный эмодзи уже есть в тексте, на кнопке его не ставим."""
     action = ACTIONS.get(group, "shop")
+    if bare:
+        return {"text": label, "style": BUTTON_STYLE, "callback_data": BUTTONS[action]}
     if action == "premium":
         icon = _emoji(premium, "👑")
     elif action == "stars":
         icon = _emoji(TEXT_EMOJI["🔄"], "🔄") if label.lower().startswith("повтор") else _emoji(STAR_ICON, "⭐")
     else:
         icon = _emoji(MENU_ICON, "⭐")
-    text = label if icon["custom_emoji_id"] in used else [icon, " " + label]
-    return {"text": text, "style": BUTTON_STYLE, "callback_data": BUTTONS[action]}
+    return {"text": [icon, " " + label], "style": BUTTON_STYLE, "callback_data": BUTTONS[action]}
 
 
 HEADING_SIZE = 2                          # заголовок-приветствие: 1 — самый крупный, 6 — самый мелкий
@@ -260,14 +264,17 @@ HEADING_SIZE = 2                          # заголовок-приветст�
 
 def rich_message(text, group, label, months=None):
     """InputRichMessage: первая строка — заголовок («Привет, Аня!»), если строк больше одной; остальные —
-    абзацы; в конце — кнопка раздела в самом сообщении.
-    months — срок Premium человека (у группы premium): от него значок Premium в тексте и на кнопке."""
+    абзацы; в конце — кнопка раздела в самом сообщении. У группы со своим значком (HEAD_EMOJI) он стоит
+    в начале заголовка. Анимированный эмодзи есть в тексте — кнопка без значка.
+    months — срок Premium человека: от него значок 👑, если он есть в тексте группы premium."""
     premium = premium_icon(months)
     lines = [line.strip() for line in text.split("\n") if line.strip()]
     blocks = [{"type": "paragraph", "text": rich_text(line, premium)} for line in lines]
     if len(blocks) > 1:
         blocks[0] = {"type": "heading", "text": rich_text(lines[0], premium), "size": HEADING_SIZE}
-    blocks.append({"type": "buttons", "buttons": [button(group, label, premium, set(emoji_ids(blocks)))]})
+    if group in HEAD_EMOJI and blocks:
+        blocks[0] = dict(blocks[0], text=[_emoji(*HEAD_EMOJI[group]), " "] + blocks[0]["text"])
+    blocks.append({"type": "buttons", "buttons": [button(group, label, premium, bare=bool(emoji_ids(blocks)))]})
     return {"blocks": blocks, "skip_entity_detection": True}
 
 

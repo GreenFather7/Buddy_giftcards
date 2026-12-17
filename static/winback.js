@@ -86,6 +86,8 @@
     return box;
   }
 
+  const HEAD_EMOJI = { premium: '⭐' };   // как campaign.HEAD_EMOJI на сервере
+
   /** Одна строка сообщения: **так** — жирным, подстановки — плашками ({имя} — имя из профиля). */
   function line(source, cls) {
     const text = el('p', cls);
@@ -110,6 +112,8 @@
     const bubble = el('div', 'wb-msg');
     bubble.title = '⭐ 👑 🎁 🔄 в Telegram — анимированные эмодзи бота';
     const lines = String(group.text).split('\n').map((s) => s.trim()).filter(Boolean);
+    const head = HEAD_EMOJI[group.key || group.grp];         // у Premium — звезда в начале заголовка
+    if (head && lines.length) lines[0] = head + ' ' + lines[0];
     lines.forEach((source, i) => bubble.append(line(source, i === 0 && lines.length > 1 ? 'wb-msg-head' : 'wb-msg-text')));
     const btn = el('span', 'wb-msg-btn', group.button);
     btn.title = 'Кнопка как в меню бота: сразу открывает раздел';
