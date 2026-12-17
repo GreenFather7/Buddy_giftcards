@@ -87,8 +87,8 @@
   }
 
   /** Одна строка сообщения: **так** — жирным, подстановки — плашками ({имя} — имя из профиля). */
-  function line(source) {
-    const text = el('p', 'wb-msg-text');
+  function line(source, cls) {
+    const text = el('p', cls);
     for (const seg of source.split(/(\*\*.+?\*\*)/).filter(Boolean)) {
       const bold = /^\*\*.+\*\*$/.test(seg);
       const host = bold ? el('b') : text;
@@ -103,13 +103,14 @@
     return text;
   }
 
-  /** Сообщение как Rich Message в Telegram: каждая строка — абзац, кнопка — внутри того же пузыря,
-   *  как в меню бота: нажатие сразу открывает раздел (Premium, звёзды или меню). */
+  /** Сообщение как Rich Message в Telegram: первая строка — заголовок-приветствие (если строк больше одной),
+   *  дальше абзацы, кнопка — внутри того же пузыря, как в меню бота: нажатие сразу открывает раздел
+   *  (Premium, звёзды или меню). ⭐ 👑 🎁 🔄 в Telegram придут анимированными эмодзи бота. */
   function message(group) {
     const bubble = el('div', 'wb-msg');
-    for (const source of String(group.text).split('\n')) {
-      if (source.trim()) bubble.append(line(source));
-    }
+    bubble.title = '⭐ 👑 🎁 🔄 в Telegram — анимированные эмодзи бота';
+    const lines = String(group.text).split('\n').map((s) => s.trim()).filter(Boolean);
+    lines.forEach((source, i) => bubble.append(line(source, i === 0 && lines.length > 1 ? 'wb-msg-head' : 'wb-msg-text')));
     const btn = el('span', 'wb-msg-btn', group.button);
     btn.title = 'Кнопка как в меню бота: сразу открывает раздел';
     bubble.append(btn);

@@ -70,19 +70,45 @@ class PiecesTest(unittest.TestCase):
         self.assertIn("кнопке", campaign.check_variant("rhythm", "Привет", "**Купить**"))
         self.assertIsNone(campaign.check_variant("dormant", "{имя}, привет", "Открыть"))
 
-    def test_rich_text_is_plain_except_bold_and_bot_stars(self):
-        star = {"type": "custom_emoji", "custom_emoji_id": campaign.STAR_EMOJI, "alternative_text": "⭐"}
+    def test_rich_text_is_plain_except_bold_and_bot_emoji(self):
+        star = campaign._emoji(campaign.TEXT_EMOJI["⭐"], "⭐")
         self.assertEqual(campaign.rich_text("A <i>x</i> & **500 ⭐**"),
                          ["A <i>x</i> & ", {"type": "bold", "text": ["500 ", star]}])   # разметку не добавить
         self.assertEqual(campaign.rich_text("⭐️ звёзды"), [star, " звёзды"])
+        self.assertEqual(campaign.rich_text("Подарки 🎁 и повтор 🔄 😉"),
+                         ["Подарки ", campaign._emoji(campaign.TEXT_EMOJI["🎁"], "🎁"), " и повтор ",
+                          campaign._emoji(campaign.TEXT_EMOJI["🔄"], "🔄"), " 😉"])  # 😉 у бота нет — остаётся обычным
 
-    def test_rich_message_has_paragraphs_and_the_button_inside(self):
-        msg = campaign.rich_message("Привет!\n\nВторая строка", "premium", "Продлить")
-        self.assertEqual([b["type"] for b in msg["blocks"]], ["paragraph", "paragraph", "buttons"])
+    def test_greeting_line_becomes_a_heading_above_the_text(self):
+        msg = campaign.rich_message("Привет, Аня!\n\nЗвёзды ещё остались?\nВторой абзац", "rhythm", "Купить")
+        self.assertEqual([b["type"] for b in msg["blocks"]], ["heading", "paragraph", "paragraph", "buttons"])
+        self.assertEqual(msg["blocks"][0]["text"], ["Привет, Аня!"])
+        self.assertEqual(msg["blocks"][0]["size"], campaign.HEADING_SIZE)
+        one = campaign.rich_message("Одна строка", "rhythm", "Купить")       # одна строка — без заголовка
+        self.assertEqual([b["type"] for b in one["blocks"]], ["paragraph", "buttons"])
+        self.assertEqual(campaign.fill("Привет, {имя}!\nТекст", {}), "Привет!\nТекст")   # без имени строки не слипаются
+        self.assertEqual(campaign.fill("{имя}, давно!\nТекст", {}), "Давно!\nТекст")
+
+    def test_premium_gets_the_badge_of_the_persons_period(self):
+        msg = campaign.rich_message("Привет!\nВаш Premium 👑 скоро кончится", "premium", "Продлить", 12)
+        year = campaign.PREMIUM_BY_MONTHS[12]
+        self.assertIn(campaign._emoji(year, "👑"), msg["blocks"][1]["text"])        # в тексте — значок 12 месяцев
         btn = msg["blocks"][-1]["buttons"][0]
+        self.assertEqual(btn["text"][0]["custom_emoji_id"], year)                  # и на кнопке
         self.assertEqual((btn["callback_data"], btn["style"]), ("MENU_BUY_PREMIUM", "success"))
-        self.assertEqual(btn["text"][0]["custom_emoji_id"], campaign.PREMIUM_EMOJI)
         self.assertEqual(btn["text"][1], " Продлить")
+        self.assertEqual(campaign.premium_icon("6"), campaign.PREMIUM_BY_MONTHS[6])
+        self.assertEqual(campaign.premium_icon(None), campaign.PREMIUM_EMOJI)      # срок неизвестен — общий значок
+        self.assertEqual(campaign.premium_icon(1), campaign.PREMIUM_EMOJI)
+        shop = campaign.rich_message("Звёзды ⭐, Premium 👑", "lapsing", "Открыть")
+        self.assertIn(campaign._emoji(campaign.PREMIUM_EMOJI, "👑"), shop["blocks"][0]["text"])
+
+    def test_button_icons_are_the_bots_own(self):
+        icon = lambda group, label: campaign.button(group, label)["text"][0]["custom_emoji_id"]
+        self.assertEqual(icon("rhythm", "Повторить заказ"), campaign.TEXT_EMOJI["🔄"])
+        self.assertEqual(icon("second", "Купить звёзды"), campaign.STAR_ICON)
+        self.assertEqual(icon("dormant", "Открыть магазин"), campaign.MENU_ICON)
+
 
     def test_button_is_the_bots_own_menu_button(self):
         self.assertEqual(campaign.button("premium", "Продлить")["callback_data"], "MENU_BUY_PREMIUM")
@@ -116,6 +142,16 @@ class PiecesTest(unittest.TestCase):
 
 
 class VariantsTest(Base):
+    def test_old_first_texts_are_upgraded_until_sent(self):
+        old = "{имя}, ваш Telegram Premium закончится **{дата}**. Продлить можно за минуту, как в прошлый раз."
+        self.db.execute("INSERT INTO wb_variants(grp,text,button,status,source,created) VALUES('premium',?,'Продлить',"
+                        "'active','base','2026-12-01 10:00:00')", (old,))
+        campaign.seed(self.db, winback.GROUPS, NOW)
+        texts = [t for (t,) in self.db.execute("SELECT text FROM wb_variants WHERE grp='premium'")]
+        self.assertEqual(set(texts), {campaign._NOW["premium"]})                # старый текст обновлён
+        self.assertTrue(campaign._NOW["premium"].startswith("Привет, {имя}!\n"))
+        self.assertEqual({g["text"] for g in winback.GROUPS}, set(campaign._NOW.values()))
+
     def test_first_variants_are_group_texts_and_new_ones_wait_for_approval(self):
         active = campaign.variants(self.db)
         self.assertEqual(sorted(v["grp"] for v in active), sorted(k for k in winback.KEYS if k != "dormant"))
@@ -265,7 +301,7 @@ def plain(payload):
         if isinstance(rt, list):
             return "".join(flat(x) for x in rt)
         return rt.get("alternative_text") or flat(rt.get("text", ""))
-    return "\n".join(flat(b["text"]) for b in payload["rich_message"]["blocks"] if b["type"] == "paragraph")
+    return "\n".join(flat(b["text"]) for b in payload["rich_message"]["blocks"] if b["type"] in ("heading", "paragraph"))
 
 
 def button_of(payload):
@@ -317,8 +353,10 @@ class SenderTest(Base):
         self.assertEqual(bot.methods[0], "sendRichMessage")              # Rich Message, а не обычное
         self.assertNotIn("reply_markup", msg)                            # кнопка — внутри сообщения
         self.assertIn("500 ⭐", plain(msg))
-        self.assertIn({"type": "bold", "text": ["500 ", campaign._emoji(campaign.STAR_EMOJI)]},
-                      msg["rich_message"]["blocks"][0]["text"])         # жирным, звезда — анимированная
+        blocks = msg["rich_message"]["blocks"]
+        self.assertEqual(blocks[0]["type"], "heading")                  # «Привет!» — заголовком, ниже текст
+        self.assertIn({"type": "bold", "text": ["500 ", campaign._emoji(campaign.TEXT_EMOJI["⭐"], "⭐")]},
+                      blocks[1]["text"])                                # жирным, звезда — анимированная
         btn = button_of(msg)
         self.assertEqual((btn["callback_data"], btn["style"]), ("MENU_BUY_SELF", "success"))   # кнопка меню бота
 
@@ -412,6 +450,7 @@ class SenderTest(Base):
         self.assertIsNone(self.make(bot).test(777, vid))
         self.assertEqual(plain(bot.sent[0]), "Дима, Premium до 20 декабря")   # имя — из профиля Telegram
         self.assertEqual(button_of(bot.sent[0])["callback_data"], "MENU_BUY_PREMIUM")
+        self.assertEqual(button_of(bot.sent[0])["text"][0]["custom_emoji_id"], campaign.PREMIUM_BY_MONTHS[12])
         self.db.execute("INSERT INTO people(user_id, username, name, search, fetched) VALUES(555, '', 'Оля', 'оля', 0)")
         self.db.commit()
         bot = FakeBot()                                                  # профиль не прочитать — имя из базы

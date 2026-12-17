@@ -160,11 +160,12 @@
     const details = el('details', 'wb-add');
     details.append(el('summary', null, 'Добавить свой вариант'));
     const text = el('textarea');
-    text.rows = 3;
+    text.rows = 4;
     text.maxLength = 700;
-    text.placeholder = 'Текст сообщения. {имя} — имя из профиля, **так** — жирным'
+    text.placeholder = 'Первая строка — заголовок, например «Привет, {имя}!», ниже — текст. {имя} — имя из профиля, **так** — жирным'
       + (groupKey === 'rhythm' || groupKey === 'second' ? ', {звёзды} — сколько брал в прошлый раз' : '')
-      + (groupKey === 'premium' ? ', {дата} — когда кончается Premium' : '');
+      + (groupKey === 'premium' ? ', {дата} — когда кончается Premium' : '')
+      + '. ⭐ 👑 🎁 🔄 придут анимированными эмодзи бота' + (groupKey === 'premium' ? ' (👑 — значок срока Premium человека)' : '');
     const btn = el('input');
     btn.maxLength = 40;
     btn.placeholder = 'Надпись кнопки, например «Купить звёзды» — откроет раздел, как в меню бота';

@@ -48,7 +48,9 @@ def export(con):
             "placeholders": {"{имя}": "имя из профиля Telegram (любая группа; нет имени — обращение убирается само)",
                              "{звёзды}": "сколько звёзд человек брал в прошлый раз (rhythm, second)",
                              "{дата}": "когда кончается Premium (только premium)"},
-            "format": "Rich Message Telegram: каждая строка — абзац, **так** — жирным, ⭐ — анимированная звезда бота; "
+            "format": "Rich Message Telegram: первая строка — заголовок-приветствие («Привет, {имя}!»), ниже — текст "
+                      "(каждая строка — абзац), **так** — жирным; эмодзи " + " ".join(campaign.TEXT_EMOJI)
+                      + " приходят анимированными эмодзи бота (👑 у premium — значок срока человека: 3, 6 или 12 месяцев); "
                       "кнопка внутри сообщения — как в меню бота: premium открывает Premium, "
                       "rhythm и second — покупку звёзд, lapsing и dormant — главное меню",
             "limits": {"text_max": campaign.TEXT_MAX, "button_max": campaign.BUTTON_MAX, "per_group": PER_GROUP},
