@@ -207,11 +207,13 @@ def assign(db, now):
     каждому вне контроля — вариант текста. Когда рассылка включена — не больше лимита человек (остальные завтра).
     Возвращает, сколько записал (0 — рано или уже выбрали)."""
     day = now[:10]
+    campaign.seed(db, GROUPS, now)          # первые варианты — сразу, чтобы вкладка их показывала и до выбора
     if int(now[11:13]) < PICK_HOUR:
+        db.commit()
         return 0
     if db.execute("SELECT value FROM meta WHERE key='winback_day'").fetchone() == (day,):
+        db.commit()
         return 0
-    campaign.seed(db, GROUPS, now)
     learned = campaign.learn(db, now, GROUPS)
     on, cap = sending(db)
     picks = pick(db, now, learned["arms"], on)
