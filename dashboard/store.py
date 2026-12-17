@@ -33,7 +33,7 @@ import typing
 
 from .green import save_history as save_green_history
 from .people import SCHEMA as PEOPLE_SCHEMA
-from .campaign import WINBACK_COLUMNS
+from .campaign import VARIANT_COLUMNS, WINBACK_COLUMNS
 from .winback import SCHEMA as WINBACK_SCHEMA
 
 # Заказ выполнен (выдан) — только он считается оплатой.
@@ -340,6 +340,9 @@ class Store:
             steps += ["ALTER TABLE user_days RENAME TO user_days_before_bots", USER_DAYS_TABLE,
                       "INSERT INTO user_days(day,bot,n) SELECT day,'stars',n FROM user_days_before_bots",
                       "DROP TABLE user_days_before_bots"]
+        have = columns("wb_variants")   # у варианта рассылки — товар (звёзды, подарки, Gram)
+        steps += ["ALTER TABLE wb_variants ADD COLUMN %s %s" % (name, kind)
+                  for name, kind in VARIANT_COLUMNS.items() if have and name not in have]
         have = columns("winback")       # умные рассылки: срок, вариант текста, подстановки, ошибка отправки
         steps += ["ALTER TABLE winback ADD COLUMN %s %s" % (name, kind)
                   for name, kind in WINBACK_COLUMNS.items() if name not in have]

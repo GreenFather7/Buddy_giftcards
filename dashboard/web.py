@@ -614,7 +614,7 @@ def make_handler(config, store, syncer):
                     campaign_write(lambda con: campaign.decide(con, int(body.get("id")), body.get("action"), now))
                 elif path == "/api/winback/propose":
                     campaign_write(lambda con: campaign.propose(con, body.get("group"), body.get("text"), body.get("button"),
-                                                                body.get("why"), "manual", now))
+                                                                body.get("why"), "manual", now, body.get("product") or None))
                 elif path == "/api/winback/sending":
                     self._sending(body, now)
                     return

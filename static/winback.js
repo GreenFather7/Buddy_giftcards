@@ -87,6 +87,7 @@
   }
 
   const HEAD_EMOJI = { premium: '⭐', rhythm: '⭐', second: '⭐' };   // как campaign.HEAD_EMOJI и HEAD_ONLY на сервере
+  const PRODUCT_HEAD = { gift: '🎁', topup: '💎' };              // тексты для подарков и Gram — как PRODUCT_ACTIONS
 
   /** Одна строка сообщения: **так** — жирным, подстановки — плашками ({имя} — имя из профиля). */
   function line(source, cls) {
@@ -112,9 +113,12 @@
     const bubble = el('div', 'wb-msg');
     bubble.title = '⭐ 👑 🎁 🔄 в Telegram — анимированные эмодзи бота';
     const lines = String(group.text).split('\n').map((s) => s.trim()).filter(Boolean);
-    const head = HEAD_EMOJI[group.key || group.grp];         // у Premium и звёзд — звезда в начале заголовка
+    const head = PRODUCT_HEAD[group.product] || HEAD_EMOJI[group.key || group.grp];   // значок в начале заголовка
     if (head && lines.length) {               // звезда уже в заголовке — из текста её убираем, как при отправке
-      for (let i = 0; i < lines.length; i += 1) lines[i] = lines[i].replace(/[ \t]*⭐\uFE0F?/g, '');
+      const grp = group.key || group.grp;
+      if ((grp === 'rhythm' || grp === 'second') && !PRODUCT_HEAD[group.product]) {
+        for (let i = 0; i < lines.length; i += 1) lines[i] = lines[i].replace(/[ \t]*⭐\uFE0F?/g, '');
+      }
       lines[0] = head + ' ' + lines[0];
     }
     lines.forEach((source, i) => bubble.append(line(source, i === 0 && lines.length > 1 ? 'wb-msg-head' : 'wb-msg-text')));

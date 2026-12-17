@@ -63,6 +63,28 @@ PREMIUM_EMOJI = TEXT_EMOJI["👑"]
 PREMIUM_BY_MONTHS = {3: "5375455512894677387", 6: "5375081172135091610", 12: "5373294263876492320"}
 STAR_ICON = "5958413064658228696"         # кнопка «Звёзды» в меню бота
 MENU_ICON = "5960672896060756972"         # кнопка «Главное меню» бота
+# Что человек купил последним в боте звёзд — от этого у групп rhythm и second текст и кнопка: звёзды, подарки или
+# Gram (в боте — пополнение, раньше TON). Варианты с товаром уходят только тем, кто брал этот товар последним,
+# и сравниваются только между собой. Остальные группы и варианты без товара — для всех.
+PRODUCTS = {"stars": "звёзды", "gift": "подарки", "topup": "Gram"}
+PRODUCT_GROUPS = ("rhythm", "second")
+PRODUCT_ACTIONS = {"gift": ("GIFTS", ("6032937473162614352", "🎁")),          # кнопка «Подарки» в меню бота
+                   "topup": ("MENU_BUY_TOPUP", ("5771755323572359189", "💎"))}  # кнопка пополнения Gram
+PRODUCT_TEXTS = {
+    ("rhythm", "gift"): ("Привет, {имя}!\nВ прошлый раз вы дарили подарок. Подарим ещё один?", "Выбрать подарок"),
+    ("second", "gift"): ("Привет, {имя}!\nСпасибо за первый подарок через Buddy! Следующий можно выбрать за минуту.",
+                         "Выбрать подарок"),
+    ("rhythm", "topup"): ("Привет, {имя}!\nВ прошлый раз вы пополняли Gram. Повторим?", "Пополнить Gram"),
+    ("second", "topup"): ("Привет, {имя}!\nСпасибо, что пополнили Gram через Buddy! В следующий раз это займёт минуту.",
+                          "Пополнить Gram"),
+}
+
+
+def last_product(product):
+    """Товар последней покупки для выбора текста: звёзды, подарки, Gram, Premium или «другое»."""
+    return product if product in PRODUCTS or product == "premium" else "other"
+
+
 # Значки, которые выбрал владелец, — в начале заголовка. У рассылок Premium — своя звезда; у рассылок про звёзды
 # (rhythm, second) — звезда «Купить ещё звёзды» бота (BUY_STAR_EMOJI_ID). Раз звезда уже в заголовке, ⭐ из их
 # текста убираем (HEAD_ONLY): один значок дважды не ставим.
@@ -91,10 +113,11 @@ ARM_TITLES = {"premium": "за {} дн. до конца Premium", "rhythm": "п�
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS wb_variants(
   id INTEGER PRIMARY KEY, grp TEXT NOT NULL, text TEXT NOT NULL, button TEXT NOT NULL,
-  status TEXT NOT NULL, source TEXT NOT NULL, why TEXT, created TEXT NOT NULL, decided TEXT);
+  status TEXT NOT NULL, source TEXT NOT NULL, why TEXT, created TEXT NOT NULL, decided TEXT, product TEXT);
 CREATE TABLE IF NOT EXISTS wb_journal(at TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS wb_journal_at ON wb_journal(at);
 """
+VARIANT_COLUMNS = {"product": "TEXT"}   # для старых баз: у варианта — товар (NULL — для всех)
 WINBACK_COLUMNS = {"arm": "TEXT", "variant": "INTEGER", "params": "TEXT", "error": "TEXT", "tries": "INTEGER",
                    "fresh": "INTEGER"}
 OFF_MIN_GAP = 0.005        # и только если он хуже лучшего хотя бы на полпроцента — мелкую разницу не трогаем
@@ -286,41 +309,46 @@ def emoji_ids(rich):
     return []
 
 
-def button(group, label, premium=PREMIUM_EMOJI, bare=False):
+def button(group, label, premium=PREMIUM_EMOJI, bare=False, product=None):
     """Кнопка внутри сообщения — как в меню бота: нажатие сразу открывает раздел (Premium, звёзды или меню).
     Значок — как у той же кнопки в боте: Premium, «Повторить», «Звёзды», «Главное меню». bare — без значка:
     в сообщении один значок, и если анимированный эмодзи уже есть в тексте, на кнопке его не ставим."""
     action = ACTIONS.get(group, "shop")
+    callback = PRODUCT_ACTIONS[product][0] if product in PRODUCT_ACTIONS else BUTTONS[action]
     if bare:
-        return {"text": label, "style": BUTTON_STYLE, "callback_data": BUTTONS[action]}
-    if action == "premium":
+        return {"text": label, "style": BUTTON_STYLE, "callback_data": callback}
+    if product in PRODUCT_ACTIONS:
+        icon = _emoji(*PRODUCT_ACTIONS[product][1])
+    elif action == "premium":
         icon = _emoji(premium, "👑")
     elif action == "stars":
         icon = _emoji(TEXT_EMOJI["🔄"], "🔄") if label.lower().startswith("повтор") else _emoji(STAR_ICON, "⭐")
     else:
         icon = _emoji(MENU_ICON, "⭐")
-    return {"text": [icon, " " + label], "style": BUTTON_STYLE, "callback_data": BUTTONS[action]}
+    return {"text": [icon, " " + label], "style": BUTTON_STYLE, "callback_data": callback}
 
 
 HEADING_SIZE = 2                          # заголовок-приветствие: 1 — самый крупный, 6 — самый мелкий
 
 
-def rich_message(text, group, label, months=None):
+def rich_message(text, group, label, months=None, product=None):
     """InputRichMessage: первая строка — заголовок («Привет, Аня!»), если строк больше одной; остальные —
     абзацы; в конце — кнопка раздела в самом сообщении. У группы со своим значком (HEAD_EMOJI) он стоит
     в начале заголовка, а такой же эмодзи из текста убирается (HEAD_ONLY). Анимированный эмодзи есть в тексте
     (или в заголовке) — кнопка без значка. months — срок Premium человека: от него значок 👑 в тексте и на кнопке."""
     premium = premium_icon(months)
     table = dict(TEXT_EMOJI, **{"👑": premium})
-    if group in HEAD_ONLY:
+    head = PRODUCT_ACTIONS[product][1] if product in PRODUCT_ACTIONS else HEAD_EMOJI.get(group)
+    if group in HEAD_ONLY and product not in PRODUCT_ACTIONS:
         text = re.sub("[ \t]*%s\ufe0f?" % re.escape(HEAD_ONLY[group]), "", text)
     lines = [line.strip() for line in text.split("\n") if line.strip()]
     blocks = [{"type": "paragraph", "text": rich_text(line, table)} for line in lines]
     if len(blocks) > 1:
         blocks[0] = {"type": "heading", "text": rich_text(lines[0], table), "size": HEADING_SIZE}
-    if group in HEAD_EMOJI and blocks:
-        blocks[0] = dict(blocks[0], text=[_emoji(*HEAD_EMOJI[group]), " "] + blocks[0]["text"])
-    blocks.append({"type": "buttons", "buttons": [button(group, label, premium, bare=bool(emoji_ids(blocks)))]})
+    if head and blocks:
+        blocks[0] = dict(blocks[0], text=[_emoji(*head), " "] + blocks[0]["text"])
+    blocks.append({"type": "buttons", "buttons": [button(group, label, premium, bare=bool(emoji_ids(blocks)),
+                                                         product=product)]})
     return {"blocks": blocks, "skip_entity_detection": True}
 
 
@@ -364,25 +392,42 @@ def seed(db, groups, now):
                 db.execute("INSERT INTO wb_variants(grp,text,button,status,source,why,created) VALUES(?,?,?,'pending','base',?,?)",
                            (g["key"], GENERIC[g["key"]][0], GENERIC[g["key"]][1],
                             "без {звёзды}: для тех, кто в прошлый раз брал не звёзды — иначе им писать нечем", now))
+    # Тексты про звёзды — «для звёзд»; для тех, кто брал последним подарки или Gram, — свои (ждут «Одобрить»).
+    db.execute("UPDATE wb_variants SET product='stars' WHERE source='base' AND product IS NULL AND grp IN (%s)"
+               % ",".join("?" * len(PRODUCT_GROUPS)), PRODUCT_GROUPS)
+    for (grp, product), (text, label) in PRODUCT_TEXTS.items():
+        if not db.execute("SELECT 1 FROM wb_variants WHERE grp=? AND product=? LIMIT 1", (grp, product)).fetchone():
+            db.execute("INSERT INTO wb_variants(grp,text,button,status,source,why,created,product) "
+                       "VALUES(?,?,?,'pending','base',?,?,?)",
+                       (grp, text, label, "для тех, кто в последний раз брал " + PRODUCTS[product], now, product))
 
 
 def variants(db, statuses=("active",)):
     marks = ",".join("?" * len(statuses))
-    return [dict(zip(("id", "grp", "text", "button", "status", "source", "why", "created", "decided"), r)) for r in db.execute(
-        "SELECT id, grp, text, button, status, source, why, created, decided FROM wb_variants WHERE status IN (%s) "
-        "ORDER BY id" % marks, statuses)]
+    return [dict(zip(("id", "grp", "text", "button", "status", "source", "why", "created", "decided", "product"), r))
+            for r in db.execute("SELECT id, grp, text, button, status, source, why, created, decided, product FROM wb_variants "
+                                "WHERE status IN (%s) ORDER BY id" % marks, statuses)]
 
 
-def propose(db, group, text, button, why, source, now):
-    """Новый вариант на проверку. Возвращает его номер или бросает ValueError с причиной."""
+def propose(db, group, text, button, why, source, now, product=None):
+    """Новый вариант на проверку (product — для кого из групп rhythm и second: звёзды, подарки или Gram).
+    Возвращает его номер или бросает ValueError с причиной."""
     problem = check_variant(group, text, button)
     if problem:
         raise ValueError(problem)
-    waiting = db.execute("SELECT COUNT(*) FROM wb_variants WHERE grp=? AND status='pending'", (group,)).fetchone()[0]
+    if group in PRODUCT_GROUPS:
+        product = product or "stars"
+        if product not in PRODUCTS:
+            raise ValueError("товар — один из: " + ", ".join(PRODUCTS))
+    elif product:
+        raise ValueError("товар указывают только у групп " + ", ".join(PRODUCT_GROUPS))
+    waiting = db.execute("SELECT COUNT(*) FROM wb_variants WHERE grp=? AND COALESCE(product,'')=? AND status='pending'",
+                         (group, product or "")).fetchone()[0]
     if waiting >= PENDING_MAX:
         raise ValueError("в группе уже %d варианта на проверке" % waiting)
-    cur = db.execute("INSERT INTO wb_variants(grp,text,button,status,source,why,created) VALUES(?,?,?,'pending',?,?,?)",
-                     (group, text.strip(), button.strip(), source, (why or "")[:500], now))
+    cur = db.execute("INSERT INTO wb_variants(grp,text,button,status,source,why,created,product) "
+                     "VALUES(?,?,?,'pending',?,?,?,?)",
+                     (group, text.strip(), button.strip(), source, (why or "")[:500], now, product or None))
     return cur.lastrowid
 
 
@@ -474,6 +519,30 @@ def shares(p, floor):
     return {k: round(floor + (1 - floor * len(keys)) * p[k], 4) for k in keys}
 
 
+def _learn_pool(db, now, rnd, g, rows, mine, product):
+    """Доли и шансы вариантов одной группы и одного товара; уверенно худший выключает (последний остаётся)."""
+    stats = {v["id"]: [0, 0] for v in mine}
+    since = {v["id"]: v["decided"] or "" for v in mine}   # включили заново — судим только по тому, что после
+    for reason, control, arm, variant, sent, bought, _, _, at in rows:
+        if reason == g["key"] and not control and sent and variant in stats and at >= since[variant]:
+            stats[variant][0] += 1
+            stats[variant][1] += bought
+    p = p_best({k: tuple(v) for k, v in stats.items()}, rnd) if stats else {}
+    lead = max(stats, key=lambda k: (stats[k][1] / stats[k][0]) if stats[k][0] else 0, default=None)
+    for vid in list(stats):
+        n, b = stats[vid]
+        ln, lb = stats[lead] if lead is not None else (0, 0)
+        if (vid != lead and n >= OFF_MIN_SENT and ln >= OFF_MIN_SENT and p.get(vid, 1) < OFF_P_BEST
+                and len(stats) > 1 and lb / ln - b / n >= OFF_MIN_GAP):
+            db.execute("UPDATE wb_variants SET status='off', decided=? WHERE id=?", (now, vid))
+            note(db, now, "auto", "Выключил вариант №%d (%s%s): вернул %.1f%% из %d, у лучшего №%d — %.1f%% из %d."
+                 % (vid, g["title"], ", " + PRODUCTS[product] if product in PRODUCTS else "", 100 * b / n, n,
+                    lead, 100 * lb / ln, ln))
+            del stats[vid]
+            p = p_best({k: tuple(v) for k, v in stats.items()}, rnd)
+    return shares(p, VARIANT_FLOOR), p
+
+
 def learn(db, now, groups):
     """Пересчитывает доли вариантов и сроков на сегодня; уверенно худшие варианты выключает.
     Возвращает {"variants": {группа: {id: доля}}, "arms": {группа: {срок: доля}}, "p": ...} и пишет в meta."""
@@ -483,28 +552,15 @@ def learn(db, now, groups):
     out = {"variants": {}, "arms": {}, "p_variant": {}, "p_arm": {}, "at": now}
     for g in groups:
         key = g["key"]
-        mine = [v for v in active if v["grp"] == key]
-        stats = {v["id"]: [0, 0] for v in mine}
-        since = {v["id"]: v["decided"] or "" for v in mine}   # включили заново — судим только по тому, что после
-        for reason, control, arm, variant, sent, bought, _, _, at in rows:
-            if reason == key and not control and sent and variant in stats and at >= since[variant]:
-                stats[variant][0] += 1
-                stats[variant][1] += bought
-        p = p_best({k: tuple(v) for k, v in stats.items()}, rnd) if stats else {}
-        # Уверенно худший — выключаем (последний действующий остаётся в любом случае).
-        lead = max(stats, key=lambda k: (stats[k][1] / stats[k][0]) if stats[k][0] else 0, default=None)
-        for vid in list(stats):
-            n, b = stats[vid]
-            ln, lb = stats[lead] if lead is not None else (0, 0)
-            if (vid != lead and n >= OFF_MIN_SENT and ln >= OFF_MIN_SENT and p.get(vid, 1) < OFF_P_BEST
-                    and len(stats) > 1 and lb / ln - b / n >= OFF_MIN_GAP):
-                db.execute("UPDATE wb_variants SET status='off', decided=? WHERE id=?", (now, vid))
-                note(db, now, "auto", "Выключил вариант №%d (%s): вернул %.1f%% из %d, у лучшего №%d — %.1f%% из %d."
-                     % (vid, g["title"], 100 * b / n, n, lead, 100 * lb / ln, ln))
-                del stats[vid]
-                p = p_best({k: tuple(v) for k, v in stats.items()}, rnd)
-        out["variants"][key] = {str(k): v for k, v in shares(p, VARIANT_FLOOR).items()}
-        out["p_variant"][key] = {str(k): round(v, 3) for k, v in p.items()}
+        out["variants"][key], out["p_variant"][key] = {}, {}
+        pools = {}
+        for v in active:                        # тексты для звёзд, подарков и Gram сравниваем только между собой
+            if v["grp"] == key:
+                pools.setdefault(v.get("product") or "", []).append(v)
+        for product, mine in pools.items():
+            shares_, p = _learn_pool(db, now, rnd, g, rows, mine, product)
+            out["variants"][key].update({str(k): v for k, v in shares_.items()})
+            out["p_variant"][key].update({str(k): round(v, 3) for k, v in p.items()})
         arm_stats = {label: [0, 0, 0, 0] for label, _ in ARMS[key]}
         for reason, control, arm, variant, sent, bought, _, fresh, _ in rows:
             if reason != key or arm not in arm_stats or not fresh:   # сроки — только по тем, кто только что дошёл
@@ -543,7 +599,9 @@ def arm_for(uid, group, arm_weights):
 
 def variant_for(uid, day, group, params, candidates, variant_weights):
     """Вариант текста человеку на этот день: только те, где хватает подстановок; по долям вариантов."""
-    fit = [v for v in candidates if v["grp"] == group and fill(v["text"], params) is not None]
+    bought = (params or {}).get("товар") or "stars"     # выборы до учёта товара — как раньше, про звёзды
+    fit = [v for v in candidates if v["grp"] == group and v.get("product") in (None, bought)
+           and fill(v["text"], params) is not None]
     if not fit:
         return None
     w = (variant_weights or {}).get(group) or {}

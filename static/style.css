@@ -401,6 +401,8 @@ button { cursor: pointer; }
 .proj-last-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; }
 .proj-first { color: var(--good-text); font-weight: 700; }
 /* купил после нашего сообщения рассылки */
+.wb-chip.for { background: rgba(255, 255, 255, .08); color: var(--text-2); }
+.wb-add select { justify-self: start; }
 /* шкала работы рассылок во вкладке «Возвраты» */
 .wb-overall { display: grid; gap: 8px; padding-bottom: 14px; margin-bottom: 4px; border-bottom: 1px solid var(--border); }
 .wb-scale { position: relative; display: grid; grid-template-columns: 1fr 1fr 2fr 2fr; gap: 3px; padding-top: 6px; }

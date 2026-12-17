@@ -131,13 +131,17 @@
     return box;
   }
 
+  // Для кого вариант в группах «Пора пополнить» и «Вторая покупка»: что человек брал последним.
+  const FOR = { stars: 'для звёзд', gift: 'для подарков', topup: 'для Gram' };
+
   function variantCard(v, best, message) {
     const card = el('div', 'wb-var ' + v.status + (v.id === best ? ' best' : ''));
     const meta = el('div', 'wb-var-meta');
     meta.append(el('span', 'wb-chip ' + v.status, STATUS[v.status] || v.status), el('span', 'wb-var-no', '№' + v.id));
     if (v.id === best) meta.append(el('span', 'wb-chip best', 'лучший'));
+    if (FOR[v.product]) meta.append(el('span', 'wb-chip for', FOR[v.product]));
     meta.append(el('span', 'wb-var-src', SOURCE[v.source] || v.source));
-    card.append(meta, message({ text: v.text, button: v.button, grp: v.grp }), el('p', 'wb-line', variantLine(v)));
+    card.append(meta, message({ text: v.text, button: v.button, grp: v.grp, product: v.product }), el('p', 'wb-line', variantLine(v)));
     if (v.why && v.source !== 'base') card.append(el('p', 'wb-why', v.why));
     const acts = el('div', 'wb-var-acts');
     if (v.status === 'pending') {
@@ -169,9 +173,19 @@
     const btn = el('input');
     btn.maxLength = 40;
     btn.placeholder = 'Надпись кнопки, например «Купить звёзды» — откроет раздел, как в меню бота';
+    const forWhom = groupKey === 'rhythm' || groupKey === 'second' ? el('select') : null;
+    if (forWhom) {
+      forWhom.setAttribute('aria-label', 'Для кого: что человек брал последним');
+      for (const [key, label] of Object.entries(FOR)) {
+        const opt = el('option', null, label);
+        opt.value = key;
+        forWhom.append(opt);
+      }
+      details.append(forWhom);
+    }
     details.append(text, btn, button('primary', 'На проверку', () => {
-      act('propose', { group: groupKey, text: text.value, button: btn.value, why: 'добавлен вручную' },
-        'Добавлен — одобрите, и он пойдёт людям');
+      act('propose', { group: groupKey, text: text.value, button: btn.value, why: 'добавлен вручную',
+        product: forWhom ? forWhom.value : null }, 'Добавлен — одобрите, и он пойдёт людям');
     }));
     return details;
   }

@@ -4,7 +4,7 @@ review-propose); сам этот модуль никому ничего не п�
   export  → JSON в stdout: группы, их варианты и сроки с итогами за 60 дней, итог по группам за 30 дней,
             журнал. Только сводные цифры: ни имён, ни ID, ни сумм отдельных людей.
   propose ← JSON из stdin: {"notes": "что видно за неделю и что меняем",
-                            "variants": [{"group": "rhythm", "text": "...", "button": "...", "why": "..."}]}
+                            "variants": [{"group": "rhythm", "product": "gift", "text": "...", "button": "...", "why": "..."}]}
             Новые варианты попадают «на проверку»: людям они уходят только после «Одобрить» во вкладке «Возвраты».
             Заметки разбора — в журнал вкладки.
 """
@@ -40,8 +40,8 @@ def export(con):
         groups.append({
             "group": g["key"], "title": g["title"], "who": g["who"],
             "result_30d": g["result"],            # вернула рассылка, купили бы и так, вхолостую — против контроля
-            "variants": [{k: v[k] for k in ("id", "status", "source", "text", "button", "why", "sent", "bought", "rate",
-                                            "share", "p_best", "blocked_pct", "created")} for v in mine["variants"]],
+            "variants": [{k: v.get(k) for k in ("id", "status", "source", "product", "text", "button", "why", "sent", "bought",
+                                                "rate", "share", "p_best", "blocked_pct", "created")} for v in mine["variants"]],
             "timing": mine["arms"],
         })
     return {"now": now, "window_days": rep["window_days"], "control_pct": rep["control_pct"],
@@ -70,7 +70,8 @@ def propose(con, data):
             skipped.append({"group": group, "why": "за один разбор — не больше %d в группу" % PER_GROUP})
             continue
         try:
-            vid = campaign.propose(con, group, item.get("text"), item.get("button"), item.get("why"), "claude", now)
+            vid = campaign.propose(con, group, item.get("text"), item.get("button"), item.get("why"), "claude", now,
+                                   item.get("product"))
         except (ValueError, AttributeError) as exc:
             skipped.append({"group": group, "why": str(exc)})
             continue

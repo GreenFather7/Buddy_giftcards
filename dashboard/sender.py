@@ -108,7 +108,8 @@ def message(variant, params):
     text = campaign.fill(variant["text"], params)
     if text is None:
         return None
-    return {"rich_message": campaign.rich_message(text, variant["grp"], variant["button"], (params or {}).get("месяцев"))}
+    return {"rich_message": campaign.rich_message(text, variant["grp"], variant["button"], (params or {}).get("месяцев"),
+                                                  variant.get("product"))}
 
 
 def emoji_note(wanted, sent):
@@ -257,10 +258,11 @@ class Sender:
             return self._test(chat_id, variant_id)
 
     def _test(self, chat_id, variant_id):
-        row = self.db.execute("SELECT id, grp, text, button FROM wb_variants WHERE id=?", (int(variant_id),)).fetchone()
+        row = self.db.execute("SELECT id, grp, text, button, product FROM wb_variants WHERE id=?",
+                              (int(variant_id),)).fetchone()
         if not row:
             return "нет такого варианта", None
-        variant = dict(zip(("id", "grp", "text", "button"), row))
+        variant = dict(zip(("id", "grp", "text", "button", "product"), row))
         try:
             name = self._name(int(chat_id))
             msg = message(variant, dict(TEST_EXAMPLE, имя=name) if name else TEST_EXAMPLE)

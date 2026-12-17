@@ -317,7 +317,7 @@ class AssignTest(Base):
         self.db.execute("INSERT INTO meta(key,value) VALUES('wb_send','on')")
         winback.assign(self.db, NOW)
         params = json.loads(self.db.execute("SELECT params FROM winback WHERE user_id=1").fetchone()[0])
-        self.assertEqual(params, {"звёзды": "1\u00a0500\u00a0звёзд"})              # со словом: значок — в заголовке
+        self.assertEqual(params, {"звёзды": "1\u00a0500\u00a0звёзд", "товар": "stars"})   # со словом; брал звёзды
 
 
 def plain(payload):
@@ -600,3 +600,61 @@ class ReturnsTest(Base):
         self.assertEqual(got["returned"], 12)                               # 6 на 100 из 200 сообщений
         self.assertEqual(got["level"], "great")
         self.assertEqual(got["extra_rub"], round(20 * 175 - 2 * 175 / 50 * 200))
+
+
+class ProductTest(Base):
+    """Текст и кнопка — по тому, что человек брал последним: звёзды, подарки или Gram."""
+
+    def test_first_texts_are_for_stars_and_gift_and_gram_texts_wait_for_approval(self):
+        rows = self.db.execute("SELECT grp, product, status FROM wb_variants WHERE grp IN ('rhythm','second') "
+                               "ORDER BY grp, product, status").fetchall()
+        self.assertIn(("rhythm", "gift", "pending"), rows)
+        self.assertIn(("second", "topup", "pending"), rows)
+        self.assertEqual({p for g, p, s in rows if s == "active"}, {"stars"})
+        campaign.seed(self.db, winback.GROUPS, NOW)                         # повтор не плодит копий
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM wb_variants WHERE product='gift'").fetchone()[0], 2)
+
+    def test_last_purchase_decides_which_texts_fit(self):
+        self.buy(1, ago(25), product="gift", qty=1)                         # одна покупка — подарок: «вторая покупка»
+        self.buy(2, ago(25), product="stars", qty=500)
+        self.db.execute("INSERT INTO meta(key,value) VALUES('wb_send','on')")
+        winback.assign(self.db, NOW)                                        # текст для подарков ещё не одобрен —
+        self.assertEqual([u for (u,) in self.db.execute("SELECT user_id FROM winback WHERE control=0")], [2])   # дарителю не пишем
+        gift = next(v["id"] for v in campaign.variants(self.db, ("pending",)) if v["grp"] == "second" and v["product"] == "gift")
+        self.db.execute("UPDATE wb_variants SET status='active' WHERE id=?", (gift,))
+        self.db.execute("DELETE FROM winback")
+        self.db.execute("DELETE FROM meta WHERE key='winback_day'")
+        winback.assign(self.db, NOW)
+        got = dict(self.db.execute("SELECT user_id, variant FROM winback WHERE control=0").fetchall())
+        self.assertEqual(got.get(1), gift)                                  # дарителю — текст про подарки
+        self.assertNotEqual(got.get(2), gift)                               # покупателю звёзд — про звёзды
+        params = json.loads(self.db.execute("SELECT params FROM winback WHERE user_id=1").fetchone()[0])
+        self.assertEqual(params["товар"], "gift")
+
+    def test_gift_and_gram_messages_open_their_sections(self):
+        gift = campaign.rich_message("Привет!\nПодарим ещё один?", "rhythm", "Выбрать подарок", product="gift")
+        self.assertEqual(gift["blocks"][0]["text"][0]["custom_emoji_id"], "6032937473162614352")   # 🎁 перед заголовком
+        self.assertEqual(gift["blocks"][-1]["buttons"][0], {"text": "Выбрать подарок", "style": "success",
+                                                            "callback_data": "GIFTS"})
+        gram = campaign.button("second", "Пополнить Gram", product="topup")
+        self.assertEqual((gram["callback_data"], gram["text"][0]["custom_emoji_id"]), ("MENU_BUY_TOPUP", "5771755323572359189"))
+
+    def test_texts_for_different_products_are_not_compared(self):
+        stars = next(v["id"] for v in campaign.variants(self.db) if v["grp"] == "rhythm")
+        gift = next(v["id"] for v in campaign.variants(self.db, ("pending",)) if v["grp"] == "rhythm" and v["product"] == "gift")
+        self.db.execute("UPDATE wb_variants SET status='active' WHERE id=?", (gift,))
+        uid = 1
+        for vid, rate in ((stars, 0.15), (gift, 0.02)):                     # дарители покупают реже
+            for i in range(400):
+                self.picked(uid, ago(20), variant=vid, bought=i < rate * 400)
+                uid += 1
+        campaign.learn(self.db, NOW, winback.GROUPS)
+        self.assertEqual(self.db.execute("SELECT status FROM wb_variants WHERE id=?", (gift,)).fetchone()[0], "active")
+
+    def test_product_is_checked_on_proposal(self):
+        vid = campaign.propose(self.db, "second", "Привет, {имя}!\nЕщё подарок?", "Подарки", "тест", "manual", NOW, "gift")
+        self.assertEqual(self.db.execute("SELECT product FROM wb_variants WHERE id=?", (vid,)).fetchone()[0], "gift")
+        with self.assertRaises(ValueError):
+            campaign.propose(self.db, "second", "Текст", "Кнопка", "тест", "manual", NOW, "steam")
+        with self.assertRaises(ValueError):
+            campaign.propose(self.db, "lapsing", "Текст", "Кнопка", "тест", "manual", NOW, "gift")
