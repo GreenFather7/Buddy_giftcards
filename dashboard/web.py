@@ -19,7 +19,7 @@ import typing
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import campaign, gptstats, green, live as live_data, queries, winback
+from . import campaign, gptstats, green, live as live_data, paybot, queries, winback
 from .sender import SEND_FROM, SEND_UNTIL
 from .partners import INVITE_DAYS, Partners
 
@@ -314,7 +314,10 @@ def make_handler(config, store, syncer):
                 try:
                     out.update(queries.live(with_con, store.now()))
                     if live is not None:                 # оплаты smartAIbot и VPN — своими кометами на том же глобусе
-                        out["projects"] = live_data.pulse(with_con, queries.star_rub(with_con, store.now()))
+                        rate = queries.star_rub(with_con, store.now())
+                        out["projects"] = live_data.pulse(with_con, rate)
+                        if pay is not None:              # Pro (Buddy Pay) — в общую сумму и своим столбиком
+                            paybot.add_to_pulse(out["projects"], paybot.pulse(with_con, rate))
                 finally:
                     with_con.close()
                 out["feed"] = named(out["feed"])

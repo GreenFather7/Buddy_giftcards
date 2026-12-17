@@ -97,6 +97,9 @@ test('строка под глобусом: магазин и проекты з�
     JSON.stringify([['stars', 'Звёзды', '359 413 ₽'], ['ai', 'GPT', '1 568 ₽'], ['vpn', 'VPN', '354 ₽']]));
   assert.equal(Math.round(P.inRub({ RUB: 10, XTR: 100, USD: 5 }, 1.3)), 140);   // незнакомая валюта не в счёт
   assert.equal(plain(P.legend({ today: { ai: { XTR: 10 } } }, null)[1].sum), '13 ₽');  // курса нет — 1,3 ₽
+  const pro = P.legend({ star_rub: 1.3, today: { ai: { RUB: 100 }, vpn: {}, pro: { XTR: 1900 } } }, 10);
+  assert.equal(JSON.stringify(pro.slice(-1).map((it) => [it.kind, it.name, plain(it.sum)])),
+    JSON.stringify([['pro', 'Pro', '2 470 ₽']]));                            // Pro — звёзды Buddy Pay по курсу
 });
 
 test('страница проекта: сравнение с прошлым периодом и без истории', () => {

@@ -37,6 +37,7 @@
   --r-row: 10px;
   --proj-ai: #3ddc97;                       /* кометы smartAIbot на глобусе (KINDS в wall.js) */
   --proj-vpn: #5cc8ff;                      /* кометы VPN */
+  --proj-pro: #c79bff;                      /* Pro (Buddy Pay) — столбик под суммой */
   --heat-time: 60s;                        /* сколько остывает свежая строка ленты (как HEAT_SECONDS в app.js) */
 }
 
@@ -1010,6 +1011,7 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wall-proj i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 8px rgba(247, 169, 40, .75); }
 .wall-proj [data-kind="ai"] i { background: var(--proj-ai); box-shadow: 0 0 8px rgba(61, 220, 151, .75); }
 .wall-proj [data-kind="vpn"] i { background: var(--proj-vpn); box-shadow: 0 0 8px rgba(92, 200, 255, .75); }
+.wall-proj [data-kind="pro"] i { background: var(--proj-pro); box-shadow: 0 0 8px rgba(199, 155, 255, .75); }
 
 /* последние оплаты справа — всегда на виду, на всю высоту, внизу мягко тают; свежая сумма светится янтарём.
    Лента листается колесом или пальцем до всех оплат за сегодня (страница при этом стоит на месте). */

@@ -182,7 +182,7 @@
   // ---------- главный экран: кометы проектов и строка под глобусом ----------
   // На главном экране всё в рублях: звёзды Telegram (и «звёзды» VPN) — по курсу, который присылает сервер
   // (закупочная цена звезды в боте за 30 дней).
-  const TAGS = { ai: 'GPT', vpn: 'VPN' };
+  const TAGS = { ai: 'GPT', vpn: 'VPN', pro: 'Pro' };      // pro — Buddy Pay: PRO в музыкальных ботах за звёзды
   const STAR_CURRENCIES = ['XTR', 'VPN_UNITS'];
   const STAR_RUB_DEFAULT = 1.3;
   const SEEN_MAX = 200;

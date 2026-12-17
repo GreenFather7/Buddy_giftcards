@@ -1584,7 +1584,7 @@
   function goProject(kind) {
     const stars = kind === 'stars';
     if (isPhone()) setView(stars ? 'trend' : 'ai');
-    if (!stars) Projects.open(kind);
+    if (!stars) Projects.open(kind === 'pro' ? 'pay' : kind);   // Pro — страница Buddy Pay
     if (!isPhone()) {
       const target = stars ? $('presets').closest('section') : $('projTop');
       target.scrollIntoView({ behavior: reduceMotion.matches ? 'auto' : 'smooth', block: 'start' });

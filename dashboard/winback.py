@@ -75,11 +75,11 @@ GROUPS = (
     {"key": "lapsing", "title": "Давно не виделись",
      "who": "Не покупал 2–3 месяца",
      "text": campaign._NOW["lapsing"],
-     "button": "Открыть магазин"},
+     "button": "Открыть Buddy"},
     {"key": "dormant", "title": "Давно ушли",
      "who": "Не покупал больше 3 месяцев: пробуем вернуть раз в месяц-два",
      "text": campaign._NOW["dormant"],
-     "button": "Открыть магазин", "new": True},
+     "button": "Открыть Buddy", "new": True},
 )
 KEYS = tuple(g["key"] for g in GROUPS)
 
@@ -177,12 +177,13 @@ def _reason(now, visits, last, premium, arm):
 
 
 def _stars_word(n):
+    """Слово после числа — в винительном падеже, как в текстах: «брали 500 звёзд», «заказ на 21 звезду»."""
     tail, last = n % 100, n % 10
-    return "звёзд" if 11 <= tail <= 14 or last == 0 or last >= 5 else "звезда" if last == 1 else "звезды"
+    return "звёзд" if 11 <= tail <= 14 or last == 0 or last >= 5 else "звезду" if last == 1 else "звезды"
 
 
 def _stars_text(qty):
-    """Для {звёзды}: число со словом — «1 500 звёзд», «21 звезда» (значок звезды — в заголовке сообщения)."""
+    """Для {звёзды}: число со словом — «1 500 звёзд», «21 звезду» (значок звезды — в заголовке сообщения)."""
     return "{:,}".format(qty).replace(",", "\u00a0") + "\u00a0" + _stars_word(qty) if qty else None
 
 

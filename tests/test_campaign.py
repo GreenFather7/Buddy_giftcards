@@ -166,7 +166,14 @@ class VariantsTest(Base):
         campaign.seed(self.db, winback.GROUPS, NOW)
         texts = [t for (t,) in self.db.execute("SELECT text FROM wb_variants WHERE grp='premium'")]
         self.assertEqual(set(texts), {campaign._NOW["premium"]})                # старый текст обновлён
-        self.assertTrue(campaign._NOW["premium"].startswith("Привет, {имя}!\n"))
+        self.assertTrue(campaign._NOW["premium"].startswith("{имя}, Premium заканчивается {дата}\n"))
+        for text in list(campaign._NOW.values()) + [g[0] for g in campaign.GENERIC.values()]:
+            self.assertNotIn("—", text)                                  # обычными предложениями, без тире
+            self.assertNotIn("касани", text)                             # и без «в пару касаний»
+        self.assertEqual(len({t.split("\n")[0] for t in campaign._NOW.values()}), len(campaign._NOW))   # заголовки разные
+        self.db.execute("UPDATE wb_variants SET button='Открыть магазин' WHERE grp='lapsing'")
+        campaign.seed(self.db, winback.GROUPS, NOW)
+        self.assertEqual(self.db.execute("SELECT button FROM wb_variants WHERE grp='lapsing'").fetchone()[0], "Открыть Buddy")
         self.assertEqual({g["text"] for g in winback.GROUPS}, set(campaign._NOW.values()))
 
     def test_first_variants_are_group_texts_and_new_ones_wait_for_approval(self):
@@ -369,7 +376,7 @@ class SenderTest(Base):
         msg = bot.sent[0]
         self.assertEqual(bot.methods[0], "sendRichMessage")              # Rich Message, а не обычное
         self.assertNotIn("reply_markup", msg)                            # кнопка — внутри сообщения
-        self.assertIn("— 500 —", plain(msg))                                   # ⭐ из текста убрана: она в заголовке
+        self.assertEqual(plain(msg), "⭐ Пора пополнить звёзды?\nВ прошлый раз вы брали 500. Повторим?")   # звезда — в заголовке
         blocks = msg["rich_message"]["blocks"]
         self.assertEqual(blocks[0]["type"], "heading")                  # «Привет!» — заголовком, ниже текст
         self.assertIn({"type": "bold", "text": ["500"]}, blocks[1]["text"])          # жирным, без звезды в тексте

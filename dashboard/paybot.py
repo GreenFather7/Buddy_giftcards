@@ -27,7 +27,10 @@ RETRY_AUTH = 3600
 DAYS = 30
 STARS_PAGE = 20000
 MAX_PAGES = 20
-SCHEMA = "CREATE TABLE IF NOT EXISTS live_meta(key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID"
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS live_meta(key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS pay_days(day TEXT PRIMARY KEY, payments INTEGER NOT NULL, stars REAL NOT NULL) WITHOUT ROWID;
+"""
 SAVED = "paybot"
 HIDDEN_KEYS = {"admins_excluded"}
 
@@ -72,6 +75,42 @@ def star_days(columns, rows):
     return out
 
 
+def save_days(db, by_day):
+    """Звёзды Pro по дням — копим у себя: вход отдаёт только последние 31 день, а «за всё время» не должно
+    уменьшаться. Свежие дни перезаписываем (возвраты и поздние оплаты). Транзакцию закрывает вызывающий."""
+    db.executemany("INSERT INTO pay_days(day,payments,stars) VALUES(?,?,?) ON CONFLICT(day) DO UPDATE SET "
+                   "payments=excluded.payments, stars=excluded.stars",
+                   [(day, int(v.get("payments") or 0), float(v.get("stars") or 0)) for day, v in (by_day or {}).items()
+                    if isinstance(day, str) and len(day) == 10 and isinstance(v, dict)])
+
+
+MOSCOW = dt.timezone(dt.timedelta(hours=3))
+
+
+def pulse(con, rate, now=None):
+    """Pro (Buddy Pay) для главного экрана: звёзды сегодня, вчера и за всё время — и в рублях по курсу звезды.
+    Время оплат вход не отдаёт (только день), поэтому «вчера к этому часу» — вчерашние звёзды в той же доле суток."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    local = now.astimezone(MOSCOW)
+    today, yesterday = local.date().isoformat(), (local.date() - dt.timedelta(days=1)).isoformat()
+    day = dict(con.execute("SELECT day, stars FROM pay_days WHERE day IN (?, ?)", (today, yesterday)).fetchall())
+    total = con.execute("SELECT COALESCE(SUM(stars), 0) FROM pay_days").fetchone()[0]
+    share = (local.hour * 60 + local.minute) / 1440
+    stars = {"today": day.get(today, 0), "yesterday": day.get(yesterday, 0), "total": total}
+    stars["yesterday_same"] = round(stars["yesterday"] * share)
+    return {"stars": stars, "rub": {k: round(v * rate, 2) for k, v in stars.items()}}
+
+
+def add_to_pulse(projects, pro):
+    """Pro — в общую сумму проектов главного экрана и в столбики под ней (как оплата звёздами)."""
+    rub = projects["rub"]
+    for key in ("today", "yesterday_same", "yesterday", "total"):
+        rub[key] = round(rub[key] + pro["rub"][key], 2)
+    projects["today"]["pro"] = {"XTR": pro["stars"]["today"]}
+    projects["pro"] = pro
+    return projects
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Перенаправления не выполняем: иначе ключ из заголовка ушёл бы на другой адрес."""
 
@@ -111,13 +150,16 @@ class PayClient:
 class PayBot:
     def __init__(self, db_path, client):
         self.db = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
-        self.db.execute(SCHEMA)
+        self.db.executescript(SCHEMA)
         self.db.commit()
         self.client = client
         self.version = 0
         self.status = {"state": "wait", "error": None}
         row = self.db.execute("SELECT value FROM live_meta WHERE key=?", (SAVED,)).fetchone()
         self.saved = json.loads(row[0]) if row else None       # прошлая сводка переживает перезапуск
+        if self.saved:                                          # дни Pro из прошлой сводки — сразу, до первого обновления
+            save_days(self.db, self.saved.get("stars_by_day"))
+            self.db.commit()
         self.stop_event = threading.Event()
 
     def start(self):
@@ -160,6 +202,7 @@ class PayBot:
         self.saved = {"stats": stats, "stars_by_day": self._stars(since), "fetched": time.time()}
         self.db.execute("INSERT INTO live_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                         (SAVED, json.dumps(self.saved, ensure_ascii=False)))
+        save_days(self.db, self.saved["stars_by_day"])
         self.db.commit()
         self.version += 1
 

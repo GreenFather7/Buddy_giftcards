@@ -2,7 +2,9 @@
 
 Запуск: python3 -m unittest discover -s tests
 """
+import datetime as dt
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -80,3 +82,37 @@ class PayBotTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProPulseTest(unittest.TestCase):
+    """Pro (Buddy Pay) на главном экране: сумма за сегодня, в общем итоге, дни копятся у нас."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "t.db")
+        self.bot = paybot.PayBot(self.path, FakeClient())
+        self.con = sqlite3.connect(self.path)
+
+    def tearDown(self):
+        self.con.close()
+        self.bot.db.close()
+        self.dir.cleanup()
+
+    def test_today_yesterday_and_all_time_in_rub(self):
+        self.bot.refresh()                                          # 16-го 600 звёзд, 15-го 900
+        noon = dt.datetime(2026, 12, 16, 9, 0, tzinfo=dt.timezone.utc)   # 12:00 по Москве
+        pro = paybot.pulse(self.con, 1.3, noon)
+        self.assertEqual(pro["stars"], {"today": 600, "yesterday": 900, "total": 1500, "yesterday_same": 450})
+        self.assertEqual(pro["rub"]["today"], 780)
+        projects = {"rub": {"today": 100, "yesterday_same": 50, "yesterday": 200, "total": 1000}, "today": {}}
+        paybot.add_to_pulse(projects, pro)
+        self.assertEqual(projects["rub"]["today"], 880)
+        self.assertEqual(projects["rub"]["total"], 1000 + 1950)
+        self.assertEqual(projects["today"]["pro"], {"XTR": 600})
+
+    def test_days_stay_after_they_leave_the_window(self):
+        self.bot.refresh()
+        paybot.save_days(self.bot.db, {"2026-12-16": {"payments": 3, "stars": 700}})   # следующая сводка — без 15-го
+        self.bot.db.commit()
+        days = dict(self.con.execute("SELECT day, stars FROM pay_days").fetchall())
+        self.assertEqual(days, {"2026-12-15": 900, "2026-12-16": 700})      # 15-е не пропало, 16-е обновилось
