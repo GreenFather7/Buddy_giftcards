@@ -161,8 +161,8 @@ OFF_MIN_GAP = 0.005        # и только если он хуже лучшег
 GENERIC = {
     "rhythm": ("Привет, {имя}!\nЗвёзды закончились? Пополнить можно за минуту.",
                "Купить звёзды"),
-    "second": ("Привет, {имя}!\nСпасибо, что выбрали Buddy! Звёзды можно купить за минуту.",
-               "Купить звёзды"),
+    "second": ("Привет, {имя}!\nСпасибо, что выбрали Buddy! Кроме звёзд, у нас есть Gram, Premium, подарки, Steam и гифт-карты.",
+               "Открыть Buddy"),
 }
 # Первые тексты групп. Коротко и просто: заголовок — только приветствие «Привет, {имя}!», ниже одна-две
 # короткие фразы, у каждой группы своя: Premium — когда кончается; пора пополнить — сколько брал; вторая
@@ -229,6 +229,7 @@ _EARLIER = {
         "{имя}, звёзды ещё остались?\nЕсли закончились, пополнить можно за минуту.",
     ),
     GENERIC["second"][0]: (
+        "Привет, {имя}!\nСпасибо, что выбрали Buddy! Звёзды можно купить за минуту.",
         "Спасибо, что выбрали нас! Когда снова понадобятся звёзды — всё так же быстро, в пару касаний.",
         "Спасибо, что выбрали нас! Когда снова понадобятся звёзды — **всё так же быстро**, в пару касаний.",
         "{имя}, спасибо, что выбрали нас! Когда снова понадобятся звёзды — **всё так же быстро**, в пару касаний.",
@@ -415,6 +416,9 @@ def seed(db, groups, now):
     for old, new in PLAIN_BEFORE.items():
         db.execute("UPDATE wb_variants SET text=? WHERE source='base' AND text=? AND id NOT IN "
                    "(SELECT variant FROM winback WHERE variant IS NOT NULL AND sent IS NOT NULL)", (new, old))
+    for grp, (text, label) in GENERIC.items():
+        db.execute("UPDATE wb_variants SET button=? WHERE source='base' AND grp=? AND text=? AND button<>? AND id NOT IN "
+                   "(SELECT variant FROM winback WHERE variant IS NOT NULL AND sent IS NOT NULL)", (label, grp, text, label))
     for old, new in BUTTON_BEFORE.items():
         db.execute("UPDATE wb_variants SET button=? WHERE source='base' AND button=? AND id NOT IN "
                    "(SELECT variant FROM winback WHERE variant IS NOT NULL AND sent IS NOT NULL)", (new, old))

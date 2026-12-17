@@ -665,6 +665,13 @@ class ProductTest(Base):
         text, label = self.db.execute("SELECT text, button FROM wb_variants WHERE grp='second' AND product='topup'").fetchone()
         self.assertEqual((text, label), campaign.PRODUCT_TEXTS[("second", "topup")])
 
+    def test_second_stars_alternative_tells_about_all_products(self):
+        text, label = campaign.GENERIC["second"]
+        self.assertIn("Gram, Premium, подарки, Steam и гифт-карты", text)
+        self.assertEqual(label, "Открыть Buddy")
+        self.assertEqual(self.db.execute("SELECT button FROM wb_variants WHERE grp='second' AND text=?", (text,)).fetchone()[0],
+                         "Открыть Buddy")
+
     def test_texts_for_different_products_are_not_compared(self):
         stars = next(v["id"] for v in campaign.variants(self.db) if v["grp"] == "rhythm")
         gift = next(v["id"] for v in campaign.variants(self.db, ("pending",)) if v["grp"] == "rhythm" and v["product"] == "gift")
