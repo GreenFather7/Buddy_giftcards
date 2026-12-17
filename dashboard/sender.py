@@ -111,6 +111,20 @@ def message(variant, params):
     return {"rich_message": campaign.rich_message(text, variant["grp"], variant["button"], (params or {}).get("месяцев"))}
 
 
+def emoji_note(wanted, sent):
+    """Пояснение к пробе: оставил ли Telegram анимированные эмодзи (ответ sendRichMessage — само сообщение)."""
+    if not wanted:
+        return None
+    if not isinstance(sent, dict) or "rich_message" not in sent:
+        return "Отправил пример вам в Telegram"
+    kept = len(campaign.emoji_ids(sent["rich_message"]))
+    log.info("проба рассылки: анимированных эмодзи ушло %d, Telegram оставил %d", wanted, kept)
+    if kept >= wanted:
+        return "Отправил пример: анимированных эмодзи %d, Telegram их оставил" % wanted
+    return ("Отправил пример, но Telegram заменил анимированные эмодзи обычными (оставил %d из %d) — так бывает, "
+            "если у владельца бота нет Telegram Premium" % (kept, wanted))
+
+
 class Sender:
     def __init__(self, db_path, client, now):
         self.db = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
@@ -237,27 +251,28 @@ class Sender:
         self.db.commit()
 
     def test(self, chat_id, variant_id):
-        """Пример варианта одному человеку (себе) прямо сейчас. Возвращает текст ошибки или None."""
+        """Пример варианта одному человеку (себе) прямо сейчас. Возвращает (текст ошибки или None, пояснение
+        или None): сколько анимированных эмодзи ушло и сколько из них Telegram оставил в сообщении."""
         with self._lock:
             return self._test(chat_id, variant_id)
 
     def _test(self, chat_id, variant_id):
         row = self.db.execute("SELECT id, grp, text, button FROM wb_variants WHERE id=?", (int(variant_id),)).fetchone()
         if not row:
-            return "нет такого варианта"
+            return "нет такого варианта", None
         variant = dict(zip(("id", "grp", "text", "button"), row))
         try:
             name = self._name(int(chat_id))
             msg = message(variant, dict(TEST_EXAMPLE, имя=name) if name else TEST_EXAMPLE)
-            self.client.call(SEND, dict(msg, chat_id=int(chat_id)))
+            sent = self.client.call(SEND, dict(msg, chat_id=int(chat_id)))
         except TelegramError as exc:
             if exc.code == 401:
                 self._auth_failed()
-                return "токен бота не принят"
+                return "токен бота не принят", None
             if blocked(exc):
-                return "бот не может вам написать: сначала откройте бота и нажмите «Старт»"
-            return exc.text
-        return None
+                return "бот не может вам написать: сначала откройте бота и нажмите «Старт»", None
+            return exc.text, None
+        return None, emoji_note(len(campaign.emoji_ids(msg)), sent)
 
     def _name(self, chat_id):
         """Имя для пробы — из профиля Telegram получателя (getChat); не вышло — из базы покупателей, как в рассылке."""

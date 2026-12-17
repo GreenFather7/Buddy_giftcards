@@ -94,9 +94,14 @@ class PiecesTest(unittest.TestCase):
         year = campaign.PREMIUM_BY_MONTHS[12]
         self.assertIn(campaign._emoji(year, "👑"), msg["blocks"][1]["text"])        # в тексте — значок 12 месяцев
         btn = msg["blocks"][-1]["buttons"][0]
-        self.assertEqual(btn["text"][0]["custom_emoji_id"], year)                  # и на кнопке
+        self.assertEqual(btn["text"], "Продлить")                                  # второй раз на кнопке — нет
         self.assertEqual((btn["callback_data"], btn["style"]), ("MENU_BUY_PREMIUM", "success"))
-        self.assertEqual(btn["text"][1], " Продлить")
+        bare = campaign.rich_message("Привет!\nВаш Premium скоро кончится", "premium", "Продлить", 12)
+        self.assertEqual(bare["blocks"][-1]["buttons"][0]["text"][0]["custom_emoji_id"], year)   # в тексте нет — на кнопке
+        rhythm = campaign.rich_message("Привет!\nПовторить 🔄 **500 ⭐**", "rhythm", "Повторить заказ")
+        self.assertEqual(rhythm["blocks"][-1]["buttons"][0]["text"], "Повторить заказ")          # 🔄 уже в тексте
+        lapsing = campaign.rich_message("Привет!\nЗвёзды ⭐", "lapsing", "Открыть магазин")
+        self.assertEqual(lapsing["blocks"][-1]["buttons"][0]["text"][0]["custom_emoji_id"], campaign.MENU_ICON)
         self.assertEqual(campaign.premium_icon("6"), campaign.PREMIUM_BY_MONTHS[6])
         self.assertEqual(campaign.premium_icon(None), campaign.PREMIUM_EMOJI)      # срок неизвестен — общий значок
         self.assertEqual(campaign.premium_icon(1), campaign.PREMIUM_EMOJI)
@@ -322,7 +327,7 @@ class FakeBot:
             raise self.fail[chat]
         self.methods.append(method)
         self.sent.append(payload)
-        return {"message_id": len(self.sent)}
+        return {"message_id": len(self.sent), "rich_message": payload.get("rich_message")}   # как Telegram: само сообщение
 
 
 class SenderTest(Base):
@@ -444,22 +449,31 @@ class SenderTest(Base):
         self.assertNotEqual(plain(bot.sent[0]), "Старый")
 
     def test_example_to_yourself_uses_your_real_name(self):
-        vid = self.variant("premium", "{имя}, Premium до {дата}", "Продлить")
+        vid = self.variant("premium", "{имя}, Premium 👑 до {дата}", "Продлить")
         self.db.commit()                                                 # у отправки своё соединение с базой
         bot = FakeBot(names={777: "Дима 🚀 Мартынов"})
-        self.assertIsNone(self.make(bot).test(777, vid))
-        self.assertEqual(plain(bot.sent[0]), "Дима, Premium до 20 декабря")   # имя — из профиля Telegram
+        problem, note = self.make(bot).test(777, vid)
+        self.assertIsNone(problem)
+        self.assertEqual(plain(bot.sent[0]), "Дима, Premium 👑 до 20 декабря")   # имя — из профиля Telegram
         self.assertEqual(button_of(bot.sent[0])["callback_data"], "MENU_BUY_PREMIUM")
-        self.assertEqual(button_of(bot.sent[0])["text"][0]["custom_emoji_id"], campaign.PREMIUM_BY_MONTHS[12])
+        self.assertIn(campaign.PREMIUM_BY_MONTHS[12], campaign.emoji_ids(bot.sent[0]))   # проба — Premium на 12 месяцев
+        self.assertIn("Telegram их оставил", note)                       # FakeBot возвращает то, что получил
         self.db.execute("INSERT INTO people(user_id, username, name, search, fetched) VALUES(555, '', 'Оля', 'оля', 0)")
         self.db.commit()
         bot = FakeBot()                                                  # профиль не прочитать — имя из базы
-        self.assertIsNone(self.make(bot).test(555, vid))
-        self.assertEqual(plain(bot.sent[0]), "Оля, Premium до 20 декабря")
+        self.assertIsNone(self.make(bot).test(555, vid)[0])
+        self.assertEqual(plain(bot.sent[0]), "Оля, Premium 👑 до 20 декабря")
         bot = FakeBot()                                                  # имени нигде нет — без обращения
-        self.assertIsNone(self.make(bot).test(888, vid))
-        self.assertEqual(plain(bot.sent[0]), "Premium до 20 декабря")
-        self.assertIn("Старт", self.make(FakeBot({777: sender.TelegramError(403, "x")}, {777: "Дима"})).test(777, vid))
+        self.assertIsNone(self.make(bot).test(888, vid)[0])
+        self.assertEqual(plain(bot.sent[0]), "Premium 👑 до 20 декабря")
+        problem, _ = self.make(FakeBot({777: sender.TelegramError(403, "x")}, {777: "Дима"})).test(777, vid)
+        self.assertIn("Старт", problem)
+
+    def test_example_says_when_telegram_dropped_animated_emoji(self):
+        self.assertIsNone(sender.emoji_note(0, {}))
+        self.assertIn("оставил 0 из 2", sender.emoji_note(2, {"rich_message": {"blocks": [{"text": "⭐ 👑"}]}}))
+        self.assertIn("их оставил", sender.emoji_note(1, {"rich_message": {"blocks": [
+            {"text": [{"type": "custom_emoji", "custom_emoji_id": "1", "alternative_text": "⭐"}]}]}}))
 
 
 class ReviewTest(Base):

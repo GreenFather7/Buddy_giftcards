@@ -664,8 +664,8 @@ def make_handler(config, store, syncer):
                 self._json(400, {"error": "нужен ваш числовой Telegram ID"})
                 return
             test_sends.append(time.time())
-            problem = sender.test(int(chat), int(body.get("variant")))
-            self._json(400 if problem else 200, {"error": problem} if problem else {"ok": True})
+            problem, note = sender.test(int(chat), int(body.get("variant")))
+            self._json(400 if problem else 200, {"error": problem} if problem else {"ok": True, "note": note})
 
         def _manage(self, body):
             """Владелец добавляет партнёра, выпускает ему новую ссылку или удаляет его."""

@@ -230,9 +230,20 @@ def rich_text(line, premium=PREMIUM_EMOJI):
     return parts + _emojis(line[pos:], premium)
 
 
-def button(group, label, premium=PREMIUM_EMOJI):
+def emoji_ids(rich):
+    """Номера анимированных эмодзи в RichText, блоках или целом сообщении (как ушло или как вернул Telegram)."""
+    if isinstance(rich, dict):
+        found = [rich["custom_emoji_id"]] if rich.get("type") == "custom_emoji" and rich.get("custom_emoji_id") else []
+        return found + [i for value in rich.values() for i in emoji_ids(value)]
+    if isinstance(rich, list):
+        return [i for item in rich for i in emoji_ids(item)]
+    return []
+
+
+def button(group, label, premium=PREMIUM_EMOJI, used=()):
     """Кнопка внутри сообщения — как в меню бота: нажатие сразу открывает раздел (Premium, звёзды или меню).
-    Значок — как у той же кнопки в боте: Premium (срока человека), «Повторить», «Звёзды», «Главное меню»."""
+    Значок — как у той же кнопки в боте: Premium (срока человека), «Повторить», «Звёзды», «Главное меню».
+    Если такой же значок уже есть в тексте (used), кнопка без значка — один значок дважды не ставим."""
     action = ACTIONS.get(group, "shop")
     if action == "premium":
         icon = _emoji(premium, "👑")
@@ -240,7 +251,8 @@ def button(group, label, premium=PREMIUM_EMOJI):
         icon = _emoji(TEXT_EMOJI["🔄"], "🔄") if label.lower().startswith("повтор") else _emoji(STAR_ICON, "⭐")
     else:
         icon = _emoji(MENU_ICON, "⭐")
-    return {"text": [icon, " " + label], "style": BUTTON_STYLE, "callback_data": BUTTONS[action]}
+    text = label if icon["custom_emoji_id"] in used else [icon, " " + label]
+    return {"text": text, "style": BUTTON_STYLE, "callback_data": BUTTONS[action]}
 
 
 HEADING_SIZE = 2                          # заголовок-приветствие: 1 — самый крупный, 6 — самый мелкий
@@ -255,7 +267,7 @@ def rich_message(text, group, label, months=None):
     blocks = [{"type": "paragraph", "text": rich_text(line, premium)} for line in lines]
     if len(blocks) > 1:
         blocks[0] = {"type": "heading", "text": rich_text(lines[0], premium), "size": HEADING_SIZE}
-    blocks.append({"type": "buttons", "buttons": [button(group, label, premium)]})
+    blocks.append({"type": "buttons", "buttons": [button(group, label, premium, set(emoji_ids(blocks)))]})
     return {"blocks": blocks, "skip_entity_detection": True}
 
 

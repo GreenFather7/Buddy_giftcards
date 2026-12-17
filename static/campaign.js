@@ -71,7 +71,7 @@
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) { say(data.error || 'Не получилось', true); return; }
-      say(okText || 'Готово');
+      say(data.note || okText || 'Готово');      // у пробы — оставил ли Telegram анимированные эмодзи
       if (ui.reload) ui.reload();
     } catch (err) {
       say('Нет связи с сервером', true);
@@ -85,7 +85,7 @@
     ui.toast.classList.toggle('bad', !!bad);
     ui.toast.hidden = false;
     clearTimeout(say.timer);
-    say.timer = setTimeout(() => { ui.toast.hidden = true; }, 3500);
+    say.timer = setTimeout(() => { ui.toast.hidden = true; }, Math.max(3500, text.length * 70));   // длинное — дольше
   }
 
   function myId() {

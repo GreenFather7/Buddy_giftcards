@@ -348,7 +348,7 @@ class DemoSender:
     status = {"state": "idle", "error": None, "bot": "buddy_demo_bot"}
 
     def test(self, chat_id, variant_id):
-        return None
+        return None, "Демо: пример никуда не отправлен"
 
 
 def seed_campaign(store, now):
