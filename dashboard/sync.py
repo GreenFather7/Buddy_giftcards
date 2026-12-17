@@ -51,6 +51,7 @@ SOURCES = (
 FEED_OF = {feed.bot: feed for feed in FEEDS if feed.bot != MAIN}
 BACKFILL_PAGES = 3           # страниц истории на таблицу за проход: продажи бота звёзд не должны ждать
 RETRY_SOON = 2 * 60          # пауза после временного сбоя раздела
+LOCKED_RETRY = 5             # база занята другой записью — весь проход повторяем через столько секунд
 RETRY_LATER = 3600           # пауза, если раздел закрыт или его строки не удалось разобрать
 CLOSED = (401, 403, 404)     # раздел выключен или не открыт для ключа
 
@@ -123,6 +124,13 @@ class Syncer(threading.Thread):
         except ApiError as exc:
             self.status["error"] = "API недоступен (%s)" % brief(exc)
             log.warning("ошибка API: %s", exc)
+        except sqlite3.OperationalError as exc:
+            if "locked" in str(exc):     # база на секунды занята другой записью (рассылка, кометы проектов): повторим
+                log.warning("база занята другой записью — повторю через %d с", LOCKED_RETRY)
+                pause = LOCKED_RETRY
+            else:
+                self.status["error"] = "Сбой синхронизации: %s" % exc
+                log.exception("сбой синхронизации")
         except Exception as exc:  # не даём фоновому потоку умереть
             self.status["error"] = "Сбой синхронизации: %s" % exc
             log.exception("сбой синхронизации")

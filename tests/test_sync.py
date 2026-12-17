@@ -201,6 +201,20 @@ class SyncTest(unittest.TestCase):
         self.assertIn("база была занята", self.syncer.status["bots"]["gram"]["error"])
         self.assertLessEqual(self.syncer.paused_until["gram"] - start, sync.RETRY_SOON + 5)
 
+    def test_busy_database_in_the_main_pass_is_retried_in_seconds_quietly(self):
+        # Arrange: всё загружено; запись счетов натыкается на занятую базу (пишет рассылка)
+        self.cycles(10)
+        def busy(*args, **kwargs):
+            raise sqlite3.OperationalError("database is locked")
+        self.syncer.store.upsert_invoices = busy
+
+        # Act
+        pause = self.syncer.cycle()
+
+        # Assert: не «сбой синхронизации», а короткий повтор
+        self.assertIsNone(self.syncer.status["error"])
+        self.assertLessEqual(pause, sync.LOCKED_RETRY)
+
     def test_pass_that_failed_halfway_is_not_half_saved(self):
         # Arrange: всё загружено; приходит новая оплата, а API падает посреди прохода
         self.cycles(10)
