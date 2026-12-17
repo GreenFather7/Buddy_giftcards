@@ -556,3 +556,47 @@ class ProgressTest(Base):
 
     def test_no_sending_yet_means_no_progress(self):
         self.assertEqual(campaign.progress(self.db, NOW)["weeks"], [])
+
+
+class ReturnsTest(Base):
+    """Кто купил после нашего сообщения — пометка в ленте и карточке; общий уровень работы рассылок."""
+
+    def test_purchase_within_a_week_after_a_delivered_message_is_marked(self):
+        self.picked(1, ago(3), variant=1)                                   # написали 3 дня назад
+        self.picked(2, ago(3), control=1)                                   # контроль — не писали
+        self.picked(3, ago(20), variant=1)                                  # писали давно
+        rows = [{"user_id": "1", "ts": ago(1)}, {"user_id": "2", "ts": ago(1)}, {"user_id": "3", "ts": ago(1)},
+                {"user_id": "1", "ts": ago(4)}, {"user_id": "x", "ts": ago(1)}]
+        marked = winback.mark_returns(self.db, rows)
+        self.assertEqual(marked[0]["wb"]["title"], "Пора пополнить")
+        self.assertNotIn("wb", marked[1])                                   # контролю не писали
+        self.assertNotIn("wb", marked[2])                                   # больше недели прошло
+        self.assertNotIn("wb", marked[3])                                   # купил до сообщения
+        self.assertNotIn("wb", marked[4])
+        self.db.execute("UPDATE winback SET ok=0 WHERE user_id=1")          # не дошло — заблокировал бота
+        self.assertNotIn("wb", winback.mark_returns(self.db, rows[:1])[0])
+
+    def test_person_card_lists_messages_and_what_was_bought_after(self):
+        self.picked(1, ago(10), variant=1, bought=True)
+        self.picked(1, ago(30), variant=1, reason="second")
+        got = winback.person_messages(self.db, "1")
+        self.assertEqual([(m["title"], m["bought"], m["delivered"]) for m in got],
+                         [("Пора пополнить", 1, True), ("Вторая покупка", 0, True)])
+        self.assertEqual(got[0]["rub"], 175)
+
+    def test_overall_level_and_people_returned_over_control(self):
+        self.assertIsNone(campaign.overall(self.db, NOW)["level"])
+        uid = 1
+        for i in range(200):                                                # с сообщением купили 10%
+            self.picked(uid, ago(20), variant=1, bought=i < 20)
+            uid += 1
+        for i in range(50):                                                 # без сообщения — 4%
+            self.picked(uid, ago(20), control=1, bought=i < 2)
+            uid += 1
+        self.picked(uid, ago(2), variant=1)                                 # неделя ещё не прошла
+        got = campaign.overall(self.db, NOW)
+        self.assertEqual((got["sent"], got["closed"], got["waiting"]), (201, 200, 1))
+        self.assertEqual((got["rate"], got["control_rate"], got["per100"]), (10.0, 4.0, 6.0))
+        self.assertEqual(got["returned"], 12)                               # 6 на 100 из 200 сообщений
+        self.assertEqual(got["level"], "great")
+        self.assertEqual(got["extra_rub"], round(20 * 175 - 2 * 175 / 50 * 200))

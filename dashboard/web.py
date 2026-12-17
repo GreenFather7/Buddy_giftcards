@@ -313,6 +313,7 @@ def make_handler(config, store, syncer):
                 with_con = store.reader()
                 try:
                     out.update(queries.live(with_con, store.now()))
+                    out["feed"] = winback.mark_returns(with_con, out["feed"])   # купил после нашего сообщения
                     if live is not None:                 # оплаты smartAIbot и VPN — своими кометами на том же глобусе
                         rate = queries.star_rub(with_con, store.now())
                         out["projects"] = live_data.pulse(with_con, rate)
@@ -361,9 +362,11 @@ def make_handler(config, store, syncer):
                 out = queries.payments(
                     con, a, b, dim, val, max(0, int(q.get("offset", 0))),
                     min(200, max(1, int(q.get("limit", 50)))))
-                return dict(out, rows=named(out["rows"]))
+                return dict(out, rows=named(winback.mark_returns(con, out["rows"])))   # купил после нашего сообщения
             if path == "/api/user":
                 out = queries.user(con, q["id"])
+                if isinstance(out, dict) and str(q["id"]).isdigit():
+                    out = dict(out, winback=winback.person_messages(con, q["id"]))   # что ему писали и что купил после
                 who = people.who(q["id"]) if people else None
                 if live is not None and isinstance(out, dict):     # он же в GPT и VPN — по тому же Telegram ID
                     projects = live_data.person(con, q["id"], queries.star_rub(con, now))

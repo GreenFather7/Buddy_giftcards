@@ -323,3 +323,48 @@ def report(con, now):
     return {"now": now, "last_day": last_day, "pick_hour": PICK_HOUR, "control_pct": CONTROL_PCT,
             "window_days": WINDOW_DAYS, "result_days": RESULT_DAYS, "sending": sent_ever,
             "groups": groups, "total": total, "lab": campaign.lab(con, now, GROUPS, sending(con), last_day)}
+
+
+# ---- кто купил после нашего сообщения: пометки для ленты и карточки покупателя ----
+
+def mark_returns(con, rows):
+    """Оплатам тех, кому дошло наше сообщение и кто купил в течение WINDOW_DAYS после него, — пометка wb:
+    {"group", "title", "sent"}. Это «купил после рассылки», а не «точно из-за неё»: сколько людей вернула
+    именно рассылка, видно по сравнению с контролем во вкладке «Возвраты»."""
+    uids = sorted({int(r["user_id"]) for r in rows if str(r.get("user_id") or "").isdigit()})
+    if not uids:
+        return rows
+    sends = defaultdict(list)
+    for start in range(0, len(uids), 500):
+        chunk = uids[start:start + 500]
+        for uid, sent, reason in con.execute(
+                "SELECT user_id, sent, reason FROM winback WHERE ok=1 AND control=0 AND sent IS NOT NULL "
+                "AND user_id IN (%s)" % ",".join("?" * len(chunk)), chunk):
+            sends[str(uid)].append((sent, reason))
+    if not sends:
+        return rows
+    titles = {g["key"]: g["title"] for g in GROUPS}
+    out = []
+    for row in rows:
+        ts, mark = str(row.get("ts") or ""), None
+        for sent, reason in sorted(sends.get(str(row.get("user_id")), ()), reverse=True):
+            if sent <= ts <= _fmt(_dt(sent) + timedelta(days=WINDOW_DAYS)):
+                mark = {"group": reason, "title": titles.get(reason, reason), "sent": sent}
+                break
+        out.append(dict(row, wb=mark) if mark else row)
+    return out
+
+
+def person_messages(con, user_id, limit=20):
+    """Сообщения рассылки этому человеку: группа, когда ушло, дошло ли и купил ли за неделю после (и на сколько)."""
+    titles = {g["key"]: g["title"] for g in GROUPS}
+    out = []
+    for reason, sent, ok in con.execute(
+            "SELECT reason, sent, ok FROM winback WHERE user_id=? AND control=0 AND sent IS NOT NULL "
+            "ORDER BY sent DESC LIMIT ?", (int(user_id), limit)).fetchall():
+        bought, rub = con.execute(
+            "SELECT COUNT(*), COALESCE(SUM(rub), 0) FROM orders WHERE user_id=? AND state=1 AND ts>? AND ts<=?",
+            (int(user_id), sent, _fmt(_dt(sent) + timedelta(days=WINDOW_DAYS)))).fetchone()
+        out.append({"group": reason, "title": titles.get(reason, reason), "sent": sent, "delivered": ok == 1,
+                    "bought": bought, "rub": round(rub or 0)})
+    return out

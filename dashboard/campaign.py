@@ -601,6 +601,34 @@ def progress(db, now):
     return out
 
 
+OVERALL_MIN_SENT = 100    # меньше стольких закрытых отправок — уровень не ставим (цифра случайная)
+LEVELS = ((0, "bad"), (1, "weak"), (3, "good"))   # человек на 100 сообщений сверх контроля: до 0 — не помогает…
+
+
+def overall(db, now):
+    """Общий итог всех рассылок за всё время: сколько писали, сколько купили за неделю после сообщения против
+    тех, кому не писали (контроль), сколько людей и рублей рассылка вернула сверх них и уровень работы."""
+    n = b = cn = cb = 0
+    r = cr = 0.0
+    for _, control, _, _, sent, bought, rub, _, _ in outcomes(db, now, days=3650):
+        if control:
+            cn, cb, cr = cn + 1, cb + bought, cr + rub
+        elif sent:
+            n, b, r = n + 1, b + bought, r + rub
+    t = datetime.strptime(now[:19], FMT)
+    sent_all, waiting = db.execute(
+        "SELECT COUNT(*), COALESCE(SUM(sent > ?), 0) FROM winback WHERE control=0 AND ok=1 AND sent IS NOT NULL",
+        ((t - timedelta(days=WINDOW_DAYS)).strftime(FMT),)).fetchone()
+    per100 = _per100(n, b, cn, cb)
+    level = None
+    if per100 is not None and n >= OVERALL_MIN_SENT:
+        level = next((name for top, name in LEVELS if per100 <= top), "great")
+    return {"sent": sent_all, "closed": n, "rate": _rate(b, n), "control": cn, "control_rate": _rate(cb, cn),
+            "per100": None if per100 is None else round(per100, 2),
+            "returned": None if per100 is None else max(0, round(per100 * n / 100)),
+            "extra_rub": round(r - cr / cn * n) if n and cn else None, "waiting": waiting, "level": level}
+
+
 # ---- для вкладки «Возвраты» ----
 
 def _rate(bought, n):
@@ -619,7 +647,8 @@ def lab(db, now, groups, sending_state, last_day):
     blocks = {v: (n, b or 0) for v, n, b in db.execute(
         "SELECT variant, COUNT(*), SUM(ok=0) FROM winback WHERE sent IS NOT NULL AND variant IS NOT NULL AND at>=? "
         "GROUP BY variant", (since,))}
-    out = {"groups": {}, "journal": journal(db), "learned_at": learned.get("at"), "progress": progress(db, now)}
+    out = {"groups": {}, "journal": journal(db), "learned_at": learned.get("at"), "progress": progress(db, now),
+           "overall": overall(db, now)}
     for g in groups:
         key = g["key"]
         vstats, astats = {}, {label: [0, 0, 0, 0, 0.0] for label, _ in ARMS[key]}

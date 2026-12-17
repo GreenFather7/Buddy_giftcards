@@ -528,18 +528,26 @@
       badge,
       h('span', { class: 'feed-title', text: orderTitle(o, true) }),
       h('span', { class: 'feed-sum', text: rub(o.rub) }),
-      h('span', { class: 'feed-sub' }, who, who ? h('span', { class: 'sep', text: '·' }) : null, newBadge(o), h('span', { class: 'ago' })));
+      h('span', { class: 'feed-sub' }, who, who ? h('span', { class: 'sep', text: '·' }) : null, newBadge(o), returnBadge(o),
+        h('span', { class: 'ago' })));
     const li = h('li', { class: fresh ? 'fresh' : null }, item);
     li.dataset.order = String(o.id);
     setRowTime(li, o, nowMs);
     return li;
   }
 
+  /** Купил в течение недели после нашего сообщения рассылки — пометка «↩ после рассылки» (какой и когда — в подсказке). */
+  function returnBadge(o) {
+    if (!o.wb) return null;
+    return h('span', { class: 'feed-wb', text: '↩ после рассылки',
+      title: 'Купил после сообщения «' + o.wb.title + '» от ' + whenText(o.wb.sent) });
+  }
+
   // Строки ленты живут между обновлениями: уже показанная оплата не пересоздаётся, поэтому фото, аватарки и значки
   // не мигают. Пересоздаём строку, только если в ней что-то поменялось (например, узнали имя покупателя).
   const feedNodes = new Map();                                // номер оплаты → { li, sig }
   const rowSig = (o) => JSON.stringify([o.rub, o.profit, o.state, o.title, o.qty, o.product, o.project, o.amount, o.first, o.self,
-    o.who ? [o.who.name, o.who.username] : null]);
+    o.who ? [o.who.name, o.who.username] : null, o.wb ? o.wb.sent : null]);
   const FEED_SLIDE_MS = 520;
   const FEED_SLIDE_ROWS = 16;                                // плавно сдвигаем только верхние строки — их и видно
   let feedInView = true;                                     // верх ленты на экране (следит IntersectionObserver ниже)
@@ -1171,6 +1179,19 @@
       })));
   }
 
+  /** Сообщения рассылки человеку: какая группа, когда, и купил ли за неделю после (и на сколько). */
+  function personMessages(list) {
+    const ul = h('ul', { class: 'person-wb' });
+    for (const m of list) {
+      const result = !m.delivered ? 'не дошло — бот заблокирован'
+        : m.bought ? 'купил после: ' + int(m.bought) + ' ' + plural(m.bought, 'оплата', 'оплаты', 'оплат') + ' на ' + rub(m.rub)
+          : 'за неделю после не купил';
+      ul.append(h('li', { class: m.bought ? 'won' : null }, h('span', { class: 'person-wb-what', text: m.title + ' · ' + whenText(m.sent) }),
+        h('span', { class: 'person-wb-result', text: result })));
+    }
+    return h('div', { class: 'card' }, h('h3', { text: 'Рассылки' }), ul);
+  }
+
   async function openUser(id, who) {
     hideTip();
     if ($('drawer').hidden) {
@@ -1196,6 +1217,7 @@
     const pr = (u.projects && u.projects.totals) || {};
     const inProjects = Object.keys(pr).length > 0;
     const body = [whoCard(known, id)];
+    if (u.winback && u.winback.length) body.push(personMessages(u.winback));   // что ему писала рассылка и купил ли после
     if (inProjects) body.push(personPlaces(u, pr), personProjectPays(u.projects.rows || []));
     if (inProjects && !u.orders) {                          // в боте звёзд не покупал — его цифр не показываем
       body.push(h('p', { class: 'muted person-none', text: 'В боте звёзд (и в Gram и Steam) не покупал.' }));

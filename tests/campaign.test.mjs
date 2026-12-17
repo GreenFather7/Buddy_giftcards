@@ -45,3 +45,11 @@ test('прогресс словами: на сколько процентов л
   assert.equal(plain(C.progressChange({ start: -1, now: 0.5, delta: 1.5, change: null }).text), '+1,5 на 100 сообщений с первых недель');
   assert.equal(C.progressChange({ now: 2, start: null, delta: null }), null);
 });
+
+test('шкала рассылок: отметка от «не помогает» до «отлично»', () => {
+  const C = load();
+  assert.equal(C.scalePos(-3), 0);              // хуже −1 на 100 — у левого края
+  assert.equal(Math.round(C.scalePos(0)), 17);  // ноль — граница «не помогает» и «слабо»
+  assert.equal(Math.round(C.scalePos(3)), 67);  // 3 на 100 — граница «хорошо» и «отлично»
+  assert.equal(C.scalePos(9), 100);
+});

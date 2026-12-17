@@ -219,9 +219,53 @@
     .format(Date.UTC(+w.slice(0, 4), +w.slice(5, 7) - 1, +w.slice(8, 10)));
 
   /** Главный показатель: сколько человек на 100 сообщений рассылка возвращает сверх «купили бы и так», по неделям. */
+  // Уровень работы всех рассылок: сколько человек на 100 сообщений возвращают сверх тех, кто купил бы и так.
+  const LEVELS = [['bad', 'не помогает'], ['weak', 'слабо'], ['good', 'хорошо'], ['great', 'отлично']];
+  const SCALE = { from: -1, to: 5 };                          // где на шкале стоит отметка: от −1 до 5 на 100
+
+  /** Положение отметки на шкале в процентах. */
+  function scalePos(per100) {
+    const v = Math.min(SCALE.to, Math.max(SCALE.from, per100 || 0));
+    return (v - SCALE.from) / (SCALE.to - SCALE.from) * 100;
+  }
+
+  /** Общий итог всех рассылок: шкала «не помогает → отлично», сколько вернули людей и рублей сверх контроля. */
+  function overallBlock(lab) {
+    const o = lab && lab.overall, box = el('div', 'wb-overall');
+    box.append(el('h3', null, 'Как работают рассылки'));
+    if (!o || !o.sent) {
+      box.append(el('p', 'wb-line', 'Шкала оживёт через неделю после первых отправок: тогда станет видно, сколько людей '
+        + 'рассылка вернула сверх тех, кто купил бы и так.'));
+      return box;
+    }
+    const scale = el('div', 'wb-scale');
+    scale.setAttribute('role', 'img');
+    scale.setAttribute('aria-label', o.level ? 'Уровень: ' + LEVELS.find(([k]) => k === o.level)[1] : 'Уровень пока не ясен');
+    for (const [key, label] of LEVELS) scale.append(el('span', 'wb-seg ' + key + (key === o.level ? ' on' : ''), label));
+    if (o.level) {
+      const mark = el('i', 'wb-mark');
+      mark.style.left = scalePos(o.per100).toFixed(1) + '%';
+      scale.append(mark);
+    }
+    box.append(scale);
+    if (!o.level) box.append(el('p', 'wb-overall-head', 'Оценки пока нет: мало закрытых итогов'));
+    else if (o.level === 'bad') box.append(el('p', 'wb-overall-head', 'Пока не видно пользы: без сообщения покупают не реже'));
+    else {
+      box.append(el('p', 'wb-overall-head', 'Вернули ≈ ' + int(o.returned) + ' ' + plural(o.returned, 'человека', 'человек', 'человек')
+        + (o.extra_rub > 0 ? ' и ≈ ' + int(o.extra_rub) + ' ₽' : '') + ' сверх тех, кто купил бы и так'));
+    }
+    const lines = ['Написали ' + int(o.sent) + ' ' + plural(o.sent, 'человеку', 'людям', 'людям')
+      + (o.waiting ? ' · ждём итога у ' + int(o.waiting) : '')];
+    if (o.closed && o.control_rate != null) {
+      lines.push('Купили за неделю после сообщения ' + pct(o.rate) + ', без сообщения — ' + pct(o.control_rate));
+    }
+    for (const line of lines) box.append(el('p', 'wb-line', line));
+    return box;
+  }
+
   function progressBlock(lab) {
     const p = lab && lab.progress, box = el('div', 'wb-progress');
-    box.append(el('h3', null, 'Прогресс рассылки'));
+    box.append(overallBlock(lab), el('h3', null, 'Прогресс рассылки'));
     if (!p || p.now == null) {
       box.append(el('p', 'wb-line', 'Появится через неделю после первых отправок: смотрим, сколько людей рассылка '
         + 'вернула сверх тех, кто купил бы и так.'));
@@ -279,5 +323,5 @@
   /** @param {{toast: HTMLElement, reload: function()}} nodes */
   function mount(nodes) { ui = nodes; }
 
-  window.BuddyCampaign = { mount, panel, groupBlock, journalBlock, progressBlock, progressChange, variantLine, leader, armLine };
+  window.BuddyCampaign = { mount, panel, groupBlock, journalBlock, progressBlock, progressChange, variantLine, leader, armLine, scalePos };
 })();
