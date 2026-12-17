@@ -162,11 +162,12 @@
     const text = el('textarea');
     text.rows = 3;
     text.maxLength = 700;
-    text.placeholder = 'Текст сообщения. **Так** — жирным. Можно {звёзды} — сколько брал в прошлый раз'
+    text.placeholder = 'Текст сообщения. {имя} — имя из профиля, **так** — жирным'
+      + (groupKey === 'rhythm' || groupKey === 'second' ? ', {звёзды} — сколько брал в прошлый раз' : '')
       + (groupKey === 'premium' ? ', {дата} — когда кончается Premium' : '');
     const btn = el('input');
     btn.maxLength = 40;
-    btn.placeholder = 'Ссылка-действие внизу, например «Купить звёзды»';
+    btn.placeholder = 'Надпись кнопки, например «Купить звёзды» — откроет раздел, как в меню бота';
     details.append(text, btn, button('primary', 'На проверку', () => {
       act('propose', { group: groupKey, text: text.value, button: btn.value, why: 'добавлен вручную' },
         'Добавлен — одобрите, и он пойдёт людям');

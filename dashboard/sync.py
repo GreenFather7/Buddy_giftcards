@@ -177,6 +177,10 @@ class Syncer(threading.Thread):
         if n:
             log.info("возвраты: выбрано %d человек", n)
             self.store.bump()
+            if self.people is not None:          # рассылка обращается по имени — подтянуть имена выбранных
+                day = self.store.now()[:10]
+                self.people.want(uid for (uid,) in self.store.db.execute(
+                    "SELECT user_id FROM winback WHERE day=? AND control=0 AND variant IS NOT NULL AND sent IS NULL", (day,)))
 
     def _undo(self):
         """Отменяет недописанный проход: иначе строки остались бы записанными, а итоги по ним — нет."""

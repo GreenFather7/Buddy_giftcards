@@ -10,7 +10,7 @@
   const rub = (n) => NF.format(Math.round(n || 0)) + ' ₽';
   const share = (part, all) => (all > 0 ? Math.round(part / all * 100) + '%' : '—');
   // Что бот подставит каждому своё: подписи для плашек в тексте
-  const SLOTS = { 'звёзды': 'сколько брал', 'дата': 'дата конца' };
+  const SLOTS = { 'звёзды': 'сколько брал', 'дата': 'дата конца', 'имя': 'имя' };
 
   function plural(n, one, few, many) {
     const t = Math.abs(n) % 100, u = t % 10;
@@ -86,8 +86,8 @@
     return box;
   }
 
-  /** Пузырь сообщения как в Telegram: **так** — жирным, подстановки — плашками, внизу жирная ссылка-действие
-   *  (кнопок под сообщением нет: ссылка сразу открывает нужный раздел бота). */
+  /** Пузырь сообщения как в Telegram: **так** — жирным, подстановки — плашками ({имя} — имя из профиля),
+   *  под ним — кнопка как в меню бота: нажатие сразу открывает раздел (Premium, звёзды или меню). */
   function message(group) {
     const bubble = el('div', 'wb-msg');
     const text = el('p', 'wb-msg-text');
@@ -102,8 +102,9 @@
       }
       if (bold) text.append(host);
     }
-    text.append(el('br'), el('br'), el('span', 'wb-msg-link', '👉 ' + group.button));
-    bubble.append(text);
+    const btn = el('span', 'wb-msg-btn', group.button);
+    btn.title = 'Кнопка как в меню бота: сразу открывает раздел';
+    bubble.append(text, btn);
     return bubble;
   }
 

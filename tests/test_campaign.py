@@ -64,15 +64,28 @@ class PiecesTest(unittest.TestCase):
 
     def test_variant_rules(self):
         self.assertIsNone(campaign.check_variant("rhythm", "Привет, {звёзды}", "Купить"))
-        self.assertIn("непонятные", campaign.check_variant("rhythm", "Привет, {имя}", "Купить"))
+        self.assertIn("непонятные", campaign.check_variant("rhythm", "Привет, {ник}", "Купить"))
         self.assertIn("Premium", campaign.check_variant("rhythm", "До {дата}", "Купить"))
-        self.assertIn("ссылки", campaign.check_variant("rhythm", "Привет", "К" * 41))
-        self.assertIn("ссылки", campaign.check_variant("rhythm", "Привет", "**Купить**"))
+        self.assertIn("кнопки", campaign.check_variant("rhythm", "Привет", "К" * 41))
+        self.assertIn("кнопке", campaign.check_variant("rhythm", "Привет", "**Купить**"))
+        self.assertIsNone(campaign.check_variant("dormant", "{имя}, привет", "Открыть"))
 
-    def test_rich_message_escapes_everything_but_bold_and_our_link(self):
-        got = campaign.rich("A <i>x</i> & **жирно**", "Купить звёзды", "https://t.me/bot?start=wb-stars-1")
-        self.assertEqual(got, 'A &lt;i&gt;x&lt;/i&gt; &amp; <b>жирно</b>\n\n'
-                              '<b><a href="https://t.me/bot?start=wb-stars-1">👉 Купить звёзды</a></b>')
+    def test_rich_text_escapes_everything_but_bold(self):
+        self.assertEqual(campaign.rich("A <i>x</i> & **жирно**"), "A &lt;i&gt;x&lt;/i&gt; &amp; <b>жирно</b>")
+
+    def test_button_is_the_bots_own_menu_button(self):
+        self.assertEqual(campaign.button("premium", "Продлить")["callback_data"], "MENU_BUY_PREMIUM")
+        self.assertEqual(campaign.button("rhythm", "Купить")["callback_data"], "MENU_BUY_SELF")
+        self.assertEqual(campaign.button("dormant", "Открыть")["callback_data"], "BACK")
+        self.assertEqual(campaign.button("second", "Купить")["style"], "success")
+
+    def test_name_from_profile_or_greeting_without_it(self):
+        self.assertEqual(campaign.fill("Привет, {имя}! Как дела?", {"имя": "Аня"}), "Привет, Аня! Как дела?")
+        self.assertEqual(campaign.fill("Привет, {имя}! Как дела?", {}), "Привет! Как дела?")
+        self.assertEqual(campaign.fill("{имя}, спасибо!", {}), "Спасибо!")
+        self.assertEqual(campaign.clean_name("🔥Макс🔥"), "Макс")
+        self.assertIsNone(campaign.clean_name("🔥🔥 ✨"))
+        self.assertEqual(campaign.clean_name("Александр Сергеевич Пушкин-Великий"), "Александр")
         self.assertIn("группы", campaign.check_variant("vip", "Привет", "Купить"))
 
     def test_weights_split_people_by_share_and_stay_stable(self):
@@ -271,9 +284,11 @@ class SenderTest(Base):
         self.assertEqual(s.tick(), 0)                                    # второй раз не шлём
         msg = bot.sent[0]
         self.assertIn("<b>500 ⭐</b>", msg["text"])                       # оформление: жирным
-        self.assertNotIn("reply_markup", msg)                            # без кнопок под сообщением
         self.assertEqual(msg["parse_mode"], "HTML")
-        self.assertIn('href="https://t.me/buddy_stars_bot?start=wb-stars-', msg["text"])   # сразу к покупке звёзд
+        self.assertNotIn("href", msg["text"])                            # без ссылок в тексте
+        btn = msg["reply_markup"]["inline_keyboard"][0][0]
+        self.assertEqual((btn["callback_data"], btn["style"]), ("MENU_BUY_SELF", "success"))   # кнопка меню бота
+        self.assertIn("icon_custom_emoji_id", btn)
 
     def test_blocked_bot_is_marked_and_bad_token_pauses(self):
         self.queue([1, 2, 3])
@@ -289,6 +304,20 @@ class SenderTest(Base):
         self.assertEqual(s2.tick(), 0)
         self.assertEqual(s2.status["state"], "error")
         self.assertEqual(s2.tick(), 0)                                    # пауза на час — не стучимся
+
+    def test_people_with_a_known_name_go_first_and_others_wait_for_it(self):
+        vid = self.variant("rhythm", "Привет, {имя}! Звёзды?", "Купить")
+        self.queue([1, 2], variant=vid)
+        self.db.execute("INSERT INTO people(user_id, username, name, search, fetched) VALUES(1, 'anya', 'Аня', 'аня', 0)")
+        self.db.execute("INSERT INTO meta(key,value) VALUES('wb_send','on')")
+        self.db.commit()
+        bot = FakeBot()
+        s = sender.Sender(self.store.db_path, bot, lambda: "2026-12-16 17:10:00")    # 5 минут после выбора
+        self.assertEqual(s.tick(), 1)
+        self.assertEqual(bot.sent[0]["text"], "Привет, Аня! Звёзды?")
+        s.now = lambda: "2026-12-16 17:20:00"                                         # имя так и не пришло
+        self.assertEqual(s.tick(), 1)
+        self.assertEqual(bot.sent[1]["text"], "Привет! Звёзды?")
 
     def test_daily_cap_holds_even_if_switched_on_after_the_pick(self):
         self.queue(range(1, 31))
@@ -349,8 +378,8 @@ class SenderTest(Base):
         self.db.commit()                                                 # у отправки своё соединение с базой
         bot = FakeBot()
         self.assertIsNone(self.make(bot).test(777, vid))
-        self.assertTrue(bot.sent[0]["text"].startswith("Premium до 20 декабря\n\n<b><a href="))
-        self.assertIn("start=wb-premium-%d" % vid, bot.sent[0]["text"])   # сразу в раздел Premium
+        self.assertEqual(bot.sent[0]["text"], "Premium до 20 декабря")
+        self.assertEqual(bot.sent[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "MENU_BUY_PREMIUM")
         self.assertIn("Старт", self.make(FakeBot({777: sender.TelegramError(403, "x")})).test(777, vid))
 
 

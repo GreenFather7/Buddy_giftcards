@@ -7,12 +7,14 @@
 Пишем сегодняшним выбранным вне контроля, с SEND_FROM до SEND_UNTIL по часам бота, пачками по BATCH
 с паузой PAUSE (лимиты Telegram), и не больше дневного лимита (wb_cap) — даже если включили после выбора.
 Отметка «отправлено» сохраняется сразу после каждого сообщения: перезапуск посреди пачки не даст повтора.
-Сообщение — оформленный текст (HTML) без кнопок: внизу жирная ссылка-действие /start wb-<раздел>-<вариант>,
-по которой бот сразу открывает нужный раздел (Premium, покупку звёзд или меню).
+Сообщение — оформленный текст (HTML) с обращением по имени из профиля и кнопкой под ним — той же, что в меню
+бота (Premium, «Купить звёзды», главное меню): нажатие обрабатывает сам бот и сразу открывает раздел.
+Сначала пишем тем, чьё имя уже известно; остальным — после NAME_WAIT (имена подтягиваются после выбора).
 Заблокировал бота (403) или Telegram прямо пишет, что чата нет, — отметка ok=0: больше не пишем.
 Другой отказ (400) — значит, что-то не так с самим сообщением: человека не трогаем, рассылку ставим на паузу.
 429 — ждём, сколько скажет Telegram. Токен не принят (401) — останавливаемся на час.
 """
+import calendar
 import json
 import logging
 import sqlite3
@@ -35,7 +37,7 @@ RETRY_AUTH = 3600
 MAX_TRIES = 3
 WAIT_MAX = 120                     # дольше по просьбе Telegram (429) за раз не ждём
 RETRY_BAD = 600                    # Telegram отклонил само сообщение — пауза, чтобы не слать вслепую
-TEST_EXAMPLE = {"звёзды": "500", "дата": "20 декабря"}
+TEST_EXAMPLE = {"звёзды": "500", "дата": "20 декабря", "имя": "Дмитрий"}
 GONE = ("chat not found", "user is deactivated", "peer_id_invalid", "user not found", "bot was blocked")
 
 
@@ -46,6 +48,11 @@ def blocked(exc):
     if exc.code == 400 and any(word in exc.text.lower() for word in GONE):
         return "нет такого чата"
     return None
+
+
+def _ts(now):
+    """Время бота строкой → секунды (считаем как UTC: обратно — через gmtime, сдвиг не важен)."""
+    return calendar.timegm(time.strptime(now[:19], "%Y-%m-%d %H:%M:%S"))
 
 
 class TelegramError(Exception):
@@ -88,19 +95,17 @@ class BotClient:
         return body.get("result")
 
 
-def link(bot_username, variant):
-    """Ссылка-действие: бот по /start wb-<раздел>-<вариант> сразу открывает раздел (Premium, звёзды, меню)."""
-    return "https://t.me/%s?start=wb-%s-%d" % (bot_username, campaign.ACTIONS.get(variant["grp"], "shop"), variant["id"])
+NAME_WAIT = 600                    # секунд после выбора ждём имя из профиля, потом пишем без обращения
 
 
-def message(variant, params, bot_username):
-    """Сообщение для sendMessage: оформленный текст с подстановками и жирной ссылкой-действием внизу,
-    без кнопок под сообщением. None — этому человеку не хватает данных для текста."""
+def message(variant, params):
+    """Сообщение для sendMessage: оформленный текст с подстановками и кнопкой раздела под ним.
+    None — этому человеку не хватает данных для текста."""
     text = campaign.fill(variant["text"], params)
     if text is None:
         return None
-    return {"text": campaign.rich(text, variant["button"], link(bot_username, variant)), "parse_mode": "HTML",
-            "link_preview_options": {"is_disabled": True}}
+    return {"text": campaign.rich(text), "parse_mode": "HTML", "link_preview_options": {"is_disabled": True},
+            "reply_markup": {"inline_keyboard": [[campaign.button(variant["grp"], variant["button"])]]}}
 
 
 class Sender:
@@ -127,12 +132,6 @@ class Sender:
                 sent = 0
             self.stop_event.wait(PAUSE if sent else IDLE)
 
-    def _bot(self):
-        if not self.status["bot"]:
-            me = self.client.call("getMe") or {}
-            self.status = dict(self.status, bot=me.get("username"))
-        return self.status["bot"]
-
     def _auth_failed(self):
         self._paused_until = time.time() + RETRY_AUTH
         self.status = dict(self.status, state="error", error="токен бота не принят — пауза на час")
@@ -158,33 +157,31 @@ class Sender:
             if done >= cap:                       # лимит дня — даже если включили после выбора или снизили лимит
                 self.status = dict(self.status, state="cap", error=None)
                 return 0
+            # Сначала те, чьё имя уже знаем; без имени — когда после выбора прошло NAME_WAIT (имя не пришло).
+            waited = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(_ts(now) - NAME_WAIT))
             rows = self.db.execute(
-                "SELECT user_id, reason, variant, params FROM winback WHERE day=? AND control=0 AND variant IS NOT NULL "
-                "AND sent IS NULL AND COALESCE(tries,0)<? ORDER BY user_id LIMIT ?",
-                (day, MAX_TRIES, min(BATCH, cap - done))).fetchall()
+                "SELECT w.user_id, w.reason, w.variant, w.params, p.name FROM winback w "
+                "LEFT JOIN people p ON p.user_id=w.user_id WHERE w.day=? AND w.control=0 AND w.variant IS NOT NULL "
+                "AND w.sent IS NULL AND COALESCE(w.tries,0)<? AND (p.name IS NOT NULL AND p.name<>'' OR w.at<=?) "
+                "ORDER BY (p.name IS NULL OR p.name=''), w.user_id LIMIT ?",
+                (day, MAX_TRIES, waited, min(BATCH, cap - done))).fetchall()
             if not rows:
                 self.status = dict(self.status, state="idle", error=None)
-                return 0
-            try:
-                bot = self._bot()
-            except TelegramError as exc:
-                if exc.code == 401:
-                    self._auth_failed()
-                else:
-                    self.status = dict(self.status, state="error", error=exc.text)
                 return 0
             active = campaign.variants(self.db)
             by_id = {v["id"]: v for v in active}
             learned = campaign.weights(self.db) or {}
-            sent = self._send_rows(rows, day, now, bot, by_id, active, learned)
+            sent = self._send_rows(rows, day, now, by_id, active, learned)
             if sent:
                 self.version += 1
             return sent
 
-    def _send_rows(self, rows, day, now, bot, by_id, active, learned):
+    def _send_rows(self, rows, day, now, by_id, active, learned):
         sent = 0
-        for uid, reason, vid, params_json in rows:
+        for uid, reason, vid, params_json, name in rows:
             params = json.loads(params_json) if params_json else {}
+            if campaign.clean_name(name):
+                params = dict(params, имя=campaign.clean_name(name))
             variant = by_id.get(vid)
             if variant is None:       # вариант выключили после выбора — берём действующий по тем же долям
                 vid = campaign.variant_for(uid, day, reason, params, active, learned.get("variants"))
@@ -192,7 +189,7 @@ class Sender:
                 if variant is not None:
                     self.db.execute("UPDATE winback SET variant=? WHERE day=? AND user_id=?", (vid, day, uid))
             self.db.commit()
-            msg = message(variant, params, bot) if variant else None
+            msg = message(variant, params) if variant else None
             if msg is None:
                 self._fail(day, uid, "нет подходящего текста", MAX_TRIES)
                 continue
@@ -247,7 +244,7 @@ class Sender:
             return "нет такого варианта"
         variant = dict(zip(("id", "grp", "text", "button"), row))
         try:
-            msg = message(variant, TEST_EXAMPLE, self._bot())
+            msg = message(variant, TEST_EXAMPLE)
             self.client.call("sendMessage", dict(msg, chat_id=int(chat_id)))
         except TelegramError as exc:
             if exc.code == 401:

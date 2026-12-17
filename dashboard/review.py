@@ -45,8 +45,11 @@ def export(con):
             "timing": mine["arms"],
         })
     return {"now": now, "window_days": rep["window_days"], "control_pct": rep["control_pct"],
-            "placeholders": {"{звёзды}": "сколько звёзд человек брал в прошлый раз (rhythm, second)",
+            "placeholders": {"{имя}": "имя из профиля Telegram (любая группа; нет имени — обращение убирается само)",
+                             "{звёзды}": "сколько звёзд человек брал в прошлый раз (rhythm, second)",
                              "{дата}": "когда кончается Premium (только premium)"},
+            "format": "**так** — жирным; кнопка под сообщением — как в меню бота: premium открывает Premium, "
+                      "rhythm и second — покупку звёзд, lapsing и dormant — главное меню",
             "limits": {"text_max": campaign.TEXT_MAX, "button_max": campaign.BUTTON_MAX, "per_group": PER_GROUP},
             "sending": lab["sending"], "total_30d": rep["total"], "progress": lab["progress"], "groups": groups,
             "journal": lab["journal"]}

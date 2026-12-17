@@ -137,6 +137,15 @@ class People:
             out.append(dict(row, who=who) if who else row)
         return out
 
+    def want(self, uids, now=None):
+        """Попросить имена этих людей (рассылка обращается по имени): кого ещё не знаем или знаем давно."""
+        now = _now(now)
+        with self._lock:
+            for uid in uids:
+                known = self._known.get(int(uid))
+                if known is None or now - known[2] >= STALE:
+                    self._wanted.add(int(uid))
+
     # ---- для обновления данных -------------------------------------------
 
     def take(self, limit=PER_CYCLE):
