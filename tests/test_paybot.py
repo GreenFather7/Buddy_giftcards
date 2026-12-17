@@ -116,3 +116,74 @@ class ProPulseTest(unittest.TestCase):
         self.bot.db.commit()
         days = dict(self.con.execute("SELECT day, stars FROM pay_days").fetchall())
         self.assertEqual(days, {"2026-12-15": 900, "2026-12-16": 700})      # 15-е не пропало, 16-е обновилось
+
+
+class LiveClient:
+    """Вход Buddy Pay для живых оплат: /data/stars по номеру после after или за день, /people — списком."""
+
+    def __init__(self, rows):
+        self.rows, self.calls = rows, []
+
+    def get(self, path, **params):
+        self.calls.append((path, params))
+        if params.get("after"):
+            rows = [r for r in self.rows if r[0] > params["after"]]
+        else:
+            rows = [r for r in self.rows if r[5][:10] >= params["from"]]
+        return {"columns": COLS, "rows": rows, "next_after": None}
+
+    def get_list(self, path, **params):
+        return [{"user_id": int(i), "username": "u" + i, "name": "Аня"} for i in params["ids"].split(",")]
+
+
+class ProLiveTest(unittest.TestCase):
+    """Оплаты Pro онлайн: новые — кометой и строкой ленты; бывшие до запуска — только в сумме."""
+
+    NOW = dt.datetime(2026, 12, 17, 13, 0, tzinfo=dt.timezone.utc)     # 16:00 по Москве
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "t.db")
+        self.client = LiveClient([star(10, "2026-12-17"), star(11, "2026-12-17", 500)])
+        self.bot = paybot.PayBot(self.path, self.client)
+        self.con = sqlite3.connect(self.path)
+
+    def tearDown(self):
+        self.con.close()
+        self.bot.db.close()
+        self.dir.cleanup()
+
+    def test_new_payments_fly_in_and_old_ones_do_not(self):
+        self.assertEqual(self.bot.poll(self.NOW), 0)                                   # первый раз — уже бывшие
+        comets, rows = paybot.live_feed(self.con, 1.3, self.NOW)
+        self.assertEqual((comets, rows), ([], []))
+        self.client.rows += [star(12, "2026-12-17", 900), star(13, "2026-12-17", admin=True),
+                             star(14, "2026-12-17", refunded=True)]
+        later = self.NOW + dt.timedelta(seconds=20)
+        self.assertEqual(self.bot.poll(later), 1)
+        comets, rows = paybot.live_feed(self.con, 1.3, later)
+        self.assertEqual([(c["product"], c["id"], c["amount"], c["currency"]) for c in comets], [("pro", "12", 900, "XTR")])
+        self.assertEqual(rows[0]["ts"], "2026-12-17 16:00:20")                          # время — когда увидели, по Москве
+        self.assertEqual((rows[0]["title"], rows[0]["rub"], rows[0]["first_name"]), ("PRO на месяц", 1170, "Аня"))
+        self.assertEqual(self.client.calls[-1][1]["after"], 11)
+        self.assertEqual(self.bot.poll(later + dt.timedelta(seconds=20)), 0)            # курсор — уже за админом и возвратом
+        self.assertEqual(self.client.calls[-1][1]["after"], 14)
+        old = paybot.live_feed(self.con, 1.3, later + dt.timedelta(minutes=20))[0]
+        self.assertEqual(old, [])                                                        # кометы — только свежие
+
+    def test_no_payments_yet_today_then_the_first_one_is_fresh(self):
+        self.client.rows = []
+        self.assertEqual(self.bot.poll(self.NOW), 0)
+        self.client.rows = [star(20, "2026-12-17")]
+        self.assertEqual(self.bot.poll(self.NOW + dt.timedelta(seconds=20)), 1)
+
+    def test_main_screen_gets_pro_comets_and_rows(self):
+        self.bot.poll(self.NOW)
+        self.client.rows.append(star(12, "2026-12-17", 100))
+        self.bot.poll(self.NOW)
+        projects = {"rub": {"today": 0, "yesterday_same": 0, "yesterday": 0, "total": 0}, "today": {},
+                    "feed": [{"product": "ai", "id": "x", "paid_at": "2026-12-17 12:59:00", "amount": 10, "currency": "RUB"}],
+                    "rows": [{"product": "ai", "id": "x", "ts": "2026-12-17 15:59:00"}]}
+        paybot.add_to_pulse(projects, paybot.pulse(self.con, 1.3, self.NOW))
+        self.assertEqual([r["product"] for r in projects["feed"]], ["pro", "ai"])        # новые сверху
+        self.assertEqual([r["product"] for r in projects["rows"]], ["pro", "ai"])

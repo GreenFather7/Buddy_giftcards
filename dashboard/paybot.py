@@ -2,6 +2,8 @@
 
 Раз в 5 минут: сводка /stats?days=30 (вход сам кэширует её на 5 минут) и оплаты звёздами за 31 день из
 /data/stars — в сводке по дням есть только их число, суммы по дням считаем сами (без админов и возвращённых).
+Каждые LIVE_EVERY секунд — новые оплаты звёздами (после последнего номера): для комет и ленты главного экрана.
+Время оплаты вход не отдаёт (только день), поэтому время оплаты — когда мы её увидели (точность — LIVE_EVERY).
 Ключ — BUDDY_PAY_KEY, только в заголовке и только на сервере; перенаправления не выполняем.
 Ключ не принят — пауза на час, ничего не повторяем (вход может закрыть адрес после череды неверных ключей).
 На страницу личного не отдаём: из оплат берём только день, сумму и отметки; ID админов из сводки убираем.
@@ -27,10 +29,21 @@ RETRY_AUTH = 3600
 DAYS = 30
 STARS_PAGE = 20000
 MAX_PAGES = 20
+LIVE_EVERY = 20          # новые оплаты PRO звёздами — так часто (вход отдаёт их по номеру после последнего)
+LIVE_KEEP_DAYS = 3
+PULSE_MINUTES = 15        # кометы — только свежие оплаты
+PULSE_ROWS = 12
+FEED_MAX = 300
+FMT = "%Y-%m-%d %H:%M:%S"
+TITLES = {31: "PRO на месяц", 182: "PRO на полгода", 365: "PRO на год"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS live_meta(key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS pay_days(day TEXT PRIMARY KEY, payments INTEGER NOT NULL, stars REAL NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS pay_live(id INTEGER PRIMARY KEY, seen TEXT NOT NULL, day TEXT NOT NULL, amount INTEGER NOT NULL,
+  pro_days INTEGER, payer TEXT, gift INTEGER NOT NULL, backfill INTEGER NOT NULL, username TEXT, name TEXT);
 """
+CURSOR = "pay_live_after"
+PAGE_LIVE = 200
 SAVED = "paybot"
 HIDDEN_KEYS = {"admins_excluded"}
 
@@ -75,6 +88,40 @@ def star_days(columns, rows):
     return out
 
 
+def live_rows(columns, rows):
+    """Строки таблицы stars → оплаты для живой ленты: номер, день, звёзды, дни PRO, плательщик, подарок.
+    Админов и возвращённые пропускаем; непонятные строки — тоже."""
+    try:
+        at = {name: columns.index(name) for name in ("id", "date", "amount")}
+    except (ValueError, AttributeError):
+        raise ApiError(0, "Buddy Pay: в таблице оплат нет номера, даты или суммы")
+    col = lambda row, name: row[columns.index(name)] if name in columns else None
+    out = []
+    for row in rows:
+        if not isinstance(row, list) or len(row) < len(columns):
+            continue
+        pid, day, amount = row[at["id"]], row[at["date"]], row[at["amount"]]
+        if isinstance(pid, bool) or not isinstance(pid, int) or not isinstance(day, str) or len(day) < 10:
+            continue
+        if isinstance(amount, bool) or not isinstance(amount, (int, float)) or amount <= 0:
+            continue
+        if col(row, "is_admin") is True or col(row, "refunded") is True:
+            continue
+        payer = col(row, "payer_id") or col(row, "user_id")
+        payer = str(payer) if isinstance(payer, int) and not isinstance(payer, bool) and payer > 0 else None
+        days = col(row, "pro_days")
+        out.append({"id": pid, "day": day[:10], "amount": int(amount), "payer": payer,
+                    "pro_days": days if isinstance(days, int) and not isinstance(days, bool) else None,
+                    "gift": col(row, "is_gift") is True})
+    return out
+
+
+def title(pro_days, gift):
+    """«PRO на год», «PRO на 45 дн. · подарок»."""
+    text = TITLES.get(pro_days) or ("PRO на %d дн." % pro_days if pro_days else "PRO")
+    return text + (" · подарок" if gift else "")
+
+
 def save_days(db, by_day):
     """Звёзды Pro по дням — копим у себя: вход отдаёт только последние 31 день, а «за всё время» не должно
     уменьшаться. Свежие дни перезаписываем (возвраты и поздние оплаты). Транзакцию закрывает вызывающий."""
@@ -98,16 +145,38 @@ def pulse(con, rate, now=None):
     share = (local.hour * 60 + local.minute) / 1440
     stars = {"today": day.get(today, 0), "yesterday": day.get(yesterday, 0), "total": total}
     stars["yesterday_same"] = round(stars["yesterday"] * share)
-    return {"stars": stars, "rub": {k: round(v * rate, 2) for k, v in stars.items()}}
+    comets, rows = live_feed(con, rate, now)
+    return {"stars": stars, "rub": {k: round(v * rate, 2) for k, v in stars.items()}, "feed": comets, "rows": rows}
+
+
+def live_feed(con, rate, now):
+    """Оплаты Pro для комет (последние PULSE_MINUTES минут) и для ленты за сегодня — в том же виде, что у GPT и VPN.
+    Оплаты, которые были до первого запуска (backfill), в ленту не идут: их время неизвестно."""
+    since = (now - dt.timedelta(minutes=PULSE_MINUTES)).astimezone(dt.timezone.utc).strftime(FMT)
+    today = now.astimezone(MOSCOW).date().isoformat()
+    comets = [{"product": "pro", "id": str(pid), "paid_at": seen, "amount": amount, "currency": "XTR"}
+              for pid, seen, amount in con.execute(
+                  "SELECT id, seen, amount FROM pay_live WHERE backfill=0 AND seen>=? ORDER BY seen DESC LIMIT ?",
+                  (since, PULSE_ROWS))]
+    rows = [{"product": "pro", "id": str(pid), "ts": ts, "title": title(days, gift), "amount": amount, "currency": "XTR",
+             "purchase_no": None, "telegram_id": payer, "username": username, "first_name": name,
+             "rub": round(amount * rate)}
+            for pid, ts, amount, days, gift, payer, username, name in con.execute(
+                "SELECT id, strftime('%Y-%m-%d %H:%M:%S', seen, '+3 hours'), amount, pro_days, gift, payer, username, name "
+                "FROM pay_live WHERE backfill=0 AND day=? ORDER BY seen DESC LIMIT ?", (today, FEED_MAX))]
+    return comets, rows
 
 
 def add_to_pulse(projects, pro):
-    """Pro — в общую сумму проектов главного экрана и в столбики под ней (как оплата звёздами)."""
+    """Pro — в общую сумму проектов главного экрана, в столбики под ней, в кометы и в ленту (как оплата звёздами)."""
     rub = projects["rub"]
     for key in ("today", "yesterday_same", "yesterday", "total"):
         rub[key] = round(rub[key] + pro["rub"][key], 2)
     projects["today"]["pro"] = {"XTR": pro["stars"]["today"]}
-    projects["pro"] = pro
+    projects["feed"] = sorted(projects.get("feed", []) + pro.get("feed", []), key=lambda r: r["paid_at"],
+                              reverse=True)[:PULSE_ROWS]
+    projects["rows"] = sorted(projects.get("rows", []) + pro.get("rows", []), key=lambda r: r["ts"], reverse=True)
+    projects["pro"] = {"stars": pro["stars"], "rub": pro["rub"]}
     return projects
 
 
@@ -125,7 +194,7 @@ class PayClient:
         self.timeout = timeout
         self._opener = urllib.request.build_opener(_NoRedirect)
 
-    def get(self, path, **params):
+    def _fetch(self, path, **params):
         query = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
         req = urllib.request.Request(self.base + path + ("?" + query if query else ""), headers={
             "Authorization": "Bearer " + self.key, "Accept": "application/json", "User-Agent": "buddy-dashboard/1.0"})
@@ -139,12 +208,33 @@ class PayClient:
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise ApiError(0, "нет связи с Buddy Pay: %s" % exc)
         try:
-            out = json.loads(body.decode("utf-8"))
+            return json.loads(body.decode("utf-8"))
         except ValueError:
             raise ApiError(0, "Buddy Pay ответил не JSON")
+
+    def get(self, path, **params):
+        out = self._fetch(path, **params)
         if not isinstance(out, dict):
             raise ApiError(0, "Buddy Pay ответил не объект")
         return out
+
+    def get_list(self, path, **params):
+        """Как get, но ответ — список (так вход отдаёт /people)."""
+        out = self._fetch(path, **params)
+        return out if isinstance(out, list) else []
+
+
+def people(client, ids):
+    """Имена и ники по Telegram ID (вход отдаёт список); непонятное — пропускаем."""
+    out = {}
+    for start in range(0, len(ids), 200):
+        answer = client.get_list("/people", ids=",".join(ids[start:start + 200]))
+        for row in answer:
+            if isinstance(row, dict) and isinstance(row.get("user_id"), int):
+                name = row.get("name") if isinstance(row.get("name"), str) else None
+                username = row.get("username") if isinstance(row.get("username"), str) else None
+                out[str(row["user_id"])] = (sanitize(username) or None, sanitize(name) or None)
+    return out
 
 
 class PayBot:
@@ -164,6 +254,57 @@ class PayBot:
 
     def start(self):
         threading.Thread(target=self._run, name="paybot", daemon=True).start()
+        threading.Thread(target=self._run_live, name="paybot-live", daemon=True).start()
+
+    def _run_live(self):
+        while not self.stop_event.is_set():
+            try:
+                self.poll()
+                wait = LIVE_EVERY
+            except AuthError:
+                wait = RETRY_AUTH                # о ключе уже пишет сводка — тут просто ждём
+            except Exception as exc:  # фоновый поток не должен умирать
+                log.warning("Buddy Pay, новые оплаты: %s", exc)
+                wait = RETRY_SOON
+            self.stop_event.wait(wait)
+
+    def poll(self, now=None):
+        """Новые оплаты PRO звёздами — после последнего виденного номера; время — когда увидели.
+        В первый раз берём сегодняшние как уже бывшие (backfill): их время неизвестно, комет по ним нет.
+        Возвращает, сколько новых."""
+        now = now or dt.datetime.now(dt.timezone.utc)
+        today = now.astimezone(MOSCOW).date().isoformat()
+        row = self.db.execute("SELECT value FROM live_meta WHERE key=?", (CURSOR,)).fetchone()
+        first = row is None
+        after = int(row[0]) if row and str(row[0]).isdigit() else 0
+        if after:
+            page = self.client.get("/data/stars", after=after, limit=PAGE_LIVE)
+        else:                                   # номера ещё нет: сегодняшние (а их нет — ждём первую)
+            page = self.client.get("/data/stars", **{"from": today, "limit": PAGE_LIVE})
+        columns = page.get("columns") if isinstance(page.get("columns"), list) else []
+        rows = [r for r in live_rows(columns, page.get("rows") or []) if r["id"] > after]
+        known = {pid for (pid,) in self.db.execute("SELECT id FROM pay_live")} if not after else set()
+        rows = [r for r in rows if r["id"] not in known]
+        i_id = columns.index("id") if "id" in columns else None
+        raw_ids = [r[i_id] for r in (page.get("rows") or []) if i_id is not None and isinstance(r, list)
+                   and len(r) > i_id and isinstance(r[i_id], int) and not isinstance(r[i_id], bool)]
+        top = max([after] + raw_ids)              # и мимо строк админов — чтобы не спрашивать их снова
+        seen = now.astimezone(dt.timezone.utc).strftime(FMT)
+        names = {} if first or not rows else people(self.client, sorted({r["payer"] for r in rows if r["payer"]}))
+        self.db.executemany(
+            "INSERT OR IGNORE INTO pay_live(id,seen,day,amount,pro_days,payer,gift,backfill,username,name) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            [(r["id"], seen, r["day"], r["amount"], r["pro_days"], r["payer"], 1 if r["gift"] else 0, 1 if first else 0)
+             + names.get(r["payer"], (None, None)) for r in rows])
+        self.db.execute("INSERT INTO live_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (CURSOR, str(top)))
+        self.db.execute("DELETE FROM pay_live WHERE day < ?",
+                        ((now.astimezone(MOSCOW).date() - dt.timedelta(days=LIVE_KEEP_DAYS)).isoformat(),))
+        self.db.commit()
+        fresh = 0 if first else len(rows)
+        if fresh:
+            self.version += 1
+        return fresh
 
     def _run(self):
         while not self.stop_event.is_set():

@@ -62,6 +62,7 @@
     stars: { head: '255, 236, 200', trail: '255, 255, 255', hit: '247, 169, 40', core: '255, 246, 228', ink: '#fff' },
     ai: { head: '61, 220, 151', trail: '170, 245, 210', hit: '61, 220, 151', core: '232, 255, 244', ink: '#a6f2cf' },
     vpn: { head: '92, 200, 255', trail: '180, 228, 255', hit: '92, 200, 255', core: '236, 248, 255', ink: '#b0e4ff' },
+    pro: { head: '199, 155, 255', trail: '226, 206, 255', hit: '199, 155, 255', core: '246, 238, 255', ink: '#dcc6ff' },
   };
   const kindOf = (kind) => KINDS[kind] || KINDS.stars;
 

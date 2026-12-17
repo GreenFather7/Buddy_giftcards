@@ -600,7 +600,7 @@
   // ---------- оплаты GPT и VPN в той же ленте ----------
   // Лента — оплаты бота звёзд; к ним по времени подмешиваются оплаты проектов (их кометы и столбики — отдельно).
   // Сумма — в рублях (звёзды проектов по закупочной цене звезды), сколько было звёзд — во второй строке.
-  const PROJECT_TAG = { ai: 'GPT', vpn: 'VPN' };
+  const PROJECT_TAG = { ai: 'GPT', vpn: 'VPN', pro: 'Pro' };   // pro — Buddy Pay: PRO в музыкальных ботах за звёзды
   const PROJECT_STARS = ['XTR', 'VPN_UNITS'];
   function projectFeed() {
     const rows = S.live && S.live.projects && Array.isArray(S.live.projects.rows) ? S.live.projects.rows : [];

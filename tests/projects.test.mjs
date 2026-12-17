@@ -100,6 +100,8 @@ test('строка под глобусом: магазин и проекты з�
   const pro = P.legend({ star_rub: 1.3, today: { ai: { RUB: 100 }, vpn: {}, pro: { XTR: 1900 } } }, 10);
   assert.equal(JSON.stringify(pro.slice(-1).map((it) => [it.kind, it.name, plain(it.sum)])),
     JSON.stringify([['pro', 'Pro', '2 470 ₽']]));                            // Pro — звёзды Buddy Pay по курсу
+  const pro2 = P.arrivals(new Set(), { star_rub: 1.3, feed: [{ product: 'pro', id: '12', amount: 100, currency: 'XTR' }] });
+  assert.equal(JSON.stringify(pro2.fresh.map((f) => [f.kind, plain(f.text)])), JSON.stringify([['pro', '+130 ₽ · Pro']]));   // комета Pro
 });
 
 test('страница проекта: сравнение с прошлым периодом и без истории', () => {
