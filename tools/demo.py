@@ -370,7 +370,10 @@ def seed_winback(store, rnd, days=24, sent_from=12):
     """Возвраты за прошлые дни: выбор каждый день, бот «пишет» последние sent_from дней — видно и замер, и итог."""
     now = bot_now(store)
     alt = seed_campaign(store, now.strftime("%Y-%m-%d %H:%M:%S"))
-    base = {v["grp"]: v["id"] for v in campaign.variants(store.db) if v["source"] == "base"}
+    base = {}
+    for v in campaign.variants(store.db, ("active", "pending")):
+        if v["source"] == "base":
+            base.setdefault(v["grp"], v["id"])
     ids = [uid for (uid,) in store.db.execute("SELECT user_id FROM buyers")]
     rows = []
     for back in range(days, 0, -1):

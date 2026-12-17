@@ -71,7 +71,7 @@ class PickTest(Base):
         self.assertNotIn(1, got)
         self.assertEqual(got.get(2), ("second", 100))
         self.assertEqual(got.get(3), ("lapsing", 100))
-        self.assertNotIn(4, got)                # больше 90 дней — не пишем
+        self.assertEqual(got.get(4), ("dormant", 100))   # больше 90 дней — «давно ушли»
 
     def test_own_premium_ending_soon_comes_first(self):
         self.buy(1, ago(89), product="premium", qty=3, rub=1200)      # 3 месяца ≈ 91 день: кончится через 2 дня
@@ -81,6 +81,17 @@ class PickTest(Base):
         self.assertEqual(got.get(1), ("premium", 3))
         self.assertEqual(got.get(2), ("lapsing", None))
         self.assertNotIn(3, got)
+
+    def test_long_gone_are_tried_again_after_a_while_but_not_after_three_years(self):
+        self.buy(1, ago(200))
+        self.buy(2, ago(4 * 365))
+        self.assertEqual(self.picked().get(1), ("dormant", 100))
+        self.assertNotIn(2, self.picked())
+        self.db.execute("INSERT INTO winback(day,user_id,reason,control,at,sent,ok) VALUES(?,?,?,?,?,?,?)",
+                        ("2026-11-26", 1, "dormant", 0, ago(20), ago(20), 1))
+        self.assertNotIn(1, self.picked())                              # писали 20 дней назад — рано
+        later = (T + timedelta(days=45)).strftime("%Y-%m-%d %H:%M:%S")
+        self.assertEqual(self.picked(later).get(1), ("dormant", 100))   # прошло больше 60 дней — пробуем снова
 
     def test_qty_is_last_stars_pack(self):
         self.buy(1, ago(40), qty=50); self.buy(1, ago(30), qty=500); self.buy(1, ago(20), product="gift", qty=1)

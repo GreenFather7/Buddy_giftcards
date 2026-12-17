@@ -66,7 +66,13 @@ class PiecesTest(unittest.TestCase):
         self.assertIsNone(campaign.check_variant("rhythm", "Привет, {звёзды}", "Купить"))
         self.assertIn("непонятные", campaign.check_variant("rhythm", "Привет, {имя}", "Купить"))
         self.assertIn("Premium", campaign.check_variant("rhythm", "До {дата}", "Купить"))
-        self.assertIn("кнопки", campaign.check_variant("rhythm", "Привет", "К" * 41))
+        self.assertIn("ссылки", campaign.check_variant("rhythm", "Привет", "К" * 41))
+        self.assertIn("ссылки", campaign.check_variant("rhythm", "Привет", "**Купить**"))
+
+    def test_rich_message_escapes_everything_but_bold_and_our_link(self):
+        got = campaign.rich("A <i>x</i> & **жирно**", "Купить звёзды", "https://t.me/bot?start=wb-stars-1")
+        self.assertEqual(got, 'A &lt;i&gt;x&lt;/i&gt; &amp; <b>жирно</b>\n\n'
+                              '<b><a href="https://t.me/bot?start=wb-stars-1">👉 Купить звёзды</a></b>')
         self.assertIn("группы", campaign.check_variant("vip", "Привет", "Купить"))
 
     def test_weights_split_people_by_share_and_stay_stable(self):
@@ -86,7 +92,9 @@ class PiecesTest(unittest.TestCase):
 class VariantsTest(Base):
     def test_first_variants_are_group_texts_and_new_ones_wait_for_approval(self):
         active = campaign.variants(self.db)
-        self.assertEqual(sorted(v["grp"] for v in active), sorted(winback.KEYS))
+        self.assertEqual(sorted(v["grp"] for v in active), sorted(k for k in winback.KEYS if k != "dormant"))
+        first_dormant = campaign.variants(self.db, ("pending",))
+        self.assertIn("dormant", [v["grp"] for v in first_dormant])     # новая группа — её текст ждёт одобрения
         vid = self.variant("rhythm", status="pending")
         self.assertNotIn(vid, [v["id"] for v in campaign.variants(self.db)])
         campaign.decide(self.db, vid, "approve", NOW)
@@ -202,6 +210,19 @@ class AssignTest(Base):
         winback.assign(self.db, NOW)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM winback WHERE variant IS NOT NULL").fetchone()[0], 0)
 
+    def test_warm_groups_go_first_when_the_cap_is_tight(self):
+        dormant = next(v["id"] for v in campaign.variants(self.db, ("pending",)) if v["grp"] == "dormant")
+        campaign.decide(self.db, dormant, "approve", NOW)
+        for u in range(1, 101):
+            self.buy(u, ago(200))                                     # «давно ушли»
+        for u in range(101, 131):
+            self.buy(u, ago(25))                                      # «вторая покупка»
+        self.db.execute("INSERT INTO meta(key,value) VALUES('wb_send','on'),('wb_cap','30')")
+        winback.assign(self.db, NOW)
+        got = dict(self.db.execute("SELECT reason, COUNT(*) FROM winback WHERE control=0 GROUP BY reason").fetchall())
+        self.assertGreaterEqual(got.get("second", 0), 24)                # почти весь лимит — тёплым
+        self.assertLessEqual(got.get("dormant", 0), 6)
+
     def test_stars_amount_goes_into_params(self):
         self.buy(1, ago(25), qty=1500)
         self.db.execute("INSERT INTO meta(key,value) VALUES('wb_send','on')")
@@ -249,8 +270,10 @@ class SenderTest(Base):
         self.assertEqual(s.tick(), 2)
         self.assertEqual(s.tick(), 0)                                    # второй раз не шлём
         msg = bot.sent[0]
-        self.assertIn("500", msg["text"])
-        self.assertTrue(msg["reply_markup"]["inline_keyboard"][0][0]["url"].startswith("https://t.me/buddy_stars_bot?start=wb"))
+        self.assertIn("<b>500 ⭐</b>", msg["text"])                       # оформление: жирным
+        self.assertNotIn("reply_markup", msg)                            # без кнопок под сообщением
+        self.assertEqual(msg["parse_mode"], "HTML")
+        self.assertIn('href="https://t.me/buddy_stars_bot?start=wb-stars-', msg["text"])   # сразу к покупке звёзд
 
     def test_blocked_bot_is_marked_and_bad_token_pauses(self):
         self.queue([1, 2, 3])
@@ -326,7 +349,8 @@ class SenderTest(Base):
         self.db.commit()                                                 # у отправки своё соединение с базой
         bot = FakeBot()
         self.assertIsNone(self.make(bot).test(777, vid))
-        self.assertEqual(bot.sent[0]["text"], "Premium до 20 декабря")
+        self.assertTrue(bot.sent[0]["text"].startswith("Premium до 20 декабря\n\n<b><a href="))
+        self.assertIn("start=wb-premium-%d" % vid, bot.sent[0]["text"])   # сразу в раздел Premium
         self.assertIn("Старт", self.make(FakeBot({777: sender.TelegramError(403, "x")})).test(777, vid))
 
 

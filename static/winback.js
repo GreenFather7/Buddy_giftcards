@@ -86,16 +86,24 @@
     return box;
   }
 
+  /** Пузырь сообщения как в Telegram: **так** — жирным, подстановки — плашками, внизу жирная ссылка-действие
+   *  (кнопок под сообщением нет: ссылка сразу открывает нужный раздел бота). */
   function message(group) {
     const bubble = el('div', 'wb-msg');
     const text = el('p', 'wb-msg-text');
-    for (const piece of parts(group.text)) {
-      if (piece.text) { text.append(piece.text); continue; }
-      const slot = el('span', 'wb-slot', piece.label);
-      slot.title = 'Бот подставит каждому своё';
-      text.append(slot);
+    for (const seg of String(group.text).split(/(\*\*[\s\S]+?\*\*)/).filter(Boolean)) {
+      const bold = /^\*\*[\s\S]+\*\*$/.test(seg);
+      const host = bold ? el('b') : text;
+      for (const piece of parts(bold ? seg.slice(2, -2) : seg)) {
+        if (piece.text) { host.append(piece.text); continue; }
+        const slot = el('span', 'wb-slot', piece.label);
+        slot.title = 'Бот подставит каждому своё';
+        host.append(slot);
+      }
+      if (bold) text.append(host);
     }
-    bubble.append(text, el('span', 'wb-msg-btn', group.button));
+    text.append(el('br'), el('br'), el('span', 'wb-msg-link', '👉 ' + group.button));
+    bubble.append(text);
     return bubble;
   }
 

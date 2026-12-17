@@ -41,7 +41,7 @@ def export(con):
             "group": g["key"], "title": g["title"], "who": g["who"],
             "result_30d": g["result"],            # вернула рассылка, купили бы и так, вхолостую — против контроля
             "variants": [{k: v[k] for k in ("id", "status", "source", "text", "button", "why", "sent", "bought", "rate",
-                                            "share", "p_best", "created")} for v in mine["variants"]],
+                                            "share", "p_best", "blocked_pct", "created")} for v in mine["variants"]],
             "timing": mine["arms"],
         })
     return {"now": now, "window_days": rep["window_days"], "control_pct": rep["control_pct"],

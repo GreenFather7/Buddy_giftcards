@@ -34,6 +34,9 @@ TEXT_MAX = 700
 BUTTON_MAX = 40
 PENDING_MAX = 3            # на проверке в группе — не больше стольких сразу
 PLACEHOLDER = re.compile(r"\{([^{}]{1,20})\}")
+BOLD = re.compile(r"\*\*(.+?)\*\*", re.S)
+# Куда ведёт ссылка в сообщении: бот по /start wb-<раздел>-<вариант> сразу открывает этот раздел.
+ACTIONS = {"premium": "premium", "rhythm": "stars", "second": "stars", "lapsing": "shop", "dormant": "shop"}
 KNOWN = ("звёзды", "дата")
 
 # Сроки по группам: (метка, значение). premium — за сколько дней до конца Premium; rhythm — во сколько раз
@@ -43,10 +46,12 @@ ARMS = {
     "rhythm": (("1.25", 1.25), ("1.5", 1.5), ("2", 2.0)),
     "second": (("10", 10), ("14", 14), ("21", 21)),
     "lapsing": (("60", 60), ("75", 75)),
+    "dormant": (("30", 30), ("60", 60)),          # раз в сколько дней пробовать вернуть тех, кто ушёл давно
 }
-CLASSIC = {"premium": "3", "rhythm": "1.5", "second": "14", "lapsing": "60"}   # как было до подбора сроков
+CLASSIC = {"premium": "3", "rhythm": "1.5", "second": "14", "lapsing": "60", "dormant": "60"}   # без подбора
 ARM_TITLES = {"premium": "за {} дн. до конца Premium", "rhythm": "пауза в {} раза дольше обычной",
-              "second": "через {} дн. после покупки", "lapsing": "на {}-й день без покупок"}
+              "second": "через {} дн. после покупки", "lapsing": "на {}-й день без покупок",
+              "dormant": "раз в {} дней"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS wb_variants(
@@ -60,9 +65,24 @@ WINBACK_COLUMNS = {"arm": "TEXT", "variant": "INTEGER", "params": "TEXT", "error
 OFF_MIN_GAP = 0.005        # и только если он хуже лучшего хотя бы на полпроцента — мелкую разницу не трогаем
 # Тексты без {звёзды} — для тех, у кого прошлая покупка была не звёздами. Появляются «на проверке».
 GENERIC = {
-    "rhythm": ("Привет! Звёзды ещё остались? 😉 Пополнить можно в одно касание — как в прошлый раз.", "Купить звёзды"),
-    "second": ("Спасибо, что выбрали нас! Когда снова понадобятся звёзды — всё так же быстро, в пару касаний.",
+    "rhythm": ("Привет! **Звёзды ещё остались?** 😉 Пополнить можно в одно касание — как в прошлый раз.", "Купить звёзды"),
+    "second": ("Спасибо, что выбрали нас! Когда снова понадобятся звёзды — **всё так же быстро**, в пару касаний.",
                "Купить звёзды"),
+}
+# Первые тексты, засеянные до оформления (жирным), — заменяем на оформленные, пока они никому не уходили.
+PLAIN_BEFORE = {
+    "Ваш Telegram Premium закончится {дата}. Продлить можно за минуту, как в прошлый раз.":
+        "Ваш Telegram Premium закончится **{дата}**. Продлить можно за минуту, как в прошлый раз.",
+    "Привет! Звёзды ещё остались? 😉 Повторить прошлый заказ — {звёзды} ⭐ — можно в одно касание.":
+        "Привет! Звёзды ещё остались? 😉 Повторить прошлый заказ — **{звёзды} ⭐** — можно в одно касание.",
+    "Спасибо, что выбрали нас! Когда снова понадобятся звёзды — {звёзды} ⭐ в одно касание, как в прошлый раз.":
+        "Спасибо, что выбрали нас! Когда снова понадобятся звёзды — **{звёзды} ⭐** в одно касание, как в прошлый раз.",
+    "Давно не виделись! Звёзды, Premium и подарки — всё так же быстро, в пару касаний.":
+        "**Давно не виделись!** Звёзды, Premium и подарки — всё так же быстро, в пару касаний.",
+    "Привет! Звёзды ещё остались? 😉 Пополнить можно в одно касание — как в прошлый раз.":
+        "Привет! **Звёзды ещё остались?** 😉 Пополнить можно в одно касание — как в прошлый раз.",
+    "Спасибо, что выбрали нас! Когда снова понадобятся звёзды — всё так же быстро, в пару касаний.":
+        "Спасибо, что выбрали нас! Когда снова понадобятся звёзды — **всё так же быстро**, в пару касаний.",
 }
 
 
@@ -97,6 +117,17 @@ def fill(text, params):
     return PLACEHOLDER.sub(lambda m: str(params[m.group(1)]), text)
 
 
+def _escape(text):
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def rich(text, link_text, url):
+    """Сообщение в оформлении Telegram (HTML): текст как есть, **так** — жирным, внизу — жирная ссылка-действие.
+    Всё, что написали в варианте, экранируется: разметку даёт только ** и ссылка, которую ставит система."""
+    body = BOLD.sub(lambda m: "<b>" + m.group(1) + "</b>", _escape(text))
+    return body + '\n\n<b><a href="' + _escape(url) + '">👉 ' + _escape(link_text) + "</a></b>"
+
+
 def check_variant(group, text, button):
     """Причина, по которой вариант принять нельзя (None — можно)."""
     if group not in ARMS:
@@ -104,7 +135,9 @@ def check_variant(group, text, button):
     if not isinstance(text, str) or not text.strip() or len(text) > TEXT_MAX:
         return "текст пустой или длиннее %d знаков" % TEXT_MAX
     if not isinstance(button, str) or not button.strip() or len(button) > BUTTON_MAX:
-        return "надпись кнопки пустая или длиннее %d знаков" % BUTTON_MAX
+        return "текст ссылки-действия пустой или длиннее %d знаков" % BUTTON_MAX
+    if "*" in button or "{" in button:
+        return "в тексте ссылки не нужны ** и подстановки"
     unknown = placeholders(text) - set(KNOWN)
     if unknown:
         return "непонятные подстановки: " + ", ".join("{%s}" % u for u in sorted(unknown))
@@ -117,8 +150,15 @@ def check_variant(group, text, button):
 
 def seed(db, groups, now):
     """Первые варианты — тексты групп из winback.GROUPS (если вариантов у группы ещё нет)."""
+    for old, new in PLAIN_BEFORE.items():
+        db.execute("UPDATE wb_variants SET text=? WHERE source='base' AND text=? AND id NOT IN "
+                   "(SELECT variant FROM winback WHERE variant IS NOT NULL AND sent IS NOT NULL)", (new, old))
     for g in groups:
         if not db.execute("SELECT 1 FROM wb_variants WHERE grp=? LIMIT 1", (g["key"],)).fetchone():
+            if g.get("new"):                 # новая группа — её первый текст ждёт «Одобрить», как любой новый
+                db.execute("INSERT INTO wb_variants(grp,text,button,status,source,why,created) "
+                           "VALUES(?,?,?,'pending','base','первый текст новой группы',?)", (g["key"], g["text"], g["button"], now))
+                continue
             db.execute("INSERT INTO wb_variants(grp,text,button,status,source,why,created,decided) "
                        "VALUES(?,?,?,'active','base','первый текст группы',?,?)", (g["key"], g["text"], g["button"], now, now))
             if g["key"] in GENERIC:
@@ -375,6 +415,11 @@ def lab(db, now, groups, sending_state, last_day):
     all_variants = variants(db, ("active", "pending", "off"))
     on, cap = sending_state
     today = now[:10]
+    since = (datetime.strptime(now[:19], FMT) - timedelta(days=LEARN_DAYS)).strftime(FMT)
+    # Сколько заблокировали бота после сообщения варианта (видно сразу, не ждём неделю) — главный риск рассылок.
+    blocks = {v: (n, b or 0) for v, n, b in db.execute(
+        "SELECT variant, COUNT(*), SUM(ok=0) FROM winback WHERE sent IS NOT NULL AND variant IS NOT NULL AND at>=? "
+        "GROUP BY variant", (since,))}
     out = {"groups": {}, "journal": journal(db), "learned_at": learned.get("at"), "progress": progress(db, now)}
     for g in groups:
         key = g["key"]
@@ -403,6 +448,8 @@ def lab(db, now, groups, sending_state, last_day):
             "variants": [dict(v, sent=vstats.get(v["id"], [0])[0], bought=vstats.get(v["id"], [0, 0])[1],
                               rub=round(vstats.get(v["id"], [0, 0, 0])[2]), rate=_rate(*reversed(vstats.get(v["id"], [0, 0])[:2])),
                               share=share.get(str(v["id"])) if v["status"] == "active" else None,
+                              blocked=blocks.get(v["id"], (0, 0))[1],
+                              blocked_pct=_rate(blocks.get(v["id"], (0, 0))[1], blocks.get(v["id"], (0, 0))[0]),
                               p_best=chance.get(str(v["id"])) if v["status"] == "active" else None)
                          for v in all_variants if v["grp"] == key],
             "arms": [{"label": label, "title": ARM_TITLES[key].format(label.replace(".", ",")),

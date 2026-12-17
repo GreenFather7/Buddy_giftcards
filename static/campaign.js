@@ -28,6 +28,7 @@
     parts.push(v.sent ? 'ушёл ' + int(v.sent) + ' ' + plural(v.sent, 'человеку', 'людям', 'людям') + ', вернулись ' + pct(v.rate)
       : 'ещё не уходил');
     if (v.share != null) parts.push('сегодня — ' + Math.round(v.share * 100) + '% людей');
+    if (v.blocked) parts.push('заблокировали бота ' + pct(v.blocked_pct));
     return parts.join(' · ');
   }
 
@@ -161,11 +162,11 @@
     const text = el('textarea');
     text.rows = 3;
     text.maxLength = 700;
-    text.placeholder = 'Текст сообщения. Можно {звёзды} — сколько брал в прошлый раз'
+    text.placeholder = 'Текст сообщения. **Так** — жирным. Можно {звёзды} — сколько брал в прошлый раз'
       + (groupKey === 'premium' ? ', {дата} — когда кончается Premium' : '');
     const btn = el('input');
     btn.maxLength = 40;
-    btn.placeholder = 'Надпись на кнопке';
+    btn.placeholder = 'Ссылка-действие внизу, например «Купить звёзды»';
     details.append(text, btn, button('primary', 'На проверку', () => {
       act('propose', { group: groupKey, text: text.value, button: btn.value, why: 'добавлен вручную' },
         'Добавлен — одобрите, и он пойдёт людям');

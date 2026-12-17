@@ -7,7 +7,8 @@
 Пишем сегодняшним выбранным вне контроля, с SEND_FROM до SEND_UNTIL по часам бота, пачками по BATCH
 с паузой PAUSE (лимиты Telegram), и не больше дневного лимита (wb_cap) — даже если включили после выбора.
 Отметка «отправлено» сохраняется сразу после каждого сообщения: перезапуск посреди пачки не даст повтора.
-Кнопка ведёт в бота ссылкой /start wb<номер варианта> — у старых покупателей бот просто открывает своё меню.
+Сообщение — оформленный текст (HTML) без кнопок: внизу жирная ссылка-действие /start wb-<раздел>-<вариант>,
+по которой бот сразу открывает нужный раздел (Premium, покупку звёзд или меню).
 Заблокировал бота (403) или Telegram прямо пишет, что чата нет, — отметка ok=0: больше не пишем.
 Другой отказ (400) — значит, что-то не так с самим сообщением: человека не трогаем, рассылку ставим на паузу.
 429 — ждём, сколько скажет Telegram. Токен не принят (401) — останавливаемся на час.
@@ -87,14 +88,19 @@ class BotClient:
         return body.get("result")
 
 
+def link(bot_username, variant):
+    """Ссылка-действие: бот по /start wb-<раздел>-<вариант> сразу открывает раздел (Premium, звёзды, меню)."""
+    return "https://t.me/%s?start=wb-%s-%d" % (bot_username, campaign.ACTIONS.get(variant["grp"], "shop"), variant["id"])
+
+
 def message(variant, params, bot_username):
-    """Сообщение для sendMessage: текст с подстановками и кнопка-ссылка в бота. None — не хватает данных."""
+    """Сообщение для sendMessage: оформленный текст с подстановками и жирной ссылкой-действием внизу,
+    без кнопок под сообщением. None — этому человеку не хватает данных для текста."""
     text = campaign.fill(variant["text"], params)
     if text is None:
         return None
-    url = "https://t.me/%s?start=wb%d" % (bot_username, variant["id"])
-    return {"text": text, "disable_web_page_preview": True,
-            "reply_markup": {"inline_keyboard": [[{"text": variant["button"], "url": url}]]}}
+    return {"text": campaign.rich(text, variant["button"], link(bot_username, variant)), "parse_mode": "HTML",
+            "link_preview_options": {"is_disabled": True}}
 
 
 class Sender:
