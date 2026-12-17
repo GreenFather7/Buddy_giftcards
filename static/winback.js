@@ -86,13 +86,11 @@
     return box;
   }
 
-  /** Пузырь сообщения как в Telegram: **так** — жирным, подстановки — плашками ({имя} — имя из профиля),
-   *  под ним — кнопка как в меню бота: нажатие сразу открывает раздел (Premium, звёзды или меню). */
-  function message(group) {
-    const bubble = el('div', 'wb-msg');
+  /** Одна строка сообщения: **так** — жирным, подстановки — плашками ({имя} — имя из профиля). */
+  function line(source) {
     const text = el('p', 'wb-msg-text');
-    for (const seg of String(group.text).split(/(\*\*[\s\S]+?\*\*)/).filter(Boolean)) {
-      const bold = /^\*\*[\s\S]+\*\*$/.test(seg);
+    for (const seg of source.split(/(\*\*.+?\*\*)/).filter(Boolean)) {
+      const bold = /^\*\*.+\*\*$/.test(seg);
       const host = bold ? el('b') : text;
       for (const piece of parts(bold ? seg.slice(2, -2) : seg)) {
         if (piece.text) { host.append(piece.text); continue; }
@@ -102,9 +100,19 @@
       }
       if (bold) text.append(host);
     }
+    return text;
+  }
+
+  /** Сообщение как Rich Message в Telegram: каждая строка — абзац, кнопка — внутри того же пузыря,
+   *  как в меню бота: нажатие сразу открывает раздел (Premium, звёзды или меню). */
+  function message(group) {
+    const bubble = el('div', 'wb-msg');
+    for (const source of String(group.text).split('\n')) {
+      if (source.trim()) bubble.append(line(source));
+    }
     const btn = el('span', 'wb-msg-btn', group.button);
     btn.title = 'Кнопка как в меню бота: сразу открывает раздел';
-    bubble.append(text, btn);
+    bubble.append(btn);
     return bubble;
   }
 

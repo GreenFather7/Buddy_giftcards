@@ -70,8 +70,19 @@ class PiecesTest(unittest.TestCase):
         self.assertIn("кнопке", campaign.check_variant("rhythm", "Привет", "**Купить**"))
         self.assertIsNone(campaign.check_variant("dormant", "{имя}, привет", "Открыть"))
 
-    def test_rich_text_escapes_everything_but_bold(self):
-        self.assertEqual(campaign.rich("A <i>x</i> & **жирно**"), "A &lt;i&gt;x&lt;/i&gt; &amp; <b>жирно</b>")
+    def test_rich_text_is_plain_except_bold_and_bot_stars(self):
+        star = {"type": "custom_emoji", "custom_emoji_id": campaign.STAR_EMOJI, "alternative_text": "⭐"}
+        self.assertEqual(campaign.rich_text("A <i>x</i> & **500 ⭐**"),
+                         ["A <i>x</i> & ", {"type": "bold", "text": ["500 ", star]}])   # разметку не добавить
+        self.assertEqual(campaign.rich_text("⭐️ звёзды"), [star, " звёзды"])
+
+    def test_rich_message_has_paragraphs_and_the_button_inside(self):
+        msg = campaign.rich_message("Привет!\n\nВторая строка", "premium", "Продлить")
+        self.assertEqual([b["type"] for b in msg["blocks"]], ["paragraph", "paragraph", "buttons"])
+        btn = msg["blocks"][-1]["buttons"][0]
+        self.assertEqual((btn["callback_data"], btn["style"]), ("MENU_BUY_PREMIUM", "success"))
+        self.assertEqual(btn["text"][0]["custom_emoji_id"], campaign.PREMIUM_EMOJI)
+        self.assertEqual(btn["text"][1], " Продлить")
 
     def test_button_is_the_bots_own_menu_button(self):
         self.assertEqual(campaign.button("premium", "Продлить")["callback_data"], "MENU_BUY_PREMIUM")
@@ -86,6 +97,8 @@ class PiecesTest(unittest.TestCase):
         self.assertEqual(campaign.clean_name("🔥Макс🔥"), "Макс")
         self.assertIsNone(campaign.clean_name("🔥🔥 ✨"))
         self.assertEqual(campaign.clean_name("Александр Сергеевич Пушкин-Великий"), "Александр")
+        self.assertEqual(campaign.clean_name("Дмитрий Мартынов"), "Дмитрий")
+        self.assertEqual(campaign.clean_name("✨ 22 Аня-Мария"), "Аня-Мария")
         self.assertIn("группы", campaign.check_variant("vip", "Привет", "Купить"))
 
     def test_weights_split_people_by_share_and_stay_stable(self):
@@ -244,16 +257,34 @@ class AssignTest(Base):
         self.assertEqual(params, {"звёзды": "1 500"})
 
 
+def plain(payload):
+    """Текст Rich Message без оформления — чтобы сверять слова."""
+    def flat(rt):
+        if isinstance(rt, str):
+            return rt
+        if isinstance(rt, list):
+            return "".join(flat(x) for x in rt)
+        return rt.get("alternative_text") or flat(rt.get("text", ""))
+    return "\n".join(flat(b["text"]) for b in payload["rich_message"]["blocks"] if b["type"] == "paragraph")
+
+
+def button_of(payload):
+    return payload["rich_message"]["blocks"][-1]["buttons"][0]
+
+
 class FakeBot:
-    def __init__(self, fail=None):
-        self.sent, self.fail = [], fail or {}
+    def __init__(self, fail=None, names=None):
+        self.sent, self.fail, self.names, self.methods = [], fail or {}, names or {}, []
 
     def call(self, method, payload=None):
-        if method == "getMe":
-            return {"username": "buddy_stars_bot"}
         chat = payload["chat_id"]
+        if method == "getChat":
+            if chat not in self.names:
+                raise sender.TelegramError(400, "Bad Request: chat not found")
+            return {"id": chat, "type": "private", "first_name": self.names[chat]}
         if chat in self.fail:
             raise self.fail[chat]
+        self.methods.append(method)
         self.sent.append(payload)
         return {"message_id": len(self.sent)}
 
@@ -283,12 +314,13 @@ class SenderTest(Base):
         self.assertEqual(s.tick(), 2)
         self.assertEqual(s.tick(), 0)                                    # второй раз не шлём
         msg = bot.sent[0]
-        self.assertIn("<b>500 ⭐</b>", msg["text"])                       # оформление: жирным
-        self.assertEqual(msg["parse_mode"], "HTML")
-        self.assertNotIn("href", msg["text"])                            # без ссылок в тексте
-        btn = msg["reply_markup"]["inline_keyboard"][0][0]
+        self.assertEqual(bot.methods[0], "sendRichMessage")              # Rich Message, а не обычное
+        self.assertNotIn("reply_markup", msg)                            # кнопка — внутри сообщения
+        self.assertIn("500 ⭐", plain(msg))
+        self.assertIn({"type": "bold", "text": ["500 ", campaign._emoji(campaign.STAR_EMOJI)]},
+                      msg["rich_message"]["blocks"][0]["text"])         # жирным, звезда — анимированная
+        btn = button_of(msg)
         self.assertEqual((btn["callback_data"], btn["style"]), ("MENU_BUY_SELF", "success"))   # кнопка меню бота
-        self.assertIn("icon_custom_emoji_id", btn)
 
     def test_blocked_bot_is_marked_and_bad_token_pauses(self):
         self.queue([1, 2, 3])
@@ -314,10 +346,10 @@ class SenderTest(Base):
         bot = FakeBot()
         s = sender.Sender(self.store.db_path, bot, lambda: "2026-12-16 17:10:00")    # 5 минут после выбора
         self.assertEqual(s.tick(), 1)
-        self.assertEqual(bot.sent[0]["text"], "Привет, Аня! Звёзды?")
+        self.assertEqual(plain(bot.sent[0]), "Привет, Аня! Звёзды?")
         s.now = lambda: "2026-12-16 17:20:00"                                         # имя так и не пришло
         self.assertEqual(s.tick(), 1)
-        self.assertEqual(bot.sent[1]["text"], "Привет! Звёзды?")
+        self.assertEqual(plain(bot.sent[1]), "Привет! Звёзды?")
 
     def test_daily_cap_holds_even_if_switched_on_after_the_pick(self):
         self.queue(range(1, 31))
@@ -371,16 +403,24 @@ class SenderTest(Base):
         self.db.commit()
         bot = FakeBot()
         self.assertEqual(self.make(bot).tick(), 1)
-        self.assertNotEqual(bot.sent[0]["text"], "Старый")
+        self.assertNotEqual(plain(bot.sent[0]), "Старый")
 
-    def test_example_to_yourself(self):
-        vid = self.variant("premium", "Premium до {дата}", "Продлить")
+    def test_example_to_yourself_uses_your_real_name(self):
+        vid = self.variant("premium", "{имя}, Premium до {дата}", "Продлить")
         self.db.commit()                                                 # у отправки своё соединение с базой
-        bot = FakeBot()
+        bot = FakeBot(names={777: "Дима 🚀 Мартынов"})
         self.assertIsNone(self.make(bot).test(777, vid))
-        self.assertEqual(bot.sent[0]["text"], "Premium до 20 декабря")
-        self.assertEqual(bot.sent[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "MENU_BUY_PREMIUM")
-        self.assertIn("Старт", self.make(FakeBot({777: sender.TelegramError(403, "x")})).test(777, vid))
+        self.assertEqual(plain(bot.sent[0]), "Дима, Premium до 20 декабря")   # имя — из профиля Telegram
+        self.assertEqual(button_of(bot.sent[0])["callback_data"], "MENU_BUY_PREMIUM")
+        self.db.execute("INSERT INTO people(user_id, username, name, search, fetched) VALUES(555, '', 'Оля', 'оля', 0)")
+        self.db.commit()
+        bot = FakeBot()                                                  # профиль не прочитать — имя из базы
+        self.assertIsNone(self.make(bot).test(555, vid))
+        self.assertEqual(plain(bot.sent[0]), "Оля, Premium до 20 декабря")
+        bot = FakeBot()                                                  # имени нигде нет — без обращения
+        self.assertIsNone(self.make(bot).test(888, vid))
+        self.assertEqual(plain(bot.sent[0]), "Premium до 20 декабря")
+        self.assertIn("Старт", self.make(FakeBot({777: sender.TelegramError(403, "x")}, {777: "Дима"})).test(777, vid))
 
 
 class ReviewTest(Base):

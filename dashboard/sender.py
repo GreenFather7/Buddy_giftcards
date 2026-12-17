@@ -1,4 +1,4 @@
-"""Отправка сообщений возврата от имени бота звёзд (Telegram Bot API: только getMe и sendMessage).
+"""Отправка сообщений возврата от имени бота звёзд (Telegram Bot API: только sendRichMessage и getChat).
 
 Работает, только если на сервере задан токен бота (STARS_BOT_TOKEN, `install.sh bot-token`) и рассылка
 включена во вкладке «Возвраты» (meta wb_send='on'). Токен — только в адресе запроса к api.telegram.org;
@@ -7,8 +7,9 @@
 Пишем сегодняшним выбранным вне контроля, с SEND_FROM до SEND_UNTIL по часам бота, пачками по BATCH
 с паузой PAUSE (лимиты Telegram), и не больше дневного лимита (wb_cap) — даже если включили после выбора.
 Отметка «отправлено» сохраняется сразу после каждого сообщения: перезапуск посреди пачки не даст повтора.
-Сообщение — оформленный текст (HTML) с обращением по имени из профиля и кнопкой под ним — той же, что в меню
-бота (Premium, «Купить звёзды», главное меню): нажатие обрабатывает сам бот и сразу открывает раздел.
+Сообщение — Rich Message Telegram: текст с обращением по имени из профиля, жирным и анимированными звёздами
+бота, а внутри сообщения — кнопка из меню бота (Premium, «Купить звёзды», главное меню): нажатие обрабатывает
+сам бот и сразу открывает раздел (заменяет наше сообщение своим меню или присылает его следом).
 Сначала пишем тем, чьё имя уже известно; остальным — после NAME_WAIT (имена подтягиваются после выбора).
 Заблокировал бота (403) или Telegram прямо пишет, что чата нет, — отметка ok=0: больше не пишем.
 Другой отказ (400) — значит, что-то не так с самим сообщением: человека не трогаем, рассылку ставим на паузу.
@@ -37,7 +38,8 @@ RETRY_AUTH = 3600
 MAX_TRIES = 3
 WAIT_MAX = 120                     # дольше по просьбе Telegram (429) за раз не ждём
 RETRY_BAD = 600                    # Telegram отклонил само сообщение — пауза, чтобы не слать вслепую
-TEST_EXAMPLE = {"звёзды": "500", "дата": "20 декабря", "имя": "Дмитрий"}
+SEND = "sendRichMessage"
+TEST_EXAMPLE = {"звёзды": "500", "дата": "20 декабря"}   # имя в пробе — настоящее, из профиля получателя
 GONE = ("chat not found", "user is deactivated", "peer_id_invalid", "user not found", "bot was blocked")
 
 
@@ -99,13 +101,12 @@ NAME_WAIT = 600                    # секунд после выбора ждё
 
 
 def message(variant, params):
-    """Сообщение для sendMessage: оформленный текст с подстановками и кнопкой раздела под ним.
+    """Сообщение для sendRichMessage: текст с подстановками и кнопкой раздела внутри.
     None — этому человеку не хватает данных для текста."""
     text = campaign.fill(variant["text"], params)
     if text is None:
         return None
-    return {"text": campaign.rich(text), "parse_mode": "HTML", "link_preview_options": {"is_disabled": True},
-            "reply_markup": {"inline_keyboard": [[campaign.button(variant["grp"], variant["button"])]]}}
+    return {"rich_message": campaign.rich_message(text, variant["grp"], variant["button"])}
 
 
 class Sender:
@@ -194,7 +195,7 @@ class Sender:
                 self._fail(day, uid, "нет подходящего текста", MAX_TRIES)
                 continue
             try:
-                self.client.call("sendMessage", dict(msg, chat_id=uid))
+                self.client.call(SEND, dict(msg, chat_id=uid))
             except TelegramError as exc:
                 if exc.code == 401:
                     self._auth_failed()
@@ -244,8 +245,9 @@ class Sender:
             return "нет такого варианта"
         variant = dict(zip(("id", "grp", "text", "button"), row))
         try:
-            msg = message(variant, TEST_EXAMPLE)
-            self.client.call("sendMessage", dict(msg, chat_id=int(chat_id)))
+            name = self._name(int(chat_id))
+            msg = message(variant, dict(TEST_EXAMPLE, имя=name) if name else TEST_EXAMPLE)
+            self.client.call(SEND, dict(msg, chat_id=int(chat_id)))
         except TelegramError as exc:
             if exc.code == 401:
                 self._auth_failed()
@@ -254,3 +256,16 @@ class Sender:
                 return "бот не может вам написать: сначала откройте бота и нажмите «Старт»"
             return exc.text
         return None
+
+    def _name(self, chat_id):
+        """Имя для пробы — из профиля Telegram получателя (getChat); не вышло — из базы покупателей, как в рассылке."""
+        try:
+            name = campaign.clean_name((self.client.call("getChat", {"chat_id": chat_id}) or {}).get("first_name"))
+        except TelegramError as exc:
+            if exc.code == 401:
+                raise
+            name = None
+        if name:
+            return name
+        row = self.db.execute("SELECT name FROM people WHERE user_id=?", (chat_id,)).fetchone()
+        return campaign.clean_name(row[0]) if row else None

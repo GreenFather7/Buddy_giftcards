@@ -444,13 +444,12 @@ button { cursor: pointer; }
 .wb-today { margin: 0; color: var(--text-2); font-size: 13px; }
 .wb-today b { color: var(--text); font-variant-numeric: tabular-nums; }
 .wb-who { margin: 0; color: var(--text-2); font-size: 13px; }
-/* сообщение — как пузырь в Telegram: текст и кнопка под ним */
-.wb-msg { justify-self: start; max-width: 100%; display: grid; gap: 6px; }
-.wb-msg-text { margin: 0; padding: 10px 13px; border-radius: 16px 16px 16px 5px; background: #221d2b; font-size: 14.5px; line-height: 1.45; }
+/* сообщение — как Rich Message в Telegram: абзацы и кнопка внутри одного пузыря */
+.wb-msg { justify-self: start; max-width: 100%; display: grid; gap: 8px; padding: 10px 13px 12px; border-radius: 16px 16px 16px 5px; background: #221d2b; }
+.wb-msg-text { margin: 0; font-size: 14.5px; line-height: 1.45; }
 .wb-slot { display: inline-block; margin: 0 2px; padding: 0 7px; border-radius: 6px; background: var(--series-soft); border: 1px dashed rgba(247, 169, 40, .55); color: var(--amber-hi); font-size: 13px; font-weight: 650; }
-.wb-msg-link { color: var(--link); font-weight: 750; text-decoration: underline; text-underline-offset: 3px; }
 .wb-msg-text b { font-weight: 750; }
-.wb-msg-btn { padding: 8px 12px; border-radius: 10px; background: rgba(48, 209, 88, .22); color: #d7ffe2; font-size: 13.5px; font-weight: 650; text-align: center; }
+.wb-msg-btn { justify-self: start; margin-top: 2px; padding: 7px 14px; border-radius: 10px; background: rgba(48, 209, 88, .22); color: #d7ffe2; font-size: 13.5px; font-weight: 650; }
 .wb-result { display: grid; gap: 2px; padding-top: 10px; border-top: 1px solid var(--border); }
 .wb-legend { margin: 14px 0 0; font-size: 12.5px; }
 

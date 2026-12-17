@@ -35,13 +35,17 @@ BUTTON_MAX = 40
 PENDING_MAX = 3            # на проверке в группе — не больше стольких сразу
 PLACEHOLDER = re.compile(r"\{([^{}]{1,20})\}")
 BOLD = re.compile(r"\*\*(.+?)\*\*", re.S)
-# Кнопка под сообщением — та же, что в меню бота звёзд (telegram_bot/callback_data.py и constans.py бота):
-# сообщение уходит от имени бота, поэтому нажатие обрабатывает сам бот и сразу открывает раздел.
+# Сообщение — Rich Message Telegram (sendRichMessage, Bot API 10.1+): текст и кнопка внутри одного сообщения.
+# Кнопка — та же, что в меню бота звёзд (telegram_bot/callback_data.py и constans.py бота): сообщение уходит
+# от имени бота, поэтому нажатие обрабатывает сам бот и сразу открывает раздел.
 ACTIONS = {"premium": "premium", "rhythm": "stars", "second": "stars", "lapsing": "shop", "dormant": "shop"}
+STAR_EMOJI = "5958413064658228696"        # анимированная звезда бота (ON_START_STAR_EMOJI_ID)
+PREMIUM_EMOJI = "5807868868886009920"     # значок Premium бота (PREMIUM_EMOJI_ID)
+EMOJI_ALT = "⭐"                           # обычный эмодзи там, где анимированный не показать
 BUTTONS = {
-    "premium": {"callback_data": "MENU_BUY_PREMIUM", "icon_custom_emoji_id": "5807868868886009920"},   # выбор срока Premium
-    "stars": {"callback_data": "MENU_BUY_SELF", "icon_custom_emoji_id": "5958413064658228696"},       # сколько звёзд купить
-    "shop": {"callback_data": "BACK", "icon_custom_emoji_id": "5958413064658228696"},                # главное меню бота
+    "premium": {"callback_data": "MENU_BUY_PREMIUM", "emoji": PREMIUM_EMOJI},   # выбор срока Premium
+    "stars": {"callback_data": "MENU_BUY_SELF", "emoji": STAR_EMOJI},          # сколько звёзд купить
+    "shop": {"callback_data": "BACK", "emoji": STAR_EMOJI},                    # главное меню бота
 }
 BUTTON_STYLE = "success"                  # зелёная, как главные кнопки бота
 NAME_MAX = 24
@@ -135,15 +139,12 @@ def placeholders(text):
 
 
 def clean_name(name):
-    """Имя из профиля для обращения: без эмодзи и значков, короткое; нет букв — None (обращаемся без имени)."""
+    """Имя для обращения: первое слово имени из профиля, без эмодзи и значков («Дмитрий Мартынов» → «Дмитрий»);
+    нет букв — None (обращаемся без имени)."""
     if not isinstance(name, str):
         return None
-    text = " ".join(NAME_SAFE.sub("", name).split())
-    if not text or not NAME_OK.search(text):
-        return None
-    if len(text) > NAME_MAX:
-        text = text.split(" ")[0][:NAME_MAX]
-    return text
+    words = [w for w in NAME_SAFE.sub("", name).split() if NAME_OK.search(w)]
+    return words[0][:NAME_MAX] if words else None
 
 
 def _without_name(text):
@@ -166,19 +167,43 @@ def fill(text, params):
     return PLACEHOLDER.sub(lambda m: str(params[m.group(1)]), text)
 
 
-def _escape(text):
-    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+def _emoji(emoji_id):
+    return {"type": "custom_emoji", "custom_emoji_id": emoji_id, "alternative_text": EMOJI_ALT}
 
 
-def rich(text):
-    """Текст в оформлении Telegram (HTML): как есть, **так** — жирным. Всё остальное экранируется:
-    ни имя из профиля, ни текст варианта не могут добавить свою разметку."""
-    return BOLD.sub(lambda m: "<b>" + m.group(1) + "</b>", _escape(text))
+def _stars(text):
+    """Обычный текст; ⭐ — анимированной звездой бота."""
+    out = []
+    for i, piece in enumerate(text.replace(EMOJI_ALT + "️", EMOJI_ALT).split(EMOJI_ALT)):
+        if i:
+            out.append(_emoji(STAR_EMOJI))
+        if piece:
+            out.append(piece)
+    return out
+
+
+def rich_text(line):
+    """Строка в RichText: как есть, **так** — жирным. Разметку строят только эти правила (это не HTML):
+    ни имя из профиля, ни текст варианта не могут добавить свою."""
+    parts, pos = [], 0
+    for m in BOLD.finditer(line):
+        parts += _stars(line[pos:m.start()])
+        parts.append({"type": "bold", "text": _stars(m.group(1))})
+        pos = m.end()
+    return parts + _stars(line[pos:])
 
 
 def button(group, label):
-    """Кнопка под сообщением — как в меню бота: нажатие сразу открывает раздел (Premium, звёзды или меню)."""
-    return dict(BUTTONS[ACTIONS.get(group, "shop")], text=label, style=BUTTON_STYLE)
+    """Кнопка внутри сообщения — как в меню бота: нажатие сразу открывает раздел (Premium, звёзды или меню)."""
+    spec = BUTTONS[ACTIONS.get(group, "shop")]
+    return {"text": [_emoji(spec["emoji"]), " " + label], "style": BUTTON_STYLE, "callback_data": spec["callback_data"]}
+
+
+def rich_message(text, group, label):
+    """InputRichMessage: каждая строка текста — абзац, в конце — кнопка раздела в самом сообщении."""
+    blocks = [{"type": "paragraph", "text": rich_text(line)} for line in text.split("\n") if line.strip()]
+    blocks.append({"type": "buttons", "buttons": [button(group, label)]})
+    return {"blocks": blocks, "skip_entity_detection": True}
 
 
 def check_variant(group, text, button):
