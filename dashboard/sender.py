@@ -40,8 +40,8 @@ MAX_TRIES = 3
 WAIT_MAX = 120                     # дольше по просьбе Telegram (429) за раз не ждём
 RETRY_BAD = 600                    # Telegram отклонил само сообщение — пауза, чтобы не слать вслепую
 SEND = "sendRichMessage"
-# Проба: имя — настоящее, из профиля получателя; Premium — на 12 месяцев (видно значок годового Premium).
-TEST_EXAMPLE = {"звёзды": "500\u00a0звёзд", "дата": "20 декабря", "месяцев": 12}
+# Проба: имя — настоящее, из профиля получателя; Premium — на 12 месяцев; подарок — медведь (№1 каталога бота).
+TEST_EXAMPLE = {"звёзды": "500\u00a0звёзд", "дата": "20 декабря", "месяцев": 12, "подарок": 1}   # подарок — медведь
 GONE = ("chat not found", "user is deactivated", "peer_id_invalid", "user not found", "bot was blocked")
 
 
@@ -108,8 +108,9 @@ def message(variant, params):
     text = campaign.fill(variant["text"], params)
     if text is None:
         return None
-    return {"rich_message": campaign.rich_message(text, variant["grp"], variant["button"], (params or {}).get("месяцев"),
-                                                  variant.get("product"))}
+    params = params or {}
+    return {"rich_message": campaign.rich_message(text, variant["grp"], variant["button"], params.get("месяцев"),
+                                                  variant.get("product"), params.get("подарок"))}
 
 
 def emoji_note(wanted, sent):

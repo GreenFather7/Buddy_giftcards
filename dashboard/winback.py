@@ -101,7 +101,7 @@ def in_control(day, user_id):
 def _history(con):
     """Покупки бота звёзд по людям: начала покупок (сутки — одна), последняя, звёзд в последней, свой Premium
     и что куплено последним (для текста: звёзды, подарки, Gram — campaign.last_product)."""
-    visits, last, stars, premium, kind = defaultdict(list), {}, {}, {}, {}
+    visits, last, stars, premium, kind, gift = defaultdict(list), {}, {}, {}, {}, {}
     rows = con.execute(
         "SELECT user_id, ts, product, qty, self FROM orders WHERE state=1 AND bot='stars' AND user_id>0 AND user_id<? "
         "AND user_id NOT IN (SELECT user_id FROM users WHERE is_admin=1) ORDER BY ts", (GUEST_ID_BASE,))
@@ -111,11 +111,13 @@ def _history(con):
             visits[uid].append(when)
         last[uid] = when
         kind[uid] = campaign.last_product(product)
+        if product == "gift" and qty:
+            gift[uid] = qty                               # номер подарка в каталоге бота — его значок в заголовке
         if product == "stars" and qty:
             stars[uid] = qty
         if product == "premium":
             premium[uid] = (when, qty or 0, self_ == 1)
-    return visits, last, stars, premium, kind
+    return visits, last, stars, premium, kind, gift
 
 
 def _picks_so_far(con, today=None, sending_on=False):
@@ -193,7 +195,7 @@ def pick(con, now, arm_weights=None, sending_on=False):
     """Кого выбрать сейчас: [(user_id, группа, qty, срок, подстановки, свежий)]; qty — звёзд в последней покупке
     звёзд или месяцев Premium. arm_weights — доли сроков (campaign.learn); без них — прежние сроки."""
     t = _dt(now)
-    visits, last, stars, premium, kind = _history(con)
+    visits, last, stars, premium, kind, gift = _history(con)
     past, blocked = _picks_so_far(con, now[:10], sending_on)
     out = []
     for uid in visits:
@@ -210,6 +212,8 @@ def pick(con, now, arm_weights=None, sending_on=False):
         if reason != "premium" and _stars_text(qty):
             params = dict(params, звёзды=_stars_text(qty))
         params = dict(params, товар=kind[uid])            # что брал последним: от этого текст и кнопка
+        if kind[uid] == "gift" and gift.get(uid):
+            params = dict(params, подарок=gift[uid])      # какой подарок дарил — его значок перед заголовком
         out.append((uid, reason, qty, arm, params, fresh))
     return out
 

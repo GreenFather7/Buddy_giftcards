@@ -639,6 +639,21 @@ class ProductTest(Base):
         gram = campaign.button("second", "Пополнить Gram", product="topup")
         self.assertEqual((gram["callback_data"], gram["text"][0]["custom_emoji_id"]), ("MENU_BUY_TOPUP", "5771755323572359189"))
 
+    def test_heading_shows_the_gift_he_gave_or_gram(self):
+        bear = campaign.rich_message("Привет!\nПодарим ещё один?", "rhythm", "Выбрать подарок", product="gift", gift=1)
+        self.assertEqual(bear["blocks"][0]["text"][0], campaign._emoji("5379850840691476775", "🧸"))   # медведь из каталога
+        self.assertEqual(bear["blocks"][-1]["buttons"][0]["text"], "Выбрать подарок")              # один значок на сообщение
+        rose = campaign.rich_message("Привет!\nПодарим ещё один?", "rhythm", "Выбрать подарок", product="gift", gift=12)
+        self.assertEqual(rose["blocks"][0]["text"][:2], ["🌹", " "])                                # подарок Telegram — эмодзи
+        self.assertEqual(rose["blocks"][-1]["buttons"][0]["text"], "Выбрать подарок")
+        gone = campaign.rich_message("Привет!\nПодарим?", "rhythm", "Выбрать подарок", product="gift", gift=23)
+        self.assertEqual(gone["blocks"][0]["text"][0]["custom_emoji_id"], "6032937473162614352")   # нет в каталоге — 🎁 бота
+        gram = campaign.rich_message("Привет!\nПовторим?", "rhythm", "Пополнить Gram", product="topup")
+        self.assertEqual(gram["blocks"][0]["text"][0]["custom_emoji_id"], "5375570167046643995")
+        self.buy(5, ago(25), product="gift", qty=1)
+        params = next(p[4] for p in winback.pick(self.db, NOW) if p[0] == 5)
+        self.assertEqual((params["товар"], params["подарок"]), ("gift", 1))
+
     def test_texts_for_different_products_are_not_compared(self):
         stars = next(v["id"] for v in campaign.variants(self.db) if v["grp"] == "rhythm")
         gift = next(v["id"] for v in campaign.variants(self.db, ("pending",)) if v["grp"] == "rhythm" and v["product"] == "gift")

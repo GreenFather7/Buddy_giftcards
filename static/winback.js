@@ -87,7 +87,7 @@
   }
 
   const HEAD_EMOJI = { premium: '⭐', rhythm: '⭐', second: '⭐' };   // как campaign.HEAD_EMOJI и HEAD_ONLY на сервере
-  const PRODUCT_HEAD = { gift: '🎁', topup: '💎' };              // тексты для подарков и Gram — как PRODUCT_ACTIONS
+  const PRODUCT_HEAD = { gift: '🎁', topup: '💰' };   // у подарков в Telegram — значок того подарка, что человек дарил
 
   /** Одна строка сообщения: **так** — жирным, подстановки — плашками ({имя} — имя из профиля). */
   function line(source, cls) {

@@ -70,6 +70,32 @@ PRODUCTS = {"stars": "звёзды", "gift": "подарки", "topup": "Gram"}
 PRODUCT_GROUPS = ("rhythm", "second")
 PRODUCT_ACTIONS = {"gift": ("GIFTS", ("6032937473162614352", "🎁")),          # кнопка «Подарки» в меню бота
                    "topup": ("MENU_BUY_TOPUP", ("5771755323572359189", "💎"))}  # кнопка пополнения Gram
+# Значок перед заголовком: у Gram — 💰 из набора проекта (Stars_buddy, кнопки сумм пополнения в боте); у подарков —
+# значок того подарка, что человек дарил (каталог бота telegram_bot/models.py: номер подарка = qty его заказа).
+PRODUCT_HEAD = {"gift": ("6032937473162614352", "🎁"), "topup": ("5375570167046643995", "💰")}
+GIFT_ICONS = {   # номер подарка → (анимированный значок или None, обычный эмодзи)
+    1: ("5379850840691476775", "🧸"), 2: ("5226661632259691727", "🧸"), 3: ("5289761157173775507", "🧸"),
+    4: ("5345935030143196497", "🎁"), 5: ("5317000922096769303", "🧸"), 6: ("5359736160224586485", "🧸"),
+    7: ("5393309541620291208", "🧸"), 8: ("5224628072619216265", "🎁"), 20: ("5447213743417105726", "🧸"),
+    9: (None, "💝"), 10: (None, "🧸"), 11: (None, "🎁"), 12: (None, "🌹"), 13: (None, "🎂"), 14: (None, "💐"),
+    15: (None, "🚀"), 16: (None, "🏆"), 17: (None, "💍"), 18: (None, "💎"), 19: (None, "🍾"),
+}
+
+
+def head_icon(product, gift=None):
+    """Что поставить перед заголовком текста для товара: RichText-кусок (анимированный значок или эмодзи) или None."""
+    if product == "gift":
+        try:
+            custom, plain = GIFT_ICONS.get(int(gift), (None, None))
+        except (TypeError, ValueError):
+            custom, plain = None, None
+        if custom:
+            return _emoji(custom, plain)
+        if plain:
+            return plain
+    if product in PRODUCT_HEAD:
+        return _emoji(*PRODUCT_HEAD[product])
+    return None
 PRODUCT_TEXTS = {
     ("rhythm", "gift"): ("Привет, {имя}!\nВ прошлый раз вы дарили подарок. Подарим ещё один?", "Выбрать подарок"),
     ("second", "gift"): ("Привет, {имя}!\nСпасибо за первый подарок через Buddy! Следующий можно выбрать за минуту.",
@@ -331,14 +357,15 @@ def button(group, label, premium=PREMIUM_EMOJI, bare=False, product=None):
 HEADING_SIZE = 2                          # заголовок-приветствие: 1 — самый крупный, 6 — самый мелкий
 
 
-def rich_message(text, group, label, months=None, product=None):
+def rich_message(text, group, label, months=None, product=None, gift=None):
     """InputRichMessage: первая строка — заголовок («Привет, Аня!»), если строк больше одной; остальные —
     абзацы; в конце — кнопка раздела в самом сообщении. У группы со своим значком (HEAD_EMOJI) он стоит
     в начале заголовка, а такой же эмодзи из текста убирается (HEAD_ONLY). Анимированный эмодзи есть в тексте
     (или в заголовке) — кнопка без значка. months — срок Premium человека: от него значок 👑 в тексте и на кнопке."""
     premium = premium_icon(months)
     table = dict(TEXT_EMOJI, **{"👑": premium})
-    head = PRODUCT_ACTIONS[product][1] if product in PRODUCT_ACTIONS else HEAD_EMOJI.get(group)
+    head = head_icon(product, gift) if product in PRODUCT_ACTIONS else \
+        (_emoji(*HEAD_EMOJI[group]) if group in HEAD_EMOJI else None)
     if group in HEAD_ONLY and product not in PRODUCT_ACTIONS:
         text = re.sub("[ \t]*%s\ufe0f?" % re.escape(HEAD_ONLY[group]), "", text)
     lines = [line.strip() for line in text.split("\n") if line.strip()]
@@ -346,8 +373,8 @@ def rich_message(text, group, label, months=None, product=None):
     if len(blocks) > 1:
         blocks[0] = {"type": "heading", "text": rich_text(lines[0], table), "size": HEADING_SIZE}
     if head and blocks:
-        blocks[0] = dict(blocks[0], text=[_emoji(*head), " "] + blocks[0]["text"])
-    blocks.append({"type": "buttons", "buttons": [button(group, label, premium, bare=bool(emoji_ids(blocks)),
+        blocks[0] = dict(blocks[0], text=[head, " "] + blocks[0]["text"])
+    blocks.append({"type": "buttons", "buttons": [button(group, label, premium, bare=bool(head or emoji_ids(blocks)),
                                                          product=product)]})
     return {"blocks": blocks, "skip_entity_detection": True}
 
