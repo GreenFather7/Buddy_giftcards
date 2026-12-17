@@ -19,7 +19,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from dashboard import green, web, winback  # noqa: E402
+from dashboard import campaign, green, web, winback  # noqa: E402
 from dashboard.live import Live  # noqa: E402
 from dashboard.paybot import PayBot  # noqa: E402
 from dashboard.people import People  # noqa: E402
@@ -342,9 +342,35 @@ class DemoPeopleClient:
         return out
 
 
+class DemoSender:
+    """Вместо отправки в Telegram: рассылка «включена», пример себе — будто ушёл."""
+    version = 0
+    status = {"state": "idle", "error": None, "bot": "buddy_demo_bot"}
+
+    def test(self, chat_id, variant_id):
+        return None
+
+
+def seed_campaign(store, now):
+    """Умные рассылки на пробных данных: второй вариант у «Пора пополнить», вариант разбора на проверке, журнал."""
+    campaign.seed(store.db, winback.GROUPS, now)
+    alt = campaign.propose(store.db, "rhythm", "Звёзды кончились? 😉 {звёзды} ⭐ — как в прошлый раз, в одно касание.",
+                           "Взять ещё", "короче и с вопросом", "claude", now)
+    campaign.decide(store.db, alt, "approve", now)
+    campaign.propose(store.db, "lapsing", "Мы скучали! Звёзды и Premium — по-прежнему за минуту, без лишних шагов.",
+                     "Заглянуть", "у «Давно не виделись» пока нет второго варианта — проверяем тёплый тон", "claude", now)
+    campaign.note(store.db, now, "review", "Разбор недели: в «Пора пополнить» короткий текст с вопросом возвращает чаще. "
+                  "У «Давно не виделись» один вариант — добавил второй на проверку.")
+    store.db.execute("INSERT INTO meta(key,value) VALUES('wb_send','on'),('wb_cap','800') "
+                     "ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    return alt
+
+
 def seed_winback(store, rnd, days=24, sent_from=12):
     """Возвраты за прошлые дни: выбор каждый день, бот «пишет» последние sent_from дней — видно и замер, и итог."""
     now = bot_now(store)
+    alt = seed_campaign(store, now.strftime("%Y-%m-%d %H:%M:%S"))
+    base = {v["grp"]: v["id"] for v in campaign.variants(store.db) if v["source"] == "base"}
     ids = [uid for (uid,) in store.db.execute("SELECT user_id FROM buyers")]
     rows = []
     for back in range(days, 0, -1):
@@ -354,9 +380,13 @@ def seed_winback(store, rnd, days=24, sent_from=12):
             control = int(winback.in_control(day, uid))
             sent = stamp if back <= sent_from and not control else None
             ok = None if sent is None else int(rnd.random() > 0.04)
-            rows.append((day, uid, rnd.choice(winback.KEYS[1:] * 3 + winback.KEYS[:1]), control, stamp, 100, sent, ok))
-    store.db.executemany("INSERT OR IGNORE INTO winback(day,user_id,reason,control,at,qty,sent,ok) "
-                         "VALUES(?,?,?,?,?,?,?,?)", rows)
+            reason = rnd.choice(winback.KEYS[1:] * 3 + winback.KEYS[:1])
+            arm = rnd.choice([label for label, _ in campaign.ARMS[reason]])
+            variant = None if control else (alt if reason == "rhythm" and rnd.random() < 0.5 else base[reason])
+            rows.append((day, uid, reason, control, stamp, 100, sent, ok, arm, variant))
+    store.db.executemany("INSERT OR IGNORE INTO winback(day,user_id,reason,control,at,qty,sent,ok,arm,variant) "
+                         "VALUES(?,?,?,?,?,?,?,?,?,?)", rows)
+    campaign.learn(store.db, now.strftime("%Y-%m-%d %H:%M:%S"), winback.GROUPS)
     store.db.commit()
 
 
@@ -470,6 +500,7 @@ def main():
         seed_winback(store, feeder.rnd)
         seed_live(syncer, store, feeder.rnd)
         seed_pay(syncer, store, feeder.rnd)
+        syncer.sender = DemoSender()
         store.set_green(demo_green(store, feeder.rnd))
         server = web.serve(DemoConfig(args.port), store, syncer)
         threading.Thread(target=feed_forever, args=(store, feeder, syncer, args.every, stop), daemon=True).start()

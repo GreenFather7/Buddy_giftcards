@@ -118,7 +118,7 @@
     return box;
   }
 
-  function groupCard(group, sending, lastDay, pickHour) {
+  function groupCard(group, sending, lastDay, pickHour, labData) {
     const card = el('article', 'wb-group');
     const head = el('div', 'wb-group-head');
     head.append(el('h3', null, group.title));
@@ -132,7 +132,9 @@
       today.textContent = 'Первый выбор — в ' + pickHour + ':00';
     }
     head.append(today);
-    card.append(head, el('p', 'wb-who', group.who), message(group), groupResult(group, sending));
+    // Варианты текста и сроки (умные рассылки, campaign.js); у старого сервера их нет — один текст группы.
+    const lab = window.BuddyCampaign && window.BuddyCampaign.groupBlock(group.key, labData, message);
+    card.append(head, el('p', 'wb-who', group.who), lab || message(group), groupResult(group, sending));
     return card;
   }
 
@@ -161,23 +163,28 @@
   // ---------- раздел на странице ----------
   let ui = null, shown = '';
 
-  /** @param {{card: HTMLElement, asOf: HTMLElement, note: HTMLElement, total: HTMLElement, groups: HTMLElement}} nodes */
+  /** @param {{card: HTMLElement, asOf: HTMLElement, note: HTMLElement, total: HTMLElement, groups: HTMLElement,
+   *           send: ?HTMLElement, progress: ?HTMLElement, journal: ?HTMLElement}} nodes */
   function mount(nodes) { ui = nodes; }
 
   /** Ответ api/winback. Ошибку (данные ещё грузятся) не показываем — раздел останется как был. */
   function show(data) {
     if (!ui || !data || !Array.isArray(data.groups)) return;
-    const key = JSON.stringify([data.groups, data.total, data.sending, data.last_day]);
+    const key = JSON.stringify([data.groups, data.total, data.sending, data.last_day, data.lab]);
     if (key === shown) return;                                 // те же цифры — ничего не перерисовываем
     ui.asOf.textContent = 'Выбор каждый день в ' + data.pick_hour + ':00'
       + (data.last_day ? ' · последний ' + dayLabel(data.last_day) : '');
-    ui.note.hidden = data.sending;
-    ui.note.textContent = 'Бот пока не отправляет эти сообщения — для этого нужна небольшая правка бота. '
-      + 'До тех пор система каждый день выбирает людей и смотрит, сколько из них вернутся сами.';
+    const C = window.BuddyCampaign, lab = data.lab;
+    ui.note.hidden = !!lab || data.sending;
+    ui.note.textContent = 'Бот пока не отправляет эти сообщения. До тех пор система каждый день выбирает людей '
+      + 'и смотрит, сколько из них вернутся сами.';
+    if (ui.send) ui.send.replaceChildren(...(lab && C ? [C.panel(lab)] : []));
+    if (ui.progress) ui.progress.replaceChildren(...(lab && C ? [C.progressBlock(lab)] : []));
     ui.total.replaceChildren(totalBlock(data));
-    ui.groups.replaceChildren(...data.groups.map((g) => groupCard(g, data.sending, data.last_day, data.pick_hour)));
+    ui.groups.replaceChildren(...data.groups.map((g) => groupCard(g, data.sending, data.last_day, data.pick_hour, lab)));
+    if (ui.journal) ui.journal.replaceChildren(...(lab && C ? [C.journalBlock(lab)] : []));
     shown = key;                                               // только после удачной отрисовки
   }
 
-  window.BuddyWinback = { mount, show, parts, verdict, dayLabel };
+  window.BuddyWinback = { mount, show, parts, verdict, dayLabel, message };
 })();

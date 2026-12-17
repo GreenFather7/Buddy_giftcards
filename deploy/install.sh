@@ -283,6 +283,29 @@ cmd_pay_key() {
   say "Ключ сохранён. Данные Buddy Pay появятся на странице, когда раздел будет готов."
 }
 
+cmd_bot_token() {
+  need_root
+  [ -e "$MARK" ] || fail "сначала установите: bash install.sh"
+  local key
+  say "Токен бота звёзд (у @BotFather) — для рассылок возврата. Вставьте его один раз и сразу нажмите Enter (на экране он не появится)."
+  say "Рассылка сама не начнётся: её включают кнопкой во вкладке «Возвраты»."
+  read -rsp "Токен: " key || [ -n "$key" ]; echo
+  case "$key" in ""|*[[:space:]]*) fail "токен пустой или с пробелами — ничего не изменено";; esac
+  printf '%s' "$key" | grep -Eq '^[0-9]{5,}:[A-Za-z0-9_-]{30,}$' || fail "не похоже на токен бота — ничего не изменено"
+  set_env STARS_BOT_TOKEN "$key"
+  start_service
+  say "Токен сохранён. Во вкладке «Возвраты» появится кнопка «Включить рассылку»."
+}
+
+# Еженедельный разбор рассылок (его по расписанию запускает Claude через SSH): итоги без имён и ID — и
+# новые варианты текстов «на проверку». Работает от имени службы, чтобы не менять владельца файлов базы.
+review_run() {
+  need_root
+  [ -e "$MARK" ] || fail "сначала установите: bash install.sh"
+  local db; db=$(env_get DASH_DB); db=${db:-$DIR/data/buddy.db}
+  cd "$DIR/app" && runuser -u "$APP" -- env PYTHONDONTWRITEBYTECODE=1 python3 -m dashboard.review "$1" --db "$db"
+}
+
 cmd_status() {
   systemctl --no-pager --lines=15 status "$APP" || true
   say "Порт: $(env_get DASH_PORT)"
@@ -309,7 +332,10 @@ case "${1:-install}" in
   green-key) cmd_green_key ;;
   live-key) cmd_live_key ;;
   pay-key) cmd_pay_key ;;
+  bot-token) cmd_bot_token ;;
+  review-export) review_run export ;;
+  review-propose) review_run propose ;;
   status)  cmd_status ;;
   remove)  cmd_remove ;;
-  *) fail "неизвестная команда: $1 (install, secrets, green-key, live-key, pay-key, status, remove)" ;;
+  *) fail "неизвестная команда: $1 (install, secrets, green-key, live-key, pay-key, bot-token, review-export, review-propose, status, remove)" ;;
 esac

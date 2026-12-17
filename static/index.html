@@ -184,11 +184,16 @@
       <p class="muted wb-asof" id="wbAsOf"></p>
     </div>
     <p class="wb-note" id="wbNote" role="status" hidden></p>
+    <p class="wb-toast" id="wbToast" role="status" hidden></p>
+    <div id="wbSend"></div>
+    <div id="wbProgress"></div>
     <div id="wbTotal"></div>
     <div class="wb-groups" id="wbGroups"></div>
+    <div id="wbJournal"></div>
     <p class="muted wb-legend">Каждому дню 15% выбранных сообщение не получают — с ними и сравниваем.
       «Вернула рассылка» — сколько купили сверх тех, кто купил бы и так. Пишем одному человеку не чаще раза в неделю
-      и не пишем тем, кто молчит дольше 3 месяцев.</p>
+      и не пишем тем, кто молчит дольше 3 месяцев. Варианты текста и сроки система подбирает сама: лучшим — больше людей,
+      уверенно худшие выключает. Новые варианты уходят людям только после «Одобрить».</p>
   </section>
 
   <footer class="foot muted">
@@ -290,6 +295,7 @@
 <script src="ai.js"></script>
 <script src="project.js"></script>
 <script src="projects.js"></script>
+<script src="campaign.js"></script>
 <script src="winback.js"></script>
 <script src="sound.js"></script>
 <script src="partners.js"></script>

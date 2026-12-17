@@ -1,0 +1,421 @@
+"""Умные рассылки возврата: что писать и когда — система подбирает сама и учится на итогах.
+
+Варианты текста. У каждой группы возвратов (winback.GROUPS) несколько вариантов «текст + кнопка».
+Новый вариант сначала «на проверке» (его предложил еженедельный разбор или вы) и уходит людям только после
+«Одобрить» в приложении. Выключенные и отклонённые не уходят.
+
+Кому какой. Каждый день перед выбором система смотрит итоги за последние LEARN_DAYS дней: доля купивших
+за неделю среди тех, кому ушёл этот вариант. По ним — вероятность, что вариант лучший в своей группе
+(выборка Томпсона), и от неё доля людей на завтра: лучший получает больше, но каждый — не меньше
+VARIANT_FLOOR, чтобы новые успели себя показать. Вариант, который уверенно хуже (после OFF_MIN_SENT
+отправок шанс быть лучшим меньше OFF_P_BEST), система выключает сама и пишет об этом в журнал.
+
+Когда писать. У каждой группы несколько сроков (ARMS): написать раньше или позже. Срок человека выбирается
+по хешу его ID и долям сроков. Сроки сравниваем по приросту к контролю (у раннего срока и без сообщения
+возвращаются чаще), доли считаем так же, как у вариантов.
+
+Всё детерминировано: случайность — от дня, при пересчёте ответ тот же.
+"""
+import hashlib
+import json
+import random
+import re
+from datetime import datetime, timedelta
+
+FMT = "%Y-%m-%d %H:%M:%S"
+LEARN_DAYS = 60            # учимся на выборах за столько дней (у кого неделя после выбора уже прошла)
+WINDOW_DAYS = 7            # как в winback: покупка за неделю после выбора — «вернулся»
+SAMPLES = 4000
+VARIANT_FLOOR = 0.10       # каждому одобренному варианту — не меньше этой доли людей
+ARM_FLOOR = 0.15           # и каждому сроку
+OFF_MIN_SENT = 300         # раньше стольких отправок вариант не выключаем…
+OFF_P_BEST = 0.02          # …и только если шанс, что он лучший, меньше этого
+TEXT_MAX = 700
+BUTTON_MAX = 40
+PENDING_MAX = 3            # на проверке в группе — не больше стольких сразу
+PLACEHOLDER = re.compile(r"\{([^{}]{1,20})\}")
+KNOWN = ("звёзды", "дата")
+
+# Сроки по группам: (метка, значение). premium — за сколько дней до конца Premium; rhythm — во сколько раз
+# пауза длиннее обычной; second — дней после единственной покупки; lapsing — дней без покупок.
+ARMS = {
+    "premium": (("3", 3), ("1", 1)),
+    "rhythm": (("1.25", 1.25), ("1.5", 1.5), ("2", 2.0)),
+    "second": (("10", 10), ("14", 14), ("21", 21)),
+    "lapsing": (("60", 60), ("75", 75)),
+}
+CLASSIC = {"premium": "3", "rhythm": "1.5", "second": "14", "lapsing": "60"}   # как было до подбора сроков
+ARM_TITLES = {"premium": "за {} дн. до конца Premium", "rhythm": "пауза в {} раза дольше обычной",
+              "second": "через {} дн. после покупки", "lapsing": "на {}-й день без покупок"}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS wb_variants(
+  id INTEGER PRIMARY KEY, grp TEXT NOT NULL, text TEXT NOT NULL, button TEXT NOT NULL,
+  status TEXT NOT NULL, source TEXT NOT NULL, why TEXT, created TEXT NOT NULL, decided TEXT);
+CREATE TABLE IF NOT EXISTS wb_journal(at TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS wb_journal_at ON wb_journal(at);
+"""
+WINBACK_COLUMNS = {"arm": "TEXT", "variant": "INTEGER", "params": "TEXT", "error": "TEXT", "tries": "INTEGER",
+                   "fresh": "INTEGER"}
+OFF_MIN_GAP = 0.005        # и только если он хуже лучшего хотя бы на полпроцента — мелкую разницу не трогаем
+# Тексты без {звёзды} — для тех, у кого прошлая покупка была не звёздами. Появляются «на проверке».
+GENERIC = {
+    "rhythm": ("Привет! Звёзды ещё остались? 😉 Пополнить можно в одно касание — как в прошлый раз.", "Купить звёзды"),
+    "second": ("Спасибо, что выбрали нас! Когда снова понадобятся звёзды — всё так же быстро, в пару касаний.",
+               "Купить звёзды"),
+}
+
+
+def unit(uid, salt):
+    """Число от 0 до 1 из ID и «соли» — одинаковое при каждом пересчёте."""
+    digest = hashlib.sha256(("%s:%s" % (salt, uid)).encode()).digest()
+    return int.from_bytes(digest[:8], "big") / 2 ** 64
+
+
+def by_weight(u, weights):
+    """Ключ, на который выпадает u при этих долях (словарь ключ → доля; порядок ключей — как в словаре)."""
+    total = sum(weights.values())
+    if total <= 0:
+        return None
+    acc = 0.0
+    for key, w in weights.items():
+        acc += w / total
+        if u < acc:
+            return key
+    return list(weights)[-1]
+
+
+def placeholders(text):
+    return set(PLACEHOLDER.findall(text))
+
+
+def fill(text, params):
+    """Текст с подставленными значениями; None — если чего-то не хватает этому человеку."""
+    need = placeholders(text)
+    if any(not (params or {}).get(name) for name in need):
+        return None
+    return PLACEHOLDER.sub(lambda m: str(params[m.group(1)]), text)
+
+
+def check_variant(group, text, button):
+    """Причина, по которой вариант принять нельзя (None — можно)."""
+    if group not in ARMS:
+        return "нет такой группы"
+    if not isinstance(text, str) or not text.strip() or len(text) > TEXT_MAX:
+        return "текст пустой или длиннее %d знаков" % TEXT_MAX
+    if not isinstance(button, str) or not button.strip() or len(button) > BUTTON_MAX:
+        return "надпись кнопки пустая или длиннее %d знаков" % BUTTON_MAX
+    unknown = placeholders(text) - set(KNOWN)
+    if unknown:
+        return "непонятные подстановки: " + ", ".join("{%s}" % u for u in sorted(unknown))
+    if "{дата}" in text and group != "premium":
+        return "{дата} есть только у группы Premium"
+    return None
+
+
+# ---- варианты ----
+
+def seed(db, groups, now):
+    """Первые варианты — тексты групп из winback.GROUPS (если вариантов у группы ещё нет)."""
+    for g in groups:
+        if not db.execute("SELECT 1 FROM wb_variants WHERE grp=? LIMIT 1", (g["key"],)).fetchone():
+            db.execute("INSERT INTO wb_variants(grp,text,button,status,source,why,created,decided) "
+                       "VALUES(?,?,?,'active','base','первый текст группы',?,?)", (g["key"], g["text"], g["button"], now, now))
+            if g["key"] in GENERIC:
+                db.execute("INSERT INTO wb_variants(grp,text,button,status,source,why,created) VALUES(?,?,?,'pending','base',?,?)",
+                           (g["key"], GENERIC[g["key"]][0], GENERIC[g["key"]][1],
+                            "без {звёзды}: для тех, кто в прошлый раз брал не звёзды — иначе им писать нечем", now))
+
+
+def variants(db, statuses=("active",)):
+    marks = ",".join("?" * len(statuses))
+    return [dict(zip(("id", "grp", "text", "button", "status", "source", "why", "created", "decided"), r)) for r in db.execute(
+        "SELECT id, grp, text, button, status, source, why, created, decided FROM wb_variants WHERE status IN (%s) "
+        "ORDER BY id" % marks, statuses)]
+
+
+def propose(db, group, text, button, why, source, now):
+    """Новый вариант на проверку. Возвращает его номер или бросает ValueError с причиной."""
+    problem = check_variant(group, text, button)
+    if problem:
+        raise ValueError(problem)
+    waiting = db.execute("SELECT COUNT(*) FROM wb_variants WHERE grp=? AND status='pending'", (group,)).fetchone()[0]
+    if waiting >= PENDING_MAX:
+        raise ValueError("в группе уже %d варианта на проверке" % waiting)
+    cur = db.execute("INSERT INTO wb_variants(grp,text,button,status,source,why,created) VALUES(?,?,?,'pending',?,?,?)",
+                     (group, text.strip(), button.strip(), source, (why or "")[:500], now))
+    return cur.lastrowid
+
+
+def decide(db, variant_id, action, now):
+    """Одобрить, отклонить, выключить или снова включить вариант. Последний действующий в группе не выключаем."""
+    row = db.execute("SELECT grp, status FROM wb_variants WHERE id=?", (int(variant_id),)).fetchone()
+    if not row:
+        raise ValueError("нет такого варианта")
+    group, status = row
+    moves = {"approve": ("pending", "active"), "reject": ("pending", "rejected"),
+             "off": ("active", "off"), "on": ("off", "active")}
+    if action not in moves or moves[action][0] != status:
+        raise ValueError("так с этим вариантом нельзя")
+    if action == "off" and db.execute("SELECT COUNT(*) FROM wb_variants WHERE grp=? AND status='active'",
+                                      (group,)).fetchone()[0] <= 1:
+        raise ValueError("это последний действующий вариант группы")
+    db.execute("UPDATE wb_variants SET status=?, decided=? WHERE id=?", (moves[action][1], now, int(variant_id)))
+    note(db, now, "decision", "Вариант №%d: %s" % (int(variant_id), {"approve": "одобрен", "reject": "отклонён",
+                                                                    "off": "выключен вручную", "on": "снова включён"}[action]))
+
+
+def note(db, now, kind, text):
+    db.execute("INSERT INTO wb_journal(at,kind,text) VALUES(?,?,?)", (now, kind, text))
+
+
+def journal(db, limit=12):
+    return [dict(zip(("at", "kind", "text"), r)) for r in
+            db.execute("SELECT at, kind, text FROM wb_journal ORDER BY at DESC, rowid DESC LIMIT ?", (limit,))]
+
+
+# ---- итоги для обучения ----
+
+def outcomes(db, now, days=LEARN_DAYS):
+    """Закрытые выборы (неделя прошла) за days дней в дни, когда рассылка шла:
+    [(группа, контроль, срок, вариант, отправлено, купил, ₽, свежий, когда выбран)]."""
+    t = datetime.strptime(now[:19], FMT)
+    since, closed = (t - timedelta(days=days)).strftime(FMT), (t - timedelta(days=WINDOW_DAYS)).strftime(FMT)
+    rows = db.execute(
+        "SELECT w.day, w.reason, w.control, w.arm, w.variant, w.sent IS NOT NULL, COUNT(o.ts), COALESCE(SUM(o.rub),0), "
+        "w.fresh, w.at FROM winback w LEFT JOIN orders o ON o.user_id=w.user_id AND o.state=1 AND o.ts>w.at "
+        "AND o.ts<=datetime(w.at, ?) WHERE w.at>=? AND w.at<? GROUP BY w.day, w.user_id",
+        ("+%d days" % WINDOW_DAYS, since, closed)).fetchall()
+    sending = {r[0] for r in rows if r[5]}
+    return [(reason, control, arm, variant, sent, 1 if bought else 0, rub, fresh, at)
+            for day, reason, control, arm, variant, sent, bought, rub, fresh, at in rows if day in sending]
+
+
+PRIOR = 20                 # «вес» общего среднего группы: у новичка без данных — как у среднего, а не что угодно
+
+
+def _prior(pairs):
+    """Общая доля купивших по группе как начальное мнение: (альфа, бета) из PRIOR воображаемых людей."""
+    n = sum(p[0] for p in pairs)
+    rate = (sum(p[1] for p in pairs) + 1) / (n + 2)
+    return 1 + rate * PRIOR, 1 + (1 - rate) * PRIOR
+
+
+def _beta(rnd, wins, n, prior):
+    return rnd.betavariate(prior[0] + wins, prior[1] + n - wins)
+
+
+def p_best(stats, rnd, lift=False):
+    """Шанс каждого быть лучшим: stats — ключ → (n, купили) или при lift ключ → (n, купили, n контроля, купили в контроле).
+    Начальное мнение — среднее по всем ключам: без данных вариант не выглядит ни лучшим, ни худшим."""
+    keys = list(stats)
+    if not keys:
+        return {}
+    sent_prior = _prior([stats[k][:2] for k in keys])
+    control_prior = _prior([stats[k][2:4] for k in keys]) if lift else None
+    wins = dict.fromkeys(keys, 0)
+    for _ in range(SAMPLES):
+        best, best_val = None, None
+        for k in keys:
+            s = stats[k]
+            val = _beta(rnd, s[1], s[0], sent_prior) - (_beta(rnd, s[3], s[2], control_prior) if lift else 0)
+            if best_val is None or val > best_val:
+                best, best_val = k, val
+        wins[best] += 1
+    return {k: wins[k] / SAMPLES for k in keys}
+
+
+def shares(p, floor):
+    """Доли из шансов быть лучшим: каждому не меньше floor, остальное — по шансам."""
+    keys = list(p)
+    if not keys:
+        return {}
+    if floor * len(keys) >= 1:
+        return {k: 1 / len(keys) for k in keys}
+    return {k: round(floor + (1 - floor * len(keys)) * p[k], 4) for k in keys}
+
+
+def learn(db, now, groups):
+    """Пересчитывает доли вариантов и сроков на сегодня; уверенно худшие варианты выключает.
+    Возвращает {"variants": {группа: {id: доля}}, "arms": {группа: {срок: доля}}, "p": ...} и пишет в meta."""
+    rnd = random.Random("learn:" + now[:10])
+    rows = outcomes(db, now)
+    active = variants(db)
+    out = {"variants": {}, "arms": {}, "p_variant": {}, "p_arm": {}, "at": now}
+    for g in groups:
+        key = g["key"]
+        mine = [v for v in active if v["grp"] == key]
+        stats = {v["id"]: [0, 0] for v in mine}
+        since = {v["id"]: v["decided"] or "" for v in mine}   # включили заново — судим только по тому, что после
+        for reason, control, arm, variant, sent, bought, _, _, at in rows:
+            if reason == key and not control and sent and variant in stats and at >= since[variant]:
+                stats[variant][0] += 1
+                stats[variant][1] += bought
+        p = p_best({k: tuple(v) for k, v in stats.items()}, rnd) if stats else {}
+        # Уверенно худший — выключаем (последний действующий остаётся в любом случае).
+        lead = max(stats, key=lambda k: (stats[k][1] / stats[k][0]) if stats[k][0] else 0, default=None)
+        for vid in list(stats):
+            n, b = stats[vid]
+            ln, lb = stats[lead] if lead is not None else (0, 0)
+            if (vid != lead and n >= OFF_MIN_SENT and ln >= OFF_MIN_SENT and p.get(vid, 1) < OFF_P_BEST
+                    and len(stats) > 1 and lb / ln - b / n >= OFF_MIN_GAP):
+                db.execute("UPDATE wb_variants SET status='off', decided=? WHERE id=?", (now, vid))
+                note(db, now, "auto", "Выключил вариант №%d (%s): вернул %.1f%% из %d, у лучшего №%d — %.1f%% из %d."
+                     % (vid, g["title"], 100 * b / n, n, lead, 100 * lb / ln, ln))
+                del stats[vid]
+                p = p_best({k: tuple(v) for k, v in stats.items()}, rnd)
+        out["variants"][key] = {str(k): v for k, v in shares(p, VARIANT_FLOOR).items()}
+        out["p_variant"][key] = {str(k): round(v, 3) for k, v in p.items()}
+        arm_stats = {label: [0, 0, 0, 0] for label, _ in ARMS[key]}
+        for reason, control, arm, variant, sent, bought, _, fresh, _ in rows:
+            if reason != key or arm not in arm_stats or not fresh:   # сроки — только по тем, кто только что дошёл
+                continue
+            s = arm_stats[arm]
+            if control:
+                s[2] += 1
+                s[3] += bought
+            elif sent:
+                s[0] += 1
+                s[1] += bought
+        pa = p_best({k: tuple(v) for k, v in arm_stats.items()}, rnd, lift=True)
+        out["arms"][key] = shares(pa, ARM_FLOOR)
+        out["p_arm"][key] = {k: round(v, 3) for k, v in pa.items()}
+    db.execute("INSERT INTO meta(key,value) VALUES('wb_weights',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+               (json.dumps(out),))
+    return out
+
+
+def weights(db):
+    row = db.execute("SELECT value FROM meta WHERE key='wb_weights'").fetchone()
+    try:
+        return json.loads(row[0]) if row else None
+    except (TypeError, ValueError):
+        return None
+
+
+def arm_for(uid, group, arm_weights):
+    """Срок человека в группе: (метка, значение). Без долей — прежний срок (CLASSIC)."""
+    table = dict(ARMS[group])
+    if not arm_weights or group not in arm_weights:
+        return CLASSIC[group], table[CLASSIC[group]]
+    label = by_weight(unit(uid, "arm:" + group), {k: v for k, v in arm_weights[group].items() if k in table})
+    return (label, table[label]) if label else (CLASSIC[group], table[CLASSIC[group]])
+
+
+def variant_for(uid, day, group, params, candidates, variant_weights):
+    """Вариант текста человеку на этот день: только те, где хватает подстановок; по долям вариантов."""
+    fit = [v for v in candidates if v["grp"] == group and fill(v["text"], params) is not None]
+    if not fit:
+        return None
+    w = (variant_weights or {}).get(group) or {}
+    pool = {v["id"]: w.get(str(v["id"]), 1.0 / len(fit)) or 0.0001 for v in fit}
+    return by_weight(unit(uid, "var:" + day), pool)
+
+
+# ---- прогресс: становится ли рассылка лучше ----
+
+PROGRESS_WEEKS = 16
+PROGRESS_MIN_SENT = 50     # меньше стольких отправок за неделю — неделю не показываем (цифра случайная)
+PROGRESS_MIN_CONTROL = 10
+PROGRESS_POOL = 4          # «начало» и «сейчас» — по стольким неделям вместе, чтобы не прыгало
+
+
+def _per100(n, b, cn, cb):
+    return (b / n - cb / cn) * 100 if n and cn else None
+
+
+def progress(db, now):
+    """Главный показатель по неделям выбора: сколько человек на 100 сообщений рассылка вернула сверх тех,
+    кто купил бы и так (против контроля той же недели), и рублей сверх на одно сообщение.
+    «Сейчас» и «начало» — последние и первые недели вместе; change — на сколько процентов стало лучше."""
+    weeks = {}
+    for _, control, _, _, sent, bought, rub, _, at in outcomes(db, now, days=PROGRESS_WEEKS * 7 + WINDOW_DAYS):
+        day = datetime.strptime(at[:10], "%Y-%m-%d")
+        w = weeks.setdefault((day - timedelta(days=day.weekday())).strftime("%Y-%m-%d"), [0, 0, 0, 0, 0.0, 0.0])
+        if control:
+            w[2], w[3], w[5] = w[2] + 1, w[3] + bought, w[5] + rub
+        elif sent:
+            w[0], w[1], w[4] = w[0] + 1, w[1] + bought, w[4] + rub
+    series = []
+    for week in sorted(weeks):
+        n, b, cn, cb, r, cr = weeks[week]
+        if n < PROGRESS_MIN_SENT or cn < PROGRESS_MIN_CONTROL:
+            continue
+        series.append({"week": week, "sent": n, "rate": _rate(b, n), "control_rate": _rate(cb, cn),
+                       "per100": round(_per100(n, b, cn, cb), 2), "rub_per_msg": round(r / n - cr / cn, 1),
+                       "raw": (n, b, cn, cb)})
+    out = {"weeks": [{k: v for k, v in w.items() if k != "raw"} for w in series], "now": None, "start": None,
+           "change": None, "delta": None}
+    if not series:
+        return out
+    pool = max(1, min(PROGRESS_POOL, len(series) // 2))
+
+    def pooled(part):
+        n, b, cn, cb = (sum(w["raw"][i] for w in part) for i in range(4))
+        return round(_per100(n, b, cn, cb), 2)
+    out["now"] = pooled(series[-pool:])
+    if len(series) >= 2:
+        out["start"] = pooled(series[:pool])
+        out["delta"] = round(out["now"] - out["start"], 2)
+        if out["start"] > 0:
+            out["change"] = round((out["now"] - out["start"]) / out["start"] * 100)
+    return out
+
+
+# ---- для вкладки «Возвраты» ----
+
+def _rate(bought, n):
+    return round(100 * bought / n, 2) if n else None
+
+
+def lab(db, now, groups, sending_state, last_day):
+    """Варианты и сроки по группам с итогами, доли на сегодня, как идёт рассылка сегодня и журнал."""
+    rows = outcomes(db, now)
+    learned = weights(db) or {}
+    all_variants = variants(db, ("active", "pending", "off"))
+    on, cap = sending_state
+    today = now[:10]
+    out = {"groups": {}, "journal": journal(db), "learned_at": learned.get("at"), "progress": progress(db, now)}
+    for g in groups:
+        key = g["key"]
+        vstats, astats = {}, {label: [0, 0, 0, 0, 0.0] for label, _ in ARMS[key]}
+        for reason, control, arm, variant, sent, bought, rub, fresh, _ in rows:
+            if reason != key:
+                continue
+            if not control and sent and variant is not None:
+                s = vstats.setdefault(variant, [0, 0, 0.0])
+                s[0] += 1
+                s[1] += bought
+                s[2] += rub
+            a = astats.get(arm) if fresh else None
+            if a is None:
+                continue
+            if control:
+                a[2] += 1
+                a[3] += bought
+            elif sent:
+                a[0] += 1
+                a[1] += bought
+                a[4] += rub
+        share = (learned.get("variants") or {}).get(key) or {}
+        chance = (learned.get("p_variant") or {}).get(key) or {}
+        out["groups"][key] = {
+            "variants": [dict(v, sent=vstats.get(v["id"], [0])[0], bought=vstats.get(v["id"], [0, 0])[1],
+                              rub=round(vstats.get(v["id"], [0, 0, 0])[2]), rate=_rate(*reversed(vstats.get(v["id"], [0, 0])[:2])),
+                              share=share.get(str(v["id"])) if v["status"] == "active" else None,
+                              p_best=chance.get(str(v["id"])) if v["status"] == "active" else None)
+                         for v in all_variants if v["grp"] == key],
+            "arms": [{"label": label, "title": ARM_TITLES[key].format(label.replace(".", ",")),
+                      "share": ((learned.get("arms") or {}).get(key) or {}).get(label),
+                      "sent": astats[label][0], "bought": astats[label][1], "rate": _rate(astats[label][1], astats[label][0]),
+                      "control": astats[label][2], "control_rate": _rate(astats[label][3], astats[label][2]),
+                      "lift": (round(_rate(astats[label][1], astats[label][0]) - _rate(astats[label][3], astats[label][2]), 2)
+                               if astats[label][0] and astats[label][2] else None)}
+                     for label, _ in ARMS[key]],
+        }
+    day = last_day or today
+    q = db.execute("SELECT SUM(control=0 AND variant IS NOT NULL AND sent IS NULL), SUM(sent IS NOT NULL), SUM(ok=1), "
+                   "SUM(ok=0), SUM(error IS NOT NULL AND sent IS NULL) FROM winback WHERE day=?", (day,)).fetchone()
+    out["sending"] = {"on": on, "cap": cap, "day": day, "queued": q[0] or 0, "sent": q[1] or 0, "delivered": q[2] or 0,
+                      "blocked": q[3] or 0, "failed": q[4] or 0}
+    return out

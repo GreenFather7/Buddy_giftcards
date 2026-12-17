@@ -1,0 +1,99 @@
+"""Еженедельный разбор рассылок возврата. Запускает Claude по расписанию через SSH (install.sh review-export /
+review-propose); сам этот модуль никому ничего не пишет.
+
+  export  → JSON в stdout: группы, их варианты и сроки с итогами за 60 дней, итог по группам за 30 дней,
+            журнал. Только сводные цифры: ни имён, ни ID, ни сумм отдельных людей.
+  propose ← JSON из stdin: {"notes": "что видно за неделю и что меняем",
+                            "variants": [{"group": "rhythm", "text": "...", "button": "...", "why": "..."}]}
+            Новые варианты попадают «на проверку»: людям они уходят только после «Одобрить» во вкладке «Возвраты».
+            Заметки разбора — в журнал вкладки.
+"""
+import argparse
+import json
+import sqlite3
+import sys
+import time
+
+from . import campaign, winback
+
+NOTES_MAX = 2000
+PER_GROUP = 2             # за один разбор — не больше стольких новых вариантов в группу
+
+
+def _now(con):
+    """Часы бота: как Store.now (сдвиг к серверу бота хранится в meta)."""
+    row = con.execute("SELECT value FROM meta WHERE key='time_offset'").fetchone()
+    try:
+        offset = float(row[0]) if row else 3 * 3600
+    except (TypeError, ValueError):
+        offset = 3 * 3600
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() + offset))
+
+
+def export(con):
+    now = _now(con)
+    rep = winback.report(con, now)
+    lab = rep["lab"]
+    groups = []
+    for g in rep["groups"]:
+        mine = lab["groups"][g["key"]]
+        groups.append({
+            "group": g["key"], "title": g["title"], "who": g["who"],
+            "result_30d": g["result"],            # вернула рассылка, купили бы и так, вхолостую — против контроля
+            "variants": [{k: v[k] for k in ("id", "status", "source", "text", "button", "why", "sent", "bought", "rate",
+                                            "share", "p_best", "created")} for v in mine["variants"]],
+            "timing": mine["arms"],
+        })
+    return {"now": now, "window_days": rep["window_days"], "control_pct": rep["control_pct"],
+            "placeholders": {"{звёзды}": "сколько звёзд человек брал в прошлый раз (rhythm, second)",
+                             "{дата}": "когда кончается Premium (только premium)"},
+            "limits": {"text_max": campaign.TEXT_MAX, "button_max": campaign.BUTTON_MAX, "per_group": PER_GROUP},
+            "sending": lab["sending"], "total_30d": rep["total"], "progress": lab["progress"], "groups": groups,
+            "journal": lab["journal"]}
+
+
+def propose(con, data):
+    """Принимает предложения разбора. Возвращает {"added": [...], "skipped": [...]}."""
+    if not isinstance(data, dict):
+        raise ValueError("ожидается объект JSON")
+    now = _now(con)
+    added, skipped, per = [], [], {}
+    for item in (data.get("variants") or [])[:20]:
+        group = item.get("group") if isinstance(item, dict) else None
+        if per.get(group, 0) >= PER_GROUP:
+            skipped.append({"group": group, "why": "за один разбор — не больше %d в группу" % PER_GROUP})
+            continue
+        try:
+            vid = campaign.propose(con, group, item.get("text"), item.get("button"), item.get("why"), "claude", now)
+        except (ValueError, AttributeError) as exc:
+            skipped.append({"group": group, "why": str(exc)})
+            continue
+        per[group] = per.get(group, 0) + 1
+        added.append(vid)
+    notes = data.get("notes")
+    if isinstance(notes, str) and notes.strip():
+        campaign.note(con, now, "review", notes.strip()[:NOTES_MAX])
+    con.commit()
+    return {"added": added, "skipped": skipped}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Разбор рассылок возврата")
+    parser.add_argument("action", choices=("export", "propose"))
+    parser.add_argument("--db", required=True)
+    args = parser.parse_args(argv)
+    con = sqlite3.connect(args.db, timeout=60)
+    try:
+        if args.action == "export":
+            out = export(con)
+        else:
+            out = propose(con, json.load(sys.stdin))
+    finally:
+        con.close()
+    json.dump(out, sys.stdout, ensure_ascii=False, indent=1)
+    sys.stdout.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

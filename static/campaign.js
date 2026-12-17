@@ -1,0 +1,280 @@
+/* Умные рассылки во вкладке «Возвраты»: включить и поставить на паузу, сколько ушло сегодня,
+   варианты текста каждой группы с итогами (кому ушёл, сколько вернулось, доля людей на сегодня, шанс быть лучшим),
+   одобрение новых вариантов, свой вариант, пример себе в Telegram, сроки «когда писать» и журнал решений.
+   Решения отправляются на сервер (api/winback/...): их принимает только владелец. */
+(() => {
+  'use strict';
+
+  const NF = new Intl.NumberFormat('ru-RU');
+  const int = (n) => NF.format(Math.round(n || 0));
+  const pct = (v) => (v == null ? '—' : new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(v) + '%');
+  const STATUS = { active: 'идёт', pending: 'на проверке', off: 'выключен' };
+  const SOURCE = { base: 'первый текст', claude: 'предложил разбор', manual: 'добавлен вами' };
+  const STATE = { off: 'на паузе', hours: 'ждёт своих часов', idle: 'всё отправлено', sending: 'отправляет', wait: 'запускается',
+    error: 'сбой' };
+  const MY_ID_KEY = 'buddyMyTelegramId';
+  const FEW = 100;                         // меньше стольких отправок — итог варианта пока не о чём не говорит
+
+  function plural(n, one, few, many) {
+    const t = Math.abs(n) % 100, u = t % 10;
+    if (t > 10 && t < 20) return many;
+    return u === 1 ? one : u >= 2 && u <= 4 ? few : many;
+  }
+
+  /** Вариант словами: сколько ушло и вернулось, доля людей сегодня. */
+  function variantLine(v) {
+    if (v.status !== 'active') return v.status === 'pending' ? 'Ждёт вашего «Одобрить»' : 'Не уходит людям';
+    const parts = [];
+    parts.push(v.sent ? 'ушёл ' + int(v.sent) + ' ' + plural(v.sent, 'человеку', 'людям', 'людям') + ', вернулись ' + pct(v.rate)
+      : 'ещё не уходил');
+    if (v.share != null) parts.push('сегодня — ' + Math.round(v.share * 100) + '% людей');
+    return parts.join(' · ');
+  }
+
+  /** Лучший в группе: самый большой шанс быть лучшим, если отправок уже достаточно. */
+  function leader(list) {
+    const active = list.filter((v) => v.status === 'active' && v.sent >= FEW && v.p_best != null);
+    if (active.length < 2) return null;
+    return active.reduce((a, b) => (b.p_best > a.p_best ? b : a)).id;
+  }
+
+  /** Срок словами: доля, итог против контроля. */
+  function armLine(a) {
+    if (!a.sent || !a.control) return 'итога пока нет';
+    return 'вернулись ' + pct(a.rate) + ' против ' + pct(a.control_rate) + ' без сообщения';
+  }
+
+  // ---------- рисование ----------
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+  function button(cls, text, onClick) {
+    const b = el('button', 'btn small ' + (cls || ''), text);
+    b.type = 'button';
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  let ui = null, busy = false;
+
+  async function act(path, body, okText) {
+    if (busy) return;
+    busy = true;
+    say('Сохраняю…');
+    try {
+      const resp = await fetch('api/winback/' + path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) { say(data.error || 'Не получилось', true); return; }
+      say(okText || 'Готово');
+      if (ui.reload) ui.reload();
+    } catch (err) {
+      say('Нет связи с сервером', true);
+    } finally {
+      busy = false;
+    }
+  }
+  function say(text, bad) {
+    if (!ui || !ui.toast) return;
+    ui.toast.textContent = text;
+    ui.toast.classList.toggle('bad', !!bad);
+    ui.toast.hidden = false;
+    clearTimeout(say.timer);
+    say.timer = setTimeout(() => { ui.toast.hidden = true; }, 3500);
+  }
+
+  function myId() {
+    let id = '';
+    try { id = localStorage.getItem(MY_ID_KEY) || ''; } catch (err) { /* память недоступна — спросим каждый раз */ }
+    if (!id) {
+      id = (window.prompt('Ваш Telegram ID (цифры) — пришлю пример туда. Узнать: бот @userinfobot', '') || '').trim();
+      if (!/^\d{4,15}$/.test(id)) return '';
+      try { localStorage.setItem(MY_ID_KEY, id); } catch (err) { /* не запомнили — не страшно */ }
+    }
+    return id;
+  }
+
+  /** Включение рассылки, лимит, как идёт сегодня. */
+  function panel(lab) {
+    const s = lab.sending, box = el('div', 'wb-send' + (s.on ? ' on' : ''));
+    const head = el('div', 'wb-send-head');
+    const title = el('div');
+    title.append(el('h3', null, s.on ? 'Рассылка включена' : 'Рассылка выключена'),
+      el('p', 'wb-line', s.token
+        ? 'Пишет с ' + s.hours[0] + ':00 до ' + s.hours[1] + ':00, не больше ' + int(s.cap) + ' ' + plural(s.cap, 'человека', 'человек', 'человек')
+          + ' в день' + (s.state && s.state.state ? ' · сейчас ' + (STATE[s.state.state] || s.state.state) : '')
+        : 'Нужен токен бота звёзд: на сервере один раз выполните install.sh bot-token'));
+    head.append(title);
+    if (s.token) {
+      head.append(button(s.on ? '' : 'primary', s.on ? 'Пауза' : 'Включить рассылку', () => {
+        if (!s.on && !window.confirm('Включить рассылку? Бот начнёт писать выбранным людям с ' + s.hours[0] + ':00 до ' + s.hours[1]
+          + ':00, не больше ' + int(s.cap) + ' в день.')) return;
+        act('sending', { on: !s.on }, s.on ? 'Рассылка на паузе' : 'Рассылка включена');
+      }));
+      head.append(button('', 'Лимит', () => {
+        const cap = Number((window.prompt('Сколько человек в день, не больше:', String(s.cap)) || '').trim());
+        if (Number.isInteger(cap) && cap >= 1) act('sending', { cap }, 'Лимит: ' + int(cap) + ' в день');
+      }));
+    }
+    box.append(head);
+    if (s.state && s.state.error) box.append(el('p', 'wb-few', 'Сбой: ' + s.state.error));
+    if (s.sent || s.queued) {
+      box.append(el('p', 'wb-line', 'Выбор ' + s.day.split('-').reverse().slice(0, 2).join('.') + ': отправлено ' + int(s.sent)
+        + (s.blocked ? ' (не дошло ' + int(s.blocked) + ': заблокировали бота)' : '') + ', в очереди ' + int(s.queued)
+        + (s.failed ? ', с ошибкой ' + int(s.failed) : '')));
+    }
+    return box;
+  }
+
+  function variantCard(v, best, message) {
+    const card = el('div', 'wb-var ' + v.status + (v.id === best ? ' best' : ''));
+    const meta = el('div', 'wb-var-meta');
+    meta.append(el('span', 'wb-chip ' + v.status, STATUS[v.status] || v.status), el('span', 'wb-var-no', '№' + v.id));
+    if (v.id === best) meta.append(el('span', 'wb-chip best', 'лучший'));
+    meta.append(el('span', 'wb-var-src', SOURCE[v.source] || v.source));
+    card.append(meta, message({ text: v.text, button: v.button }), el('p', 'wb-line', variantLine(v)));
+    if (v.why && v.source !== 'base') card.append(el('p', 'wb-why', v.why));
+    const acts = el('div', 'wb-var-acts');
+    if (v.status === 'pending') {
+      acts.append(button('primary', 'Одобрить', () => act('variant', { id: v.id, action: 'approve' }, 'Одобрен — пойдёт со следующего выбора')),
+        button('', 'Отклонить', () => act('variant', { id: v.id, action: 'reject' }, 'Отклонён')));
+    } else if (v.status === 'active') {
+      acts.append(button('', 'Выключить', () => act('variant', { id: v.id, action: 'off' }, 'Выключен')));
+    } else if (v.status === 'off') {
+      acts.append(button('', 'Включить снова', () => act('variant', { id: v.id, action: 'on' }, 'Снова включён')));
+    }
+    acts.append(button('ghost', 'Прислать мне', () => {
+      const id = myId();
+      if (id) act('test', { chat_id: id, variant: v.id }, 'Отправил пример вам в Telegram');
+    }));
+    card.append(acts);
+    return card;
+  }
+
+  function addForm(groupKey) {
+    const details = el('details', 'wb-add');
+    details.append(el('summary', null, 'Добавить свой вариант'));
+    const text = el('textarea');
+    text.rows = 3;
+    text.maxLength = 700;
+    text.placeholder = 'Текст сообщения. Можно {звёзды} — сколько брал в прошлый раз'
+      + (groupKey === 'premium' ? ', {дата} — когда кончается Premium' : '');
+    const btn = el('input');
+    btn.maxLength = 40;
+    btn.placeholder = 'Надпись на кнопке';
+    details.append(text, btn, button('primary', 'На проверку', () => {
+      act('propose', { group: groupKey, text: text.value, button: btn.value, why: 'добавлен вручную' },
+        'Добавлен — одобрите, и он пойдёт людям');
+    }));
+    return details;
+  }
+
+  /** Блок группы: варианты, сроки, свой вариант. message — как рисовать пузырь сообщения (из winback.js). */
+  function groupBlock(groupKey, lab, message) {
+    const g = lab && lab.groups && lab.groups[groupKey];
+    if (!g) return null;
+    const box = el('div', 'wb-lab');
+    const best = leader(g.variants);
+    const order = { pending: 0, active: 1, off: 2 };
+    const list = g.variants.slice().sort((a, b) => order[a.status] - order[b.status] || (b.share || 0) - (a.share || 0));
+    box.append(el('h4', null, 'Варианты текста'));
+    for (const v of list) box.append(variantCard(v, best, message));
+    box.append(addForm(groupKey));
+    const arms = el('dl', 'wb-arms');
+    for (const a of g.arms) {
+      const row = el('div');
+      row.append(el('dt', null, a.title), el('dd', 'wb-arm-share', a.share == null ? '—' : Math.round(a.share * 100) + '% людей'),
+        el('dd', 'wb-arm-line', armLine(a)));
+      arms.append(row);
+    }
+    box.append(el('h4', null, 'Когда писать'), arms);
+    return box;
+  }
+
+  /** Прогресс словами: изменение с начала. */
+  function progressChange(p) {
+    if (!p || p.delta == null) return null;
+    if (p.change != null) {
+      if (p.change === 0) return { dir: 'flat', text: 'так же, как в первые недели' };
+      return { dir: p.change > 0 ? 'up' : 'down', text: (p.change > 0 ? '▲ лучше на ' : '▼ хуже на ') + Math.abs(p.change) + '% с первых недель' };
+    }
+    const d = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1, signDisplay: 'always' }).format(p.delta);
+    return { dir: p.delta > 0 ? 'up' : p.delta < 0 ? 'down' : 'flat', text: d + ' на 100 сообщений с первых недель' };
+  }
+
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  function svg(tag, attrs) {
+    const node = document.createElementNS(SVGNS, tag);
+    for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+    return node;
+  }
+  const weekLabel = (w) => new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+    .format(Date.UTC(+w.slice(0, 4), +w.slice(5, 7) - 1, +w.slice(8, 10)));
+
+  /** Главный показатель: сколько человек на 100 сообщений рассылка возвращает сверх «купили бы и так», по неделям. */
+  function progressBlock(lab) {
+    const p = lab && lab.progress, box = el('div', 'wb-progress');
+    box.append(el('h3', null, 'Прогресс рассылки'));
+    if (!p || p.now == null) {
+      box.append(el('p', 'wb-line', 'Появится через неделю после первых отправок: смотрим, сколько людей рассылка '
+        + 'вернула сверх тех, кто купил бы и так.'));
+      return box;
+    }
+    const nf = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1, signDisplay: 'exceptZero' });
+    const head = el('div', 'wb-progress-head');
+    head.append(el('span', 'wb-progress-num', nf.format(p.now)),
+      el('span', 'wb-progress-unit', 'человека на 100 сообщений возвращает рассылка сверх тех, кто купил бы и так'));
+    box.append(head);
+    const ch = progressChange(p);
+    if (ch) box.append(el('p', 'wb-progress-vs ' + ch.dir, ch.text + ' (было ' + nf.format(p.start) + ')'));
+    const weeks = p.weeks;
+    if (weeks.length > 1) {
+      const H = 64, W = 12, G = 4, max = Math.max(0.5, ...weeks.map((w) => Math.abs(w.per100)));
+      const neg = weeks.some((w) => w.per100 < 0), zero = neg ? H / 2 : H;
+      const scale = (neg ? H / 2 : H) / max;
+      const pic = svg('svg', { viewBox: '0 0 ' + (weeks.length * (W + G) - G) + ' ' + H, preserveAspectRatio: 'none',
+        class: 'wb-progress-bars', role: 'img', 'aria-label': 'Сверх тех, кто купил бы и так, по неделям' });
+      const pick = el('p', 'wb-line', 'Нажмите на неделю — покажу её цифры');
+      weeks.forEach((w, i) => {
+        const h = Math.max(1, Math.abs(w.per100) * scale);
+        const rect = svg('rect', { x: i * (W + G), y: w.per100 >= 0 ? zero - h : zero, width: W, height: h, rx: 1.5,
+          class: w.per100 >= 0 ? 'up' : 'down' });
+        const tell = () => {
+          pick.textContent = 'Неделя с ' + weekLabel(w.week) + ': ' + nf.format(w.per100) + ' на 100 · писали ' + int(w.sent)
+            + ', вернулись ' + pct(w.rate) + ' против ' + pct(w.control_rate) + ' без сообщения';
+        };
+        rect.addEventListener('click', tell);
+        rect.addEventListener('mouseenter', tell);
+        pic.append(rect);
+      });
+      pic.append(svg('line', { x1: 0, x2: weeks.length * (W + G), y1: zero, y2: zero, class: 'zero' }));
+      const axis = el('div', 'wb-progress-axis');
+      axis.append(el('span', null, 'с ' + weekLabel(weeks[0].week)), el('span', null, 'неделя с ' + weekLabel(weeks[weeks.length - 1].week)));
+      box.append(pic, axis, pick);
+    }
+    return box;
+  }
+
+  function journalBlock(lab) {
+    const box = el('div', 'wb-journal');
+    if (!lab || !lab.journal || !lab.journal.length) return box;
+    box.append(el('h3', null, 'Журнал: что поменялось'));
+    const list = el('ol');
+    for (const item of lab.journal) {
+      const li = el('li', 'wb-j ' + item.kind);
+      li.append(el('time', null, item.at.slice(8, 10) + '.' + item.at.slice(5, 7) + ' ' + item.at.slice(11, 16)), el('p', null, item.text));
+      list.append(li);
+    }
+    box.append(list);
+    return box;
+  }
+
+  /** @param {{toast: HTMLElement, reload: function()}} nodes */
+  function mount(nodes) { ui = nodes; }
+
+  window.BuddyCampaign = { mount, panel, groupBlock, journalBlock, progressBlock, progressChange, variantLine, leader, armLine };
+})();

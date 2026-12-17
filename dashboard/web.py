@@ -11,6 +11,7 @@ import logging
 import mimetypes
 import os
 import re
+import sqlite3
 import sys
 import threading
 import time
@@ -18,7 +19,8 @@ import typing
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import green, live as live_data, queries, winback
+from . import campaign, green, live as live_data, queries, winback
+from .sender import SEND_FROM, SEND_UNTIL
 from .partners import INVITE_DAYS, Partners
 
 log = logging.getLogger("web")
@@ -45,6 +47,7 @@ LABELS = {
 DATA_PATHS = ("/api/overview", "/api/breakdown", "/api/buyers", "/api/payments", "/api/user", "/api/replay", "/api/missed",
               "/api/winback")
 
+TEST_PER_HOUR = 10       # пробных сообщений себе в час — не больше
 SESSION_COOKIE = "buddy_session"
 SESSION_DAYS = 90        # вход помнится столько дней с последнего открытия
 LOGIN_TRIES = 8          # неверных паролей с одного адреса…
@@ -213,13 +216,29 @@ def make_handler(config, store, syncer):
     people = getattr(syncer, "people", None)       # ники, имена и аватарки покупателей (None — выключено)
     live = getattr(syncer, "live", None)           # проекты smartAIbot и BuddyVPN (None — ключа нет)
     pay = getattr(syncer, "pay", None)             # Buddy Pay (None — ключа нет)
+    sender = getattr(syncer, "sender", None)       # рассылки возврата (None — нет токена бота)
+    campaign_version = [0]                         # решения по рассылкам со страницы: одобрили, включили — пересчитать
+    send_hours = (SEND_FROM, SEND_UNTIL)
+    test_sends = []                                # когда отправляли пробные сообщения (не чаще TEST_PER_HOUR в час)
+
+    def campaign_write(work):
+        """Запись решения по рассылкам своим соединением (основное — у синхронизации)."""
+        con = sqlite3.connect(store.db_path, timeout=30)
+        try:
+            result = work(con)
+            con.commit()
+        finally:
+            con.close()
+        campaign_version[0] += 1
+        return result
 
     def named(rows):
         return people.attach(rows) if people else rows
 
     def data_version():
         """Ответы пересчитываются и при новых оплатах, и когда узнали новых людей."""
-        return (store.version, people.version if people else 0, live.version if live else 0, pay.version if pay else 0)
+        return (store.version, people.version if people else 0, live.version if live else 0, pay.version if pay else 0,
+                sender.version if sender else 0, campaign_version[0])
 
     def sync_state():
         st = syncer.status
@@ -312,7 +331,10 @@ def make_handler(config, store, syncer):
                     day = dict(day, orders=sorted(day["orders"] + extra, key=lambda order: order[0]))
                 return day
             if path == "/api/winback":
-                return winback.report(con, now)
+                out = winback.report(con, now)
+                out["lab"]["sending"].update(token=sender is not None, state=sender.status if sender else None,
+                                             hours=[send_hours[0], send_hours[1]])
+                return out
             if path == "/api/missed":
                 return queries.missed(con, now, queries.fmt_ts(queries.parse_ts(q["since"])))
             if path == "/api/overview":
@@ -490,6 +512,9 @@ def make_handler(config, store, syncer):
             if path == "/api/partners":
                 self._manage(body)
                 return
+            if path.startswith("/api/winback/"):
+                self._campaign(path, body or {})
+                return
             if path == "/api/invite":
                 self._redeem(body)
                 return
@@ -562,6 +587,85 @@ def make_handler(config, store, syncer):
             log.info("партнёр «%s» вошёл по ссылке, адрес %s", name, address)
             self._json(200, {"ok": True, "partner": name},
                        self._set_cookie(sessions.issue(partner=pid), SESSION_DAYS * 86400))
+
+        def _campaign(self, path, body):
+            """Рассылки возврата: одобрить вариант, предложить свой, включить и выключить, пример себе. Только владелец."""
+            if partners is not None:
+                refusal = self._owner_only()
+                if refusal:
+                    self._json(*refusal)
+                    return
+            elif path in ("/api/winback/sending", "/api/winback/test"):
+                # Без пароля страницу может открыть любой, кто дошёл до порта: писать людям так не даём.
+                self._json(403, {"error": "чтобы включать рассылку, задайте пароль страницы (install.sh secrets)"})
+                return
+            now = store.now()
+            try:
+                if path == "/api/winback/variant":
+                    campaign_write(lambda con: campaign.decide(con, int(body.get("id")), body.get("action"), now))
+                elif path == "/api/winback/propose":
+                    campaign_write(lambda con: campaign.propose(con, body.get("group"), body.get("text"), body.get("button"),
+                                                                body.get("why"), "manual", now))
+                elif path == "/api/winback/sending":
+                    self._sending(body, now)
+                    return
+                elif path == "/api/winback/test":
+                    self._test_send(body)
+                    return
+                else:
+                    self._json(404, {"error": "нет такого адреса"})
+                    return
+            except (TypeError, ValueError) as exc:
+                self._json(400, {"error": str(exc)})
+                return
+            self._json(200, {"ok": True})
+
+        def _sending(self, body, now):
+            on = body.get("on")
+            if on is not None and not isinstance(on, bool):
+                raise ValueError("on — да или нет")
+            if on and sender is None:
+                self._json(400, {"error": "нет токена бота: на сервере выполните install.sh bot-token"})
+                return
+            cap = body.get("cap")
+            if cap is not None and (isinstance(cap, bool) or not isinstance(cap, int) or not 1 <= cap <= 20000):
+                self._json(400, {"error": "лимит — от 1 до 20000 человек в день"})
+                return
+
+            def work(con):
+                was_on = con.execute("SELECT value FROM meta WHERE key='wb_send'").fetchone() == ("on",)
+                if on and not was_on:
+                    # Сегодняшний выбор был замером (без текстов) — пересчитать с текстами и лимитом, чтобы
+                    # рассылка пошла сегодня же, а не со следующего вечера. Кому уже ушло — не трогаем.
+                    day = now[:10]
+                    con.execute("DELETE FROM winback WHERE day=? AND sent IS NULL", (day,))
+                    con.execute("DELETE FROM meta WHERE key='winback_day' AND value=?", (day,))
+                for key, value in (("wb_send", None if on is None else ("on" if on else "off")),
+                                   ("wb_cap", None if cap is None else str(cap))):
+                    if value is not None:
+                        con.execute("INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                                    (key, value))
+                text = ("Рассылка включена" if on else "Рассылка на паузе") if on is not None else "Лимит изменён"
+                campaign.note(con, now, "sending", text + ("" if cap is None else ": %d человек в день" % cap))
+            campaign_write(work)
+            self._json(200, {"ok": True})
+
+        def _test_send(self, body):
+            if sender is None:
+                self._json(400, {"error": "нет токена бота"})
+                return
+            hour_ago = time.time() - 3600
+            test_sends[:] = [t for t in test_sends if t > hour_ago]
+            if len(test_sends) >= TEST_PER_HOUR:
+                self._json(429, {"error": "не больше %d пробных сообщений в час" % TEST_PER_HOUR})
+                return
+            chat = str(body.get("chat_id") or "").strip()
+            if not chat.isdigit() or len(chat) > 15:
+                self._json(400, {"error": "нужен ваш числовой Telegram ID"})
+                return
+            test_sends.append(time.time())
+            problem = sender.test(int(chat), int(body.get("variant")))
+            self._json(400 if problem else 200, {"error": problem} if problem else {"ok": True})
 
         def _manage(self, body):
             """Владелец добавляет партнёра, выпускает ему новую ссылку или удаляет его."""

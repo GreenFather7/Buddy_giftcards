@@ -1,0 +1,390 @@
+"""Умные рассылки возврата: варианты, сроки, обучение на итогах, отправка и еженедельный разбор.
+
+Запуск: python3 -m unittest discover -s tests
+"""
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from dashboard import campaign, review, sender, winback  # noqa: E402
+from dashboard.store import Store  # noqa: E402
+
+NOW = "2026-12-16 17:30:00"
+T = datetime(2026, 12, 16, 17, 30)
+
+
+def ago(days, hours=0):
+    return (T - timedelta(days=days, hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.store = Store(os.path.join(self.dir.name, "t.db"))
+        self.db = self.store.db
+        self.next_id = 1
+        campaign.seed(self.db, winback.GROUPS, ago(100))
+
+    def tearDown(self):
+        self.db.close()
+        self.dir.cleanup()
+
+    def buy(self, user, ts, product="stars", qty=100, rub=175.0):
+        self.db.execute(
+            "INSERT INTO orders(kind,id,user_id,ts,seen,product,channel,method,label,rub,profit,qty,title,state,self,bot) "
+            "VALUES(0,?,?,?,?,?,'bot','SBP','',?,10,?,'',1,1,'stars')", (self.next_id, user, ts, ts, product, rub, qty))
+        self.next_id += 1
+
+    def variant(self, group, text="Текст", button="Кнопка", status="active"):
+        vid = campaign.propose(self.db, group, text, button, "тест", "manual", ago(50))
+        if status != "pending":
+            self.db.execute("UPDATE wb_variants SET status=? WHERE id=?", (status, vid))
+        return vid
+
+    def picked(self, user, at, variant=None, control=0, sent=True, bought=False, arm=None, reason="rhythm", fresh=1):
+        self.db.execute("INSERT INTO winback(day,user_id,reason,control,at,variant,arm,sent,ok,fresh) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (at[:10], user, reason, control, at, variant, arm, at if sent and not control else None,
+                         1 if sent and not control else None, fresh))
+        if bought:
+            self.buy(user, (datetime.strptime(at, "%Y-%m-%d %H:%M:%S") + timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S"))
+
+
+class PiecesTest(unittest.TestCase):
+    def test_placeholders_are_filled_or_the_text_is_not_for_this_person(self):
+        self.assertEqual(campaign.fill("Повторить {звёзды} ⭐?", {"звёзды": "500"}), "Повторить 500 ⭐?")
+        self.assertIsNone(campaign.fill("Повторить {звёзды} ⭐?", {}))
+        self.assertEqual(campaign.fill("Без подстановок", None), "Без подстановок")
+
+    def test_variant_rules(self):
+        self.assertIsNone(campaign.check_variant("rhythm", "Привет, {звёзды}", "Купить"))
+        self.assertIn("непонятные", campaign.check_variant("rhythm", "Привет, {имя}", "Купить"))
+        self.assertIn("Premium", campaign.check_variant("rhythm", "До {дата}", "Купить"))
+        self.assertIn("кнопки", campaign.check_variant("rhythm", "Привет", "К" * 41))
+        self.assertIn("группы", campaign.check_variant("vip", "Привет", "Купить"))
+
+    def test_weights_split_people_by_share_and_stay_stable(self):
+        counts = {"a": 0, "b": 0}
+        for uid in range(4000):
+            counts[campaign.by_weight(campaign.unit(uid, "s"), {"a": 0.8, "b": 0.2})] += 1
+        self.assertTrue(3000 < counts["a"] < 3400, counts)
+        self.assertEqual(campaign.unit(7, "x"), campaign.unit(7, "x"))
+
+    def test_shares_keep_a_floor_for_everyone(self):
+        got = campaign.shares({"a": 1.0, "b": 0.0, "c": 0.0}, 0.1)
+        self.assertAlmostEqual(sum(got.values()), 1, places=3)
+        self.assertEqual(got["b"], 0.1)
+        self.assertEqual(campaign.shares({"a": 1.0, "b": 0.0}, 0.6), {"a": 0.5, "b": 0.5})
+
+
+class VariantsTest(Base):
+    def test_first_variants_are_group_texts_and_new_ones_wait_for_approval(self):
+        active = campaign.variants(self.db)
+        self.assertEqual(sorted(v["grp"] for v in active), sorted(winback.KEYS))
+        vid = self.variant("rhythm", status="pending")
+        self.assertNotIn(vid, [v["id"] for v in campaign.variants(self.db)])
+        campaign.decide(self.db, vid, "approve", NOW)
+        self.assertIn(vid, [v["id"] for v in campaign.variants(self.db)])
+        self.assertIn("одобрен", campaign.journal(self.db)[0]["text"])
+
+    def test_last_active_variant_stays_and_pending_queue_is_short(self):
+        base = next(v["id"] for v in campaign.variants(self.db) if v["grp"] == "lapsing")
+        with self.assertRaises(ValueError):
+            campaign.decide(self.db, base, "off", NOW)
+        for _ in range(campaign.PENDING_MAX):
+            self.variant("lapsing", status="pending")
+        with self.assertRaises(ValueError):
+            self.variant("lapsing", status="pending")
+        with self.assertRaises(ValueError):
+            campaign.decide(self.db, base, "approve", NOW)          # уже идёт — одобрять нечего
+
+    def test_person_gets_only_variants_whose_placeholders_he_has(self):
+        stars = self.variant("rhythm", "Повторить {звёзды} ⭐", "Повторить")
+        plain = self.variant("rhythm", "Загляните к нам", "Открыть")
+        pool = [v for v in campaign.variants(self.db) if v["id"] in (stars, plain)]
+        self.assertEqual(campaign.variant_for(1, "2026-12-16", "rhythm", {}, pool, None), plain)
+        got = {campaign.variant_for(u, "2026-12-16", "rhythm", {"звёзды": "50"}, pool, None) for u in range(40)}
+        self.assertEqual(got, {stars, plain})
+
+
+class LearnTest(Base):
+    def test_better_variant_gets_more_people_and_clear_loser_is_switched_off(self):
+        base = next(v["id"] for v in campaign.variants(self.db) if v["grp"] == "rhythm")
+        good = self.variant("rhythm", "Хороший текст", "Купить")
+        uid = 1
+        for vid, rate in ((base, 0.02), (good, 0.12)):
+            for i in range(400):
+                self.picked(uid, ago(20 + i % 20), variant=vid, bought=i < rate * 400)
+                uid += 1
+        for i in range(150):                                  # контроль тех же дней
+            self.picked(uid, ago(20 + i % 20), control=1, bought=i < 3)
+            uid += 1
+        got = campaign.learn(self.db, NOW, winback.GROUPS)
+        self.assertNotIn(str(base), got["variants"]["rhythm"])      # выключен
+        self.assertEqual(got["variants"]["rhythm"][str(good)], 1.0)
+        status = self.db.execute("SELECT status FROM wb_variants WHERE id=?", (base,)).fetchone()[0]
+        self.assertEqual(status, "off")
+        self.assertIn("Выключил вариант №%d" % base, campaign.journal(self.db)[0]["text"])
+
+    def test_timing_is_judged_by_lift_over_control_not_by_raw_returns(self):
+        uid = 1
+        # ранний срок: без сообщения и так возвращаются 20%, с сообщением 21% — пользы почти нет
+        # поздний: без сообщения 2%, с сообщением 8% — рассылка реально возвращает
+        for arm, sent_rate, control_rate in (("1.25", 0.21, 0.20), ("1.5", 0.12, 0.09), ("2", 0.08, 0.02)):
+            for i in range(600):
+                self.picked(uid, ago(20 + i % 20), arm=arm, bought=i < sent_rate * 600)
+                uid += 1
+            for i in range(300):
+                self.picked(uid, ago(20 + i % 20), arm=arm, control=1, bought=i < control_rate * 300)
+                uid += 1
+        arms = campaign.learn(self.db, NOW, winback.GROUPS)["arms"]["rhythm"]
+        self.assertEqual(max(arms, key=arms.get), "2")
+        self.assertEqual(min(arms, key=arms.get), "1.25")
+        self.assertGreaterEqual(min(arms.values()), campaign.ARM_FLOOR)
+
+    def test_timing_ignores_people_who_waited_past_their_day(self):
+        uid = 1
+        for i in range(600):                                   # «хвост»: ждали с прошлых дней — не в счёт
+            self.picked(uid, ago(20 + i % 20), arm="1.25", bought=i < 300, fresh=0)
+            uid += 1
+        for i in range(300):
+            self.picked(uid, ago(20 + i % 20), arm="1.25", control=1, bought=False, fresh=0)
+            uid += 1
+        arms = campaign.learn(self.db, NOW, winback.GROUPS)["arms"]["rhythm"]
+        self.assertLess(arms["1.25"], 0.5)
+
+    def test_small_gap_does_not_switch_a_variant_off(self):
+        base = next(v["id"] for v in campaign.variants(self.db) if v["grp"] == "lapsing")
+        close = self.variant("lapsing", "Почти так же", "Купить")
+        uid = 1
+        for vid, rate in ((base, 0.100), (close, 0.097)):
+            for i in range(3000):
+                self.picked(uid, ago(20 + i % 20), variant=vid, reason="lapsing", bought=i < rate * 3000)
+                uid += 1
+        campaign.learn(self.db, NOW, winback.GROUPS)
+        self.assertEqual({v["id"] for v in campaign.variants(self.db) if v["grp"] == "lapsing"}, {base, close})
+
+    def test_no_data_means_even_shares(self):
+        got = campaign.learn(self.db, NOW, winback.GROUPS)
+        self.assertEqual(set(got["arms"]["second"]), {"10", "14", "21"})
+        self.assertTrue(all(abs(v - 1 / 3) < 0.2 for v in got["arms"]["second"].values()))
+
+
+class AssignTest(Base):
+    def test_each_person_outside_control_gets_a_variant_and_cap_limits_the_day(self):
+        for u in range(1, 301):
+            self.buy(u, ago(25))
+        self.db.execute("INSERT INTO meta(key,value) VALUES('wb_send','on'),('wb_cap','100')")
+        n = winback.assign(self.db, NOW)
+        rows = self.db.execute("SELECT control, variant, arm FROM winback").fetchall()
+        self.assertEqual(n, len(rows))
+        treated = [r for r in rows if not r[0]]
+        self.assertEqual(len(treated), 100)
+        self.assertTrue(all(r[1] is not None for r in treated))
+        self.assertTrue(all(r[1] is None for r in rows if r[0]))
+        self.assertTrue(all(r[2] in ("10", "14", "21") for r in rows))
+
+    def test_people_never_messaged_can_be_picked_again_once_sending_is_on(self):
+        self.buy(1, ago(25))
+        self.db.execute("INSERT INTO winback(day,user_id,reason,control,at) VALUES('2026-12-14',1,'second',0,?)", (ago(2),))
+        self.assertEqual(winback.pick(self.db, NOW), [])                        # пока выключена — это замер, ждём
+        self.assertEqual([p[0] for p in winback.pick(self.db, NOW, sending_on=True)], [1])   # включили — ему ещё не писали
+
+    def test_without_sending_only_measurement_no_variants(self):
+        for u in range(1, 21):
+            self.buy(u, ago(25))
+        winback.assign(self.db, NOW)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM winback WHERE variant IS NOT NULL").fetchone()[0], 0)
+
+    def test_stars_amount_goes_into_params(self):
+        self.buy(1, ago(25), qty=1500)
+        self.db.execute("INSERT INTO meta(key,value) VALUES('wb_send','on')")
+        winback.assign(self.db, NOW)
+        params = json.loads(self.db.execute("SELECT params FROM winback WHERE user_id=1").fetchone()[0])
+        self.assertEqual(params, {"звёзды": "1 500"})
+
+
+class FakeBot:
+    def __init__(self, fail=None):
+        self.sent, self.fail = [], fail or {}
+
+    def call(self, method, payload=None):
+        if method == "getMe":
+            return {"username": "buddy_stars_bot"}
+        chat = payload["chat_id"]
+        if chat in self.fail:
+            raise self.fail[chat]
+        self.sent.append(payload)
+        return {"message_id": len(self.sent)}
+
+
+class SenderTest(Base):
+    def make(self, bot):
+        s = sender.Sender(self.store.db_path, bot, lambda: "2026-12-16 18:00:00")
+        s.stop_event.wait = lambda seconds: None
+        return s
+
+    def queue(self, users, variant=None):
+        variant = variant or next(v["id"] for v in campaign.variants(self.db) if v["grp"] == "rhythm")
+        for u in users:
+            self.db.execute("INSERT INTO winback(day,user_id,reason,control,at,variant,params) VALUES(?,?,?,?,?,?,?)",
+                            ("2026-12-16", u, "rhythm", 0, "2026-12-16 17:05:00", variant, json.dumps({"звёзды": "500"})))
+        self.db.commit()
+        return variant
+
+    def test_sends_only_when_on_and_in_hours(self):
+        self.queue([1, 2])
+        bot = FakeBot()
+        s = self.make(bot)
+        self.assertEqual(s.tick(), 0)                                    # выключена
+        self.db.execute("INSERT INTO meta(key,value) VALUES('wb_send','on')")
+        self.db.commit()
+        self.assertEqual(s.tick("2026-12-16 22:00:00"), 0)                # не те часы
+        self.assertEqual(s.tick(), 2)
+        self.assertEqual(s.tick(), 0)                                    # второй раз не шлём
+        msg = bot.sent[0]
+        self.assertIn("500", msg["text"])
+        self.assertTrue(msg["reply_markup"]["inline_keyboard"][0][0]["url"].startswith("https://t.me/buddy_stars_bot?start=wb"))
+
+    def test_blocked_bot_is_marked_and_bad_token_pauses(self):
+        self.queue([1, 2, 3])
+        self.db.execute("INSERT INTO meta(key,value) VALUES('wb_send','on')")
+        self.db.commit()
+        bot = FakeBot({2: sender.TelegramError(403, "Forbidden: bot was blocked by the user")})
+        s = self.make(bot)
+        s.tick()
+        rows = dict(self.db.execute("SELECT user_id, ok FROM winback").fetchall())
+        self.assertEqual(rows, {1: 1, 2: 0, 3: 1})
+        self.queue([4])
+        s2 = self.make(FakeBot({4: sender.TelegramError(401, "Unauthorized")}))
+        self.assertEqual(s2.tick(), 0)
+        self.assertEqual(s2.status["state"], "error")
+        self.assertEqual(s2.tick(), 0)                                    # пауза на час — не стучимся
+
+    def test_daily_cap_holds_even_if_switched_on_after_the_pick(self):
+        self.queue(range(1, 31))
+        self.db.execute("INSERT INTO meta(key,value) VALUES('wb_send','on'),('wb_cap','25')")
+        self.db.commit()
+        bot = FakeBot()
+        s = self.make(bot)
+        while s.tick():
+            pass
+        self.assertEqual(len(bot.sent), 25)
+        self.assertEqual(s.status["state"], "cap")
+
+    def test_other_rejections_do_not_mark_people_as_blocked(self):
+        self.queue([1, 2, 3])
+        self.db.execute("INSERT INTO meta(key,value) VALUES('wb_send','on')")
+        self.db.commit()
+        bot = FakeBot({1: sender.TelegramError(400, "Bad Request: message is too long")})
+        s = self.make(bot)
+        self.assertEqual(s.tick(), 0)
+        self.assertEqual(s.status["state"], "error")
+        rows = self.db.execute("SELECT ok, error FROM winback WHERE user_id=1").fetchone()
+        self.assertEqual(rows[0], None)                                    # не «заблокировал»
+        self.assertEqual(s.tick(), 0)                                      # пауза — не шлём дальше вслепую
+        gone = FakeBot({2: sender.TelegramError(400, "Bad Request: chat not found")})
+        s2 = self.make(gone)
+        s2._paused_until = 0
+        s2.tick()
+        self.assertEqual(self.db.execute("SELECT ok FROM winback WHERE user_id=2").fetchone()[0], 0)
+
+    def test_each_message_is_saved_before_the_next_one(self):
+        self.queue([1, 2, 3])
+        self.db.execute("INSERT INTO meta(key,value) VALUES('wb_send','on')")
+        self.db.commit()
+
+        class Crash(FakeBot):
+            def call(self, method, payload=None):
+                if payload and payload.get("chat_id") == 3:
+                    raise RuntimeError("сервер остановили посреди пачки")
+                return super().call(method, payload)
+        with self.assertRaises(RuntimeError):
+            self.make(Crash()).tick()
+        fresh = Store(self.store.db_path).db                            # как после перезапуска
+        self.assertEqual(fresh.execute("SELECT COUNT(*) FROM winback WHERE sent IS NOT NULL").fetchone()[0], 2)
+        fresh.close()
+
+    def test_switched_off_variant_is_replaced_by_an_active_one(self):
+        old = self.variant("rhythm", "Старый", "Купить")
+        self.queue([1], variant=old)
+        self.db.execute("UPDATE wb_variants SET status='off' WHERE id=?", (old,))
+        self.db.execute("INSERT INTO meta(key,value) VALUES('wb_send','on')")
+        self.db.commit()
+        bot = FakeBot()
+        self.assertEqual(self.make(bot).tick(), 1)
+        self.assertNotEqual(bot.sent[0]["text"], "Старый")
+
+    def test_example_to_yourself(self):
+        vid = self.variant("premium", "Premium до {дата}", "Продлить")
+        self.db.commit()                                                 # у отправки своё соединение с базой
+        bot = FakeBot()
+        self.assertIsNone(self.make(bot).test(777, vid))
+        self.assertEqual(bot.sent[0]["text"], "Premium до 20 декабря")
+        self.assertIn("Старт", self.make(FakeBot({777: sender.TelegramError(403, "x")})).test(777, vid))
+
+
+class ReviewTest(Base):
+    def test_export_has_figures_but_no_people(self):
+        self.picked(123456789, ago(20), variant=1, bought=True)
+        self.db.commit()
+        out = review.export(self.db)
+        text = json.dumps(out, ensure_ascii=False)
+        self.assertNotIn("123456789", text)
+        self.assertEqual({g["group"] for g in out["groups"]}, set(winback.KEYS))
+        self.assertIn("variants", out["groups"][0])
+
+    def test_proposals_wait_for_approval_and_respect_limits(self):
+        out = review.propose(self.db, {"notes": "Неделя: лучше всего работает короткий текст.", "variants": [
+            {"group": "rhythm", "text": "Звёзды кончились? {звёзды} ⭐ в одно касание", "button": "Повторить", "why": "короче"},
+            {"group": "rhythm", "text": "Второй", "button": "Открыть", "why": "проще"},
+            {"group": "rhythm", "text": "Третий", "button": "Открыть", "why": "лишний"},
+            {"group": "second", "text": "До {дата}", "button": "Купить", "why": "ошибка"},
+        ]})
+        self.assertEqual(len(out["added"]), 2)
+        self.assertEqual(len(out["skipped"]), 2)
+        statuses = {r[0] for r in self.db.execute("SELECT status FROM wb_variants WHERE source='claude'")}
+        self.assertEqual(statuses, {"pending"})
+        self.assertEqual(campaign.journal(self.db)[0]["kind"], "review")
+
+    def test_command_line(self):
+        sys_stdin, sys_stdout = sys.stdin, sys.stdout
+        try:
+            sys.stdin, sys.stdout = io.StringIO(json.dumps({"notes": "ок", "variants": []})), io.StringIO()
+            self.db.commit()
+            review.main(["propose", "--db", self.store.db_path])
+            self.assertEqual(json.loads(sys.stdout.getvalue()), {"added": [], "skipped": []})
+        finally:
+            sys.stdin, sys.stdout = sys_stdin, sys_stdout
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class ProgressTest(Base):
+    def test_extra_returns_per_100_messages_by_week_and_change_since_start(self):
+        uid = 1
+        # две недели назад: с сообщением 6%, без — 4% (+2 на 100); неделю назад: 9% против 4% (+5 на 100)
+        for start, sent_rate in ((ago(27), 0.06), (ago(13), 0.09)):
+            t0 = datetime.strptime(start, "%Y-%m-%d %H:%M:%S")
+            day = (t0 - timedelta(days=t0.weekday())).strftime("%Y-%m-%d") + " 17:00:00"
+            for i in range(200):
+                self.picked(uid, day, variant=1, bought=i < sent_rate * 200)
+                uid += 1
+            for i in range(50):
+                self.picked(uid, day, control=1, bought=i < 2)
+                uid += 1
+        got = campaign.progress(self.db, NOW)
+        self.assertEqual([w["per100"] for w in got["weeks"]], [2.0, 5.0])
+        self.assertEqual((got["start"], got["now"], got["delta"]), (2.0, 5.0, 3.0))
+        self.assertEqual(got["change"], 150)
+
+    def test_no_sending_yet_means_no_progress(self):
+        self.assertEqual(campaign.progress(self.db, NOW)["weeks"], [])

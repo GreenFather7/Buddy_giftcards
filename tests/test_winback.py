@@ -40,7 +40,7 @@ class Base(unittest.TestCase):
         self.next_id += 1
 
     def picked(self, now=NOW):
-        return {uid: (reason, qty) for uid, reason, qty in winback.pick(self.db, now)}
+        return {uid: (reason, qty) for uid, reason, qty, *_ in winback.pick(self.db, now)}
 
 
 class PickTest(Base):
@@ -95,7 +95,7 @@ class PickTest(Base):
         self.assertEqual(self.picked(), {})
 
     def test_not_picked_twice_for_same_pause_and_rests_a_week(self):
-        self.buy(1, ago(20))
+        self.buy(1, ago(25))                                    # позже самого позднего срока «второй покупки»
         self.assertEqual(winback.assign(self.db, NOW), 1)
         later = (T + timedelta(days=8)).strftime("%Y-%m-%d %H:%M:%S")
         self.assertEqual(self.picked(later), {})               # «вторая покупка» уже была в эту паузу
@@ -114,7 +114,7 @@ class PickTest(Base):
 class AssignTest(Base):
     def test_picks_once_a_day_after_pick_hour(self):
         for u in range(1, 201):
-            self.buy(u, ago(20))
+            self.buy(u, ago(25))
         self.assertEqual(winback.assign(self.db, "2026-12-16 16:59:00"), 0)
         self.assertEqual(winback.assign(self.db, NOW), 200)
         self.assertEqual(winback.assign(self.db, "2026-12-16 23:00:00"), 0)

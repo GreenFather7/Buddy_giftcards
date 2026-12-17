@@ -2,9 +2,10 @@
 
 Группы (человек попадает в одну, по старшинству):
   premium — свой Telegram Premium кончается в ближайшие 3 дня;
-  rhythm  — покупал 2+ раза и молчит в полтора раза дольше обычного (не меньше недели), но меньше 60 дней;
-  second  — купил один раз, прошло 14–59 дней;
-  lapsing — молчит 60–89 дней.
+  rhythm  — покупал 2+ раза и молчит дольше обычного (в 1,25, 1,5 или 2 раза; не меньше недели), меньше 60 дней;
+  second  — купил один раз, прошло 10, 14 или 21 день (до 59);
+  lapsing — молчит 60–89 дней (пишем с 60-го или с 75-го дня).
+Срок у каждого человека свой и подбирается по итогам (campaign.py).
 Дольше 90 дней не пишем: сами почти не возвращаются, а лишние сообщения ведут к блокировке бота.
 Покупки в течение суток — одна покупка (человек оплатил два экрана подряд).
 
@@ -12,15 +13,21 @@
 кого выбирали последние 7 дней, кого уже выбирали в эту же группу после последней покупки
 и кому сообщение не дошло (заблокировал бота).
 
+Сроки и тексты подбирает campaign.py: у каждой группы несколько сроков и вариантов текста, доли — по итогам.
+Когда рассылка включена, людей в день — не больше лимита (остальные подождут до завтра, порядок случайный).
+
 Контроль: 15% выбранных (по хешу дня и ID — при пересчёте ответ тот же) сообщение не получают.
 Итог через 7 дней: доля купивших среди тех, кому писали, против контроля; разница — «сработала».
 Покупка в любом из ботов — возврат: человек вернулся к нам (контроль считается так же).
 Дни, когда бот никому не писал, — просто замер: сколько выбранных возвращаются сами.
 """
 import hashlib
+import json
 import statistics
 from collections import defaultdict
 from datetime import datetime, timedelta
+
+from . import campaign
 
 FMT = "%Y-%m-%d %H:%M:%S"
 PICK_HOUR = 17            # выбор раз в день после 17:00 по часам бота — к вечерней рассылке
@@ -29,12 +36,9 @@ WINDOW_DAYS = 7           # покупка за столько дней посл
 REST_DAYS = 7             # одного человека выбираем не чаще
 RESULT_DAYS = 30          # итоги — по выбранным за столько дней, у кого неделя уже прошла
 GUEST_ID_BASE = 1 << 52   # гости сайта у бота звёзд — синтетические ID от этого числа
-PREMIUM_AHEAD = 3
 MONTH_DAYS = 30.4
-RHYTHM_FACTOR = 1.5
-RHYTHM_MIN = 7
-SECOND_FROM = 14
-LAPSING_FROM = 60
+RHYTHM_MIN = 7            # «пора пополнить» — не раньше недели паузы; сам срок (во сколько раз дольше обычного) — campaign.ARMS
+LAPSING_FROM = 60         # с 60 дней — «давно не виделись»; когда именно писать — тоже campaign.ARMS
 GIVE_UP = 90
 FEW = 30                  # меньше стольких в контроле — сравнение неточное
 
@@ -44,20 +48,23 @@ CREATE TABLE IF NOT EXISTS winback(
   at TEXT NOT NULL, qty INTEGER, sent TEXT, ok INTEGER,
   PRIMARY KEY(day, user_id)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS winback_user ON winback(user_id, at);
-"""
+""" + campaign.SCHEMA
+DEFAULT_CAP = 800         # человек в день, кому пишем, когда рассылка включена (вкладка «Возвраты» меняет)
+MONTHS_GEN = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
+              "ноября", "декабря")
 
 # Тексты — черновики: в фигурных скобках то, что бот подставит каждому своё.
 GROUPS = (
     {"key": "premium", "title": "Кончается Premium",
-     "who": "Брал Telegram Premium себе, до конца осталось 3 дня или меньше",
+     "who": "Брал Telegram Premium себе, скоро кончается: пишем за 1–3 дня до конца",
      "text": "Ваш Telegram Premium закончится {дата}. Продлить можно за минуту, как в прошлый раз.",
      "button": "Продлить Premium"},
     {"key": "rhythm", "title": "Пора пополнить",
-     "who": "Покупал 2 раза и больше, а сейчас молчит в полтора раза дольше обычного: не меньше недели и до 2 месяцев",
+     "who": "Покупал 2 раза и больше, а сейчас молчит дольше своего обычного: не меньше недели и до 2 месяцев",
      "text": "Привет! Звёзды ещё остались? 😉 Повторить прошлый заказ — {звёзды} ⭐ — можно в одно касание.",
      "button": "Повторить заказ"},
     {"key": "second", "title": "Вторая покупка",
-     "who": "Купил один раз, 2–8 недель назад",
+     "who": "Купил один раз, от 10 дней до 2 месяцев назад",
      "text": "Спасибо, что выбрали нас! Когда снова понадобятся звёзды — {звёзды} ⭐ в одно касание, как в прошлый раз.",
      "button": "Повторить заказ"},
     {"key": "lapsing", "title": "Давно не виделись",
@@ -100,42 +107,73 @@ def _history(con):
     return visits, last, stars, premium
 
 
-def _picks_so_far(con):
-    """Прошлые выборы по людям: [(группа, когда)] и кто не получил сообщение (бот заблокирован)."""
+def _picks_so_far(con, today=None, sending_on=False):
+    """Прошлые выборы по людям: [(группа, когда)] и кто не получил сообщение (бот заблокирован).
+
+    Когда рассылка включена, не считаются прошлые выборы, которым ничего не ушло: замер до включения,
+    не хватило лимита или часов. Этим людям ещё не писали — их можно выбрать снова. Контроль дней рассылки
+    считается: он — часть сравнения. Пока рассылка выключена, считается всё (иначе одних и тех же
+    выбирали бы каждый день).
+    """
     past, blocked = defaultdict(list), set()
-    for uid, reason, at, ok in con.execute("SELECT user_id, reason, at, ok FROM winback"):
-        past[uid].append((reason, _dt(at)))
+    sent_days = ({d for (d,) in con.execute("SELECT DISTINCT day FROM winback WHERE sent IS NOT NULL")}
+                 if sending_on else set())
+    for uid, day, reason, at, ok, control, sent in con.execute(
+            "SELECT user_id, day, reason, at, ok, control, sent FROM winback"):
         if ok == 0:
             blocked.add(uid)
+        if sending_on and day != today and not sent and not (control and day in sent_days):
+            continue
+        past[uid].append((reason, _dt(at)))
     return past, blocked
 
 
-def _reason(now, visits, last, premium):
-    """Группа человека сейчас (или None) и с какого момента считать «уже выбирали в эту группу»."""
+NONE = (None, None, None, None, False)
+FRESH_DAYS = 2            # человек «только что дошёл до своего срока» — сроки сравниваем только на таких
+
+
+def _date_ru(dt):
+    return "%d %s" % (dt.day, MONTHS_GEN[dt.month - 1])
+
+
+def _reason(now, visits, last, premium, arm):
+    """Группа человека сейчас (или None), с какого момента считать «уже выбирали в эту группу», его срок
+    и что подставить в текст, и «свежий» ли он (дошёл до срока меньше FRESH_DAYS назад, а не ждал с прошлых дней).
+    arm(группа) → (метка срока, значение) — у каждого свой срок (campaign.arm_for)."""
     own = premium if premium and premium[2] and premium[1] else None
     if own:
         end = own[0] + timedelta(days=MONTH_DAYS * own[1])
-        if now <= end <= now + timedelta(days=PREMIUM_AHEAD):
-            return "premium", own[0]
+        label, ahead = arm("premium")
+        if now <= end <= now + timedelta(days=ahead):
+            left = (end - now).total_seconds() / 86400
+            return "premium", own[0], label, {"дата": _date_ru(end)}, ahead - left < FRESH_DAYS
         if end > now:
-            return None, None              # свой Premium ещё надолго — напомним, когда будет кончаться
+            return NONE                     # свой Premium ещё надолго — напомним, когда будет кончаться
     pause = (now - last).total_seconds() / 86400
-    if LAPSING_FROM <= pause < GIVE_UP:
-        return "lapsing", last
-    if len(visits) == 1 and SECOND_FROM <= pause < LAPSING_FROM:
-        return "second", last
-    if len(visits) >= 2 and pause < LAPSING_FROM:
-        usual = statistics.median((b - a).total_seconds() / 86400 for a, b in zip(visits, visits[1:]))
-        if pause >= max(RHYTHM_FACTOR * usual, RHYTHM_MIN):
-            return "rhythm", last
-    return None, None
+    if pause >= GIVE_UP:
+        return NONE
+    if pause >= LAPSING_FROM:
+        label, start = arm("lapsing")
+        return ("lapsing", last, label, {}, pause - start < FRESH_DAYS) if pause >= start else NONE
+    if len(visits) == 1:
+        label, start = arm("second")
+        return ("second", last, label, {}, pause - start < FRESH_DAYS) if pause >= start else NONE
+    usual = statistics.median((b - a).total_seconds() / 86400 for a, b in zip(visits, visits[1:]))
+    label, factor = arm("rhythm")
+    start = max(factor * usual, RHYTHM_MIN)
+    return ("rhythm", last, label, {}, pause - start < FRESH_DAYS) if pause >= start else NONE
 
 
-def pick(con, now):
-    """Кого выбрать сейчас: [(user_id, группа, qty)]; qty — звёзд в последней покупке звёзд или месяцев Premium."""
+def _stars_text(qty):
+    return "{:,}".format(qty).replace(",", "\u00a0") if qty else None
+
+
+def pick(con, now, arm_weights=None, sending_on=False):
+    """Кого выбрать сейчас: [(user_id, группа, qty, срок, подстановки, свежий)]; qty — звёзд в последней покупке
+    звёзд или месяцев Premium. arm_weights — доли сроков (campaign.learn); без них — прежние сроки."""
     t = _dt(now)
     visits, last, stars, premium = _history(con)
-    past, blocked = _picks_so_far(con)
+    past, blocked = _picks_so_far(con, now[:10], sending_on)
     out = []
     for uid in visits:
         if uid in blocked:
@@ -143,22 +181,58 @@ def pick(con, now):
         mine = past.get(uid, ())
         if any((t.date() - at.date()).days < REST_DAYS for _, at in mine):   # по дням: поздний выбор вчера не сдвигает
             continue
-        reason, since = _reason(t, visits[uid], last[uid], premium.get(uid))
+        reason, since, arm, params, fresh = _reason(t, visits[uid], last[uid], premium.get(uid),
+                                                    lambda group, uid=uid: campaign.arm_for(uid, group, arm_weights))
         if reason is None or any(r == reason and at > since for r, at in mine):
             continue
-        out.append((uid, reason, premium[uid][1] if reason == "premium" else stars.get(uid)))
+        qty = premium[uid][1] if reason == "premium" else stars.get(uid)
+        if reason != "premium" and _stars_text(qty):
+            params = dict(params, звёзды=_stars_text(qty))
+        out.append((uid, reason, qty, arm, params, fresh))
     return out
 
 
+def sending(db):
+    """Включена ли рассылка и сколько человек в день: (вкл, лимит)."""
+    meta = dict(db.execute("SELECT key, value FROM meta WHERE key IN ('wb_send','wb_cap')").fetchall())
+    try:
+        cap = max(1, int(meta.get("wb_cap") or DEFAULT_CAP))
+    except ValueError:
+        cap = DEFAULT_CAP
+    return meta.get("wb_send") == "on", cap
+
+
 def assign(db, now):
-    """Раз в день после PICK_HOUR записывает выбранных. Возвращает, сколько записал (0 — рано или уже выбрали)."""
+    """Раз в день после PICK_HOUR: пересчитывает доли сроков и вариантов (campaign.learn), выбирает людей,
+    каждому вне контроля — вариант текста. Когда рассылка включена — не больше лимита человек (остальные завтра).
+    Возвращает, сколько записал (0 — рано или уже выбрали)."""
     day = now[:10]
     if int(now[11:13]) < PICK_HOUR:
         return 0
     if db.execute("SELECT value FROM meta WHERE key='winback_day'").fetchone() == (day,):
         return 0
-    rows = [(day, uid, reason, int(in_control(day, uid)), now, qty) for uid, reason, qty in pick(db, now)]
-    db.executemany("INSERT OR IGNORE INTO winback(day,user_id,reason,control,at,qty) VALUES(?,?,?,?,?,?)", rows)
+    campaign.seed(db, GROUPS, now)
+    learned = campaign.learn(db, now, GROUPS)
+    on, cap = sending(db)
+    picks = pick(db, now, learned["arms"], on)
+    if on:   # случайный порядок дня: лимит отрезает людей без перекоса, контроль — вместе с ними
+        picks.sort(key=lambda p: campaign.unit(p[0], "order:" + day))
+    active = campaign.variants(db)
+    rows, treated = [], 0
+    for uid, reason, qty, arm, params, fresh in picks:
+        control = int(in_control(day, uid))
+        if on and treated >= cap:
+            break
+        # Пока рассылка выключена — только замер: вариант не нужен. Включена — человеку нужен текст, который
+        # к нему подходит (хватает подстановок); нет такого — не выбираем ни его, ни его «контрольного двойника».
+        variant = campaign.variant_for(uid, day, reason, params, active, learned["variants"]) if on else None
+        if on and variant is None:
+            continue
+        treated += 0 if control else 1
+        rows.append((day, uid, reason, control, now, qty, arm, None if control else variant,
+                     json.dumps(params, ensure_ascii=False) if params else None, int(bool(fresh))))
+    db.executemany("INSERT OR IGNORE INTO winback(day,user_id,reason,control,at,qty,arm,variant,params,fresh) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?)", rows)
     db.execute("INSERT INTO meta(key,value) VALUES('winback_day',?) "
                "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (day,))
     db.commit()
@@ -201,6 +275,8 @@ def report(con, now):
         if at >= closed:
             a["waiting"] += 1
         elif day in sent_days:
+            if not control and not sent:     # не дошла очередь (лимит, часы) — не писали, не считаем
+                continue
             i = 3 if control else 0
             a["res"][i] += 1
             a["res"][i + 1] += 1 if bought else 0
@@ -221,7 +297,7 @@ def report(con, now):
     total = outcome(*sums) if sums[0] or sums[3] else None
     if total:
         total["delivered"] = sum(acc[k]["delivered"] for k in KEYS)
-    sending = con.execute("SELECT 1 FROM winback WHERE sent IS NOT NULL LIMIT 1").fetchone() is not None
+    sent_ever = con.execute("SELECT 1 FROM winback WHERE sent IS NOT NULL LIMIT 1").fetchone() is not None
     return {"now": now, "last_day": last_day, "pick_hour": PICK_HOUR, "control_pct": CONTROL_PCT,
-            "window_days": WINDOW_DAYS, "result_days": RESULT_DAYS, "sending": sending,
-            "groups": groups, "total": total}
+            "window_days": WINDOW_DAYS, "result_days": RESULT_DAYS, "sending": sent_ever,
+            "groups": groups, "total": total, "lab": campaign.lab(con, now, GROUPS, sending(con), last_day)}

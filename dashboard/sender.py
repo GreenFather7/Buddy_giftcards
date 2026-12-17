@@ -1,0 +1,253 @@
+"""Отправка сообщений возврата от имени бота звёзд (Telegram Bot API: только getMe и sendMessage).
+
+Работает, только если на сервере задан токен бота (STARS_BOT_TOKEN, `install.sh bot-token`) и рассылка
+включена во вкладке «Возвраты» (meta wb_send='on'). Токен — только в адресе запроса к api.telegram.org;
+в журнал, ответы страницы и ошибки он не попадает, перенаправления не выполняем.
+
+Пишем сегодняшним выбранным вне контроля, с SEND_FROM до SEND_UNTIL по часам бота, пачками по BATCH
+с паузой PAUSE (лимиты Telegram), и не больше дневного лимита (wb_cap) — даже если включили после выбора.
+Отметка «отправлено» сохраняется сразу после каждого сообщения: перезапуск посреди пачки не даст повтора.
+Кнопка ведёт в бота ссылкой /start wb<номер варианта> — у старых покупателей бот просто открывает своё меню.
+Заблокировал бота (403) или Telegram прямо пишет, что чата нет, — отметка ok=0: больше не пишем.
+Другой отказ (400) — значит, что-то не так с самим сообщением: человека не трогаем, рассылку ставим на паузу.
+429 — ждём, сколько скажет Telegram. Токен не принят (401) — останавливаемся на час.
+"""
+import json
+import logging
+import sqlite3
+import threading
+import time
+import urllib.error
+import urllib.request
+
+from . import campaign
+from .winback import sending
+
+log = logging.getLogger("sender")
+
+API = "https://api.telegram.org"
+SEND_FROM, SEND_UNTIL = 17, 21     # часы бота (Москва): выбор в 17:00, пишем вечером, до девяти
+BATCH = 20
+PAUSE = 1.5                        # секунд между пачками: ~13 сообщений в секунду — ниже лимита Telegram
+IDLE = 20
+RETRY_AUTH = 3600
+MAX_TRIES = 3
+WAIT_MAX = 120                     # дольше по просьбе Telegram (429) за раз не ждём
+RETRY_BAD = 600                    # Telegram отклонил само сообщение — пауза, чтобы не слать вслепую
+TEST_EXAMPLE = {"звёзды": "500", "дата": "20 декабря"}
+GONE = ("chat not found", "user is deactivated", "peer_id_invalid", "user not found", "bot was blocked")
+
+
+def blocked(exc):
+    """Писать этому человеку больше нельзя (а не «что-то не так с сообщением»): текст отметки или None."""
+    if exc.code == 403:
+        return "заблокировал бота"
+    if exc.code == 400 and any(word in exc.text.lower() for word in GONE):
+        return "нет такого чата"
+    return None
+
+
+class TelegramError(Exception):
+    def __init__(self, code, text, retry_after=None):
+        super().__init__(text)
+        self.code, self.text, self.retry_after = code, text, retry_after
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class BotClient:
+    """Минимальный клиент Bot API. Текст ошибок — из ответа Telegram, без адреса запроса (в нём токен)."""
+
+    def __init__(self, token, timeout=20):
+        self._token = token
+        self.timeout = timeout
+        self._opener = urllib.request.build_opener(_NoRedirect)
+
+    def call(self, method, payload=None):
+        req = urllib.request.Request(API + "/bot" + self._token + "/" + method, method="POST",
+                                     data=json.dumps(payload or {}).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with self._opener.open(req, timeout=self.timeout) as resp:
+                body = json.loads(resp.read().decode("utf-8") or "{}")
+        except urllib.error.HTTPError as exc:
+            try:
+                body = json.loads(exc.read().decode("utf-8") or "{}")
+            except (ValueError, OSError):
+                body = {}
+            raise TelegramError(exc.code, str(body.get("description") or "ошибка Telegram")[:200],
+                                (body.get("parameters") or {}).get("retry_after")) from None
+        except (urllib.error.URLError, OSError, ValueError):
+            raise TelegramError(0, "нет связи с Telegram") from None
+        if not body.get("ok"):
+            raise TelegramError(int(body.get("error_code") or 0), str(body.get("description") or "")[:200])
+        return body.get("result")
+
+
+def message(variant, params, bot_username):
+    """Сообщение для sendMessage: текст с подстановками и кнопка-ссылка в бота. None — не хватает данных."""
+    text = campaign.fill(variant["text"], params)
+    if text is None:
+        return None
+    url = "https://t.me/%s?start=wb%d" % (bot_username, variant["id"])
+    return {"text": text, "disable_web_page_preview": True,
+            "reply_markup": {"inline_keyboard": [[{"text": variant["button"], "url": url}]]}}
+
+
+class Sender:
+    def __init__(self, db_path, client, now):
+        self.db = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.client = client
+        self.now = now                         # часы бота: store.now
+        self.stop_event = threading.Event()
+        self.version = 0
+        self.status = {"state": "wait", "error": None, "bot": None}
+        self._lock = threading.Lock()
+        self._paused_until = 0.0
+
+    def start(self):
+        threading.Thread(target=self._run, name="sender", daemon=True).start()
+
+    def _run(self):
+        while not self.stop_event.is_set():
+            try:
+                sent = self.tick()
+            except Exception:  # фоновый поток не должен умирать
+                log.exception("сбой рассылки")
+                sent = 0
+            self.stop_event.wait(PAUSE if sent else IDLE)
+
+    def _bot(self):
+        if not self.status["bot"]:
+            me = self.client.call("getMe") or {}
+            self.status = dict(self.status, bot=me.get("username"))
+        return self.status["bot"]
+
+    def _auth_failed(self):
+        self._paused_until = time.time() + RETRY_AUTH
+        self.status = dict(self.status, state="error", error="токен бота не принят — пауза на час")
+        log.error("рассылка: токен бота не принят, пауза на час")
+
+    def tick(self, now=None):
+        """Одна пачка. Возвращает, сколько сообщений отправлено."""
+        now = now or self.now()
+        if time.time() < self._paused_until:
+            return 0
+        with self._lock:
+            on = self.db.execute("SELECT value FROM meta WHERE key='wb_send'").fetchone() == ("on",)
+            if not on:
+                self.status = dict(self.status, state="off", error=None)
+                return 0
+            if not SEND_FROM <= int(now[11:13]) < SEND_UNTIL:
+                self.status = dict(self.status, state="hours", error=None)
+                return 0
+            day = now[:10]
+            _, cap = sending(self.db)
+            done = self.db.execute("SELECT COUNT(*) FROM winback WHERE day=? AND control=0 AND sent IS NOT NULL",
+                                   (day,)).fetchone()[0]
+            if done >= cap:                       # лимит дня — даже если включили после выбора или снизили лимит
+                self.status = dict(self.status, state="cap", error=None)
+                return 0
+            rows = self.db.execute(
+                "SELECT user_id, reason, variant, params FROM winback WHERE day=? AND control=0 AND variant IS NOT NULL "
+                "AND sent IS NULL AND COALESCE(tries,0)<? ORDER BY user_id LIMIT ?",
+                (day, MAX_TRIES, min(BATCH, cap - done))).fetchall()
+            if not rows:
+                self.status = dict(self.status, state="idle", error=None)
+                return 0
+            try:
+                bot = self._bot()
+            except TelegramError as exc:
+                if exc.code == 401:
+                    self._auth_failed()
+                else:
+                    self.status = dict(self.status, state="error", error=exc.text)
+                return 0
+            active = campaign.variants(self.db)
+            by_id = {v["id"]: v for v in active}
+            learned = campaign.weights(self.db) or {}
+            sent = self._send_rows(rows, day, now, bot, by_id, active, learned)
+            if sent:
+                self.version += 1
+            return sent
+
+    def _send_rows(self, rows, day, now, bot, by_id, active, learned):
+        sent = 0
+        for uid, reason, vid, params_json in rows:
+            params = json.loads(params_json) if params_json else {}
+            variant = by_id.get(vid)
+            if variant is None:       # вариант выключили после выбора — берём действующий по тем же долям
+                vid = campaign.variant_for(uid, day, reason, params, active, learned.get("variants"))
+                variant = by_id.get(vid)
+                if variant is not None:
+                    self.db.execute("UPDATE winback SET variant=? WHERE day=? AND user_id=?", (vid, day, uid))
+            self.db.commit()
+            msg = message(variant, params, bot) if variant else None
+            if msg is None:
+                self._fail(day, uid, "нет подходящего текста", MAX_TRIES)
+                continue
+            try:
+                self.client.call("sendMessage", dict(msg, chat_id=uid))
+            except TelegramError as exc:
+                if exc.code == 401:
+                    self._auth_failed()
+                    break
+                if exc.code == 429:
+                    self.stop_event.wait(min(WAIT_MAX, int(exc.retry_after or 5)))
+                    break
+                gone = blocked(exc)
+                if gone:
+                    self._mark(day, uid, now, 0, gone)
+                    sent += 1
+                    continue
+                if exc.code == 0:
+                    self._fail(day, uid, exc.text, 1)
+                    self.status = dict(self.status, state="error", error=exc.text)
+                    break             # нет связи — попробуем следующей пачкой
+                # Отказ из-за самого сообщения: человеку не пишем снова этим днём, рассылку — на паузу.
+                self._fail(day, uid, exc.text, MAX_TRIES)
+                self._paused_until = time.time() + RETRY_BAD
+                self.status = dict(self.status, state="error", error="Telegram отклонил сообщение: " + exc.text)
+                log.warning("рассылка: Telegram отклонил сообщение (%s), пауза %d мин", exc.code, RETRY_BAD // 60)
+                break
+            self._mark(day, uid, now, 1, None)
+            sent += 1
+        if sent:
+            self.status = dict(self.status, state="sending", error=None)
+        return sent
+
+    def _mark(self, day, uid, now, ok, error):
+        """Отметка «отправлено» — сразу на диск: перезапуск посреди пачки не пошлёт этому человеку второй раз."""
+        self.db.execute("UPDATE winback SET sent=?, ok=?, error=? WHERE day=? AND user_id=?", (now, ok, error, day, uid))
+        self.db.commit()
+
+    def _fail(self, day, uid, text, tries):
+        self.db.execute("UPDATE winback SET tries=COALESCE(tries,0)+?, error=? WHERE day=? AND user_id=?",
+                        (tries, text[:200], day, uid))
+        self.db.commit()
+
+    def test(self, chat_id, variant_id):
+        """Пример варианта одному человеку (себе) прямо сейчас. Возвращает текст ошибки или None."""
+        with self._lock:
+            return self._test(chat_id, variant_id)
+
+    def _test(self, chat_id, variant_id):
+        row = self.db.execute("SELECT id, grp, text, button FROM wb_variants WHERE id=?", (int(variant_id),)).fetchone()
+        if not row:
+            return "нет такого варианта"
+        variant = dict(zip(("id", "grp", "text", "button"), row))
+        try:
+            msg = message(variant, TEST_EXAMPLE, self._bot())
+            self.client.call("sendMessage", dict(msg, chat_id=int(chat_id)))
+        except TelegramError as exc:
+            if exc.code == 401:
+                self._auth_failed()
+                return "токен бота не принят"
+            if blocked(exc):
+                return "бот не может вам написать: сначала откройте бота и нажмите «Старт»"
+            return exc.text
+        return None
