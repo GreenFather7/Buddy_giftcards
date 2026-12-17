@@ -654,6 +654,17 @@ class ProductTest(Base):
         params = next(p[4] for p in winback.pick(self.db, NOW) if p[0] == 5)
         self.assertEqual((params["товар"], params["подарок"]), ("gift", 1))
 
+    def test_gift_and_gram_texts_remind_of_everything_and_old_ones_are_upgraded(self):
+        for (grp, product), (text, label) in campaign.PRODUCT_TEXTS.items():
+            self.assertIn("App Store и Steam", text)                       # не только подарки или Gram
+            self.assertNotIn("Спасибо", text)
+        self.assertEqual(campaign.button("second", "Открыть Buddy", product="gift")["callback_data"], "BACK")
+        old = campaign.PRODUCT_EARLIER[("second", "topup")][0]
+        self.db.execute("UPDATE wb_variants SET text=?, button='Пополнить Gram' WHERE grp='second' AND product='topup'", (old,))
+        campaign.seed(self.db, winback.GROUPS, NOW)
+        text, label = self.db.execute("SELECT text, button FROM wb_variants WHERE grp='second' AND product='topup'").fetchone()
+        self.assertEqual((text, label), campaign.PRODUCT_TEXTS[("second", "topup")])
+
     def test_texts_for_different_products_are_not_compared(self):
         stars = next(v["id"] for v in campaign.variants(self.db) if v["grp"] == "rhythm")
         gift = next(v["id"] for v in campaign.variants(self.db, ("pending",)) if v["grp"] == "rhythm" and v["product"] == "gift")

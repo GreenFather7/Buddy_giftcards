@@ -96,13 +96,22 @@ def head_icon(product, gift=None):
     if product in PRODUCT_HEAD:
         return _emoji(*PRODUCT_HEAD[product])
     return None
-PRODUCT_TEXTS = {
-    ("rhythm", "gift"): ("Привет, {имя}!\nВ прошлый раз вы дарили подарок. Подарим ещё один?", "Выбрать подарок"),
-    ("second", "gift"): ("Привет, {имя}!\nСпасибо за первый подарок через Buddy! Следующий можно выбрать за минуту.",
-                         "Выбрать подарок"),
-    ("rhythm", "topup"): ("Привет, {имя}!\nВ прошлый раз вы пополняли Gram. Повторим?", "Пополнить Gram"),
-    ("second", "topup"): ("Привет, {имя}!\nСпасибо, что пополнили Gram через Buddy! В следующий раз это займёт минуту.",
-                          "Пополнить Gram"),
+PRODUCT_TEXTS = {   # тем, кто брал подарки или Gram, — напоминаем и про остальное, что есть в Buddy
+    ("rhythm", "gift"): ("Привет, {имя}!\nВ прошлый раз вы дарили подарок. Подарим ещё один? А ещё в Buddy есть звёзды, "
+                         "Gram, Premium, гифт-карты, App Store и Steam.", "Выбрать подарок"),
+    ("second", "gift"): ("Привет, {имя}!\nВ прошлый раз вы дарили подарок. Кроме подарков, в Buddy есть звёзды, Gram, "
+                         "Premium, гифт-карты, App Store и Steam.", "Открыть Buddy"),
+    ("rhythm", "topup"): ("Привет, {имя}!\nВ прошлый раз вы пополняли Gram. Повторим? А ещё в Buddy есть звёзды, Premium, "
+                          "подарки, гифт-карты, App Store и Steam.", "Пополнить Gram"),
+    ("second", "topup"): ("Привет, {имя}!\nВ прошлый раз вы пополняли Gram. Кроме Gram, в Buddy есть звёзды, Premium, "
+                          "подарки, гифт-карты, App Store и Steam.", "Открыть Buddy"),
+}
+# Прошлые версии этих текстов → нынешние (с надписью кнопки), пока они никому не уходили.
+PRODUCT_EARLIER = {
+    ("rhythm", "gift"): ("Привет, {имя}!\nВ прошлый раз вы дарили подарок. Подарим ещё один?",),
+    ("second", "gift"): ("Привет, {имя}!\nСпасибо за первый подарок через Buddy! Следующий можно выбрать за минуту.",),
+    ("rhythm", "topup"): ("Привет, {имя}!\nВ прошлый раз вы пополняли Gram. Повторим?",),
+    ("second", "topup"): ("Привет, {имя}!\nСпасибо, что пополнили Gram через Buddy! В следующий раз это займёт минуту.",),
 }
 
 
@@ -340,6 +349,8 @@ def button(group, label, premium=PREMIUM_EMOJI, bare=False, product=None):
     Значок — как у той же кнопки в боте: Premium, «Повторить», «Звёзды», «Главное меню». bare — без значка:
     в сообщении один значок, и если анимированный эмодзи уже есть в тексте, на кнопке его не ставим."""
     action = ACTIONS.get(group, "shop")
+    if label.strip() == "Открыть Buddy":           # кнопка про все продукты — главное меню бота
+        action, product = "shop", None
     callback = PRODUCT_ACTIONS[product][0] if product in PRODUCT_ACTIONS else BUTTONS[action]
     if bare:
         return {"text": label, "style": BUTTON_STYLE, "callback_data": callback}
@@ -423,6 +434,10 @@ def seed(db, groups, now):
     db.execute("UPDATE wb_variants SET product='stars' WHERE source='base' AND product IS NULL AND grp IN (%s)"
                % ",".join("?" * len(PRODUCT_GROUPS)), PRODUCT_GROUPS)
     for (grp, product), (text, label) in PRODUCT_TEXTS.items():
+        for old in PRODUCT_EARLIER.get((grp, product), ()):
+            db.execute("UPDATE wb_variants SET text=?, button=? WHERE grp=? AND product=? AND source='base' AND text=? "
+                       "AND id NOT IN (SELECT variant FROM winback WHERE variant IS NOT NULL AND sent IS NOT NULL)",
+                       (text, label, grp, product, old))
         if not db.execute("SELECT 1 FROM wb_variants WHERE grp=? AND product=? LIMIT 1", (grp, product)).fetchone():
             db.execute("INSERT INTO wb_variants(grp,text,button,status,source,why,created,product) "
                        "VALUES(?,?,?,'pending','base',?,?,?)",
