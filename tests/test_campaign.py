@@ -166,11 +166,14 @@ class VariantsTest(Base):
         campaign.seed(self.db, winback.GROUPS, NOW)
         texts = [t for (t,) in self.db.execute("SELECT text FROM wb_variants WHERE grp='premium'")]
         self.assertEqual(set(texts), {campaign._NOW["premium"]})                # старый текст обновлён
-        self.assertTrue(campaign._NOW["premium"].startswith("{имя}, Premium заканчивается {дата}\n"))
+        self.assertEqual(campaign._NOW["premium"], "Привет, {имя}!\nВаш Premium закончится **{дата}**. Продлим?")
         for text in list(campaign._NOW.values()) + [g[0] for g in campaign.GENERIC.values()]:
             self.assertNotIn("—", text)                                  # обычными предложениями, без тире
             self.assertNotIn("касани", text)                             # и без «в пару касаний»
-        self.assertEqual(len({t.split("\n")[0] for t in campaign._NOW.values()}), len(campaign._NOW))   # заголовки разные
+            head, body = text.split("\n")
+            self.assertEqual(head, "Привет, {имя}!")                     # заголовок — только короткое приветствие
+            self.assertLessEqual(len(body), 100)                          # ниже — одна-две короткие фразы
+        self.assertEqual(len({t.split("\n")[1][:12] for t in campaign._NOW.values()}), len(campaign._NOW))   # тексты разные
         self.db.execute("UPDATE wb_variants SET button='Открыть магазин' WHERE grp='lapsing'")
         campaign.seed(self.db, winback.GROUPS, NOW)
         self.assertEqual(self.db.execute("SELECT button FROM wb_variants WHERE grp='lapsing'").fetchone()[0], "Открыть Buddy")
@@ -376,7 +379,7 @@ class SenderTest(Base):
         msg = bot.sent[0]
         self.assertEqual(bot.methods[0], "sendRichMessage")              # Rich Message, а не обычное
         self.assertNotIn("reply_markup", msg)                            # кнопка — внутри сообщения
-        self.assertEqual(plain(msg), "⭐ Пора пополнить звёзды?\nВ прошлый раз вы брали 500. Повторим?")   # звезда — в заголовке
+        self.assertEqual(plain(msg), "⭐ Привет!\nВ прошлый раз вы брали 500. Повторим?")             # звезда — в заголовке
         blocks = msg["rich_message"]["blocks"]
         self.assertEqual(blocks[0]["type"], "heading")                  # «Привет!» — заголовком, ниже текст
         self.assertIn({"type": "bold", "text": ["500"]}, blocks[1]["text"])          # жирным, без звезды в тексте

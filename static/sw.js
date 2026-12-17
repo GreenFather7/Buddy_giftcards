@@ -1,6 +1,6 @@
 /* Оболочка приложения: страница открывается сразу и без сети показывает «нет связи».
    Данные (api/…) никогда не кешируются — только свежие с сервера. */
-const CACHE = 'buddy-shell-v57';
+const CACHE = 'buddy-shell-v58';
 const SHELL = ['./', 'style.css', 'land.js', 'wall.js', 'replay.js', 'logos.js', 'ai.js', 'gptstats.js', 'project.js', 'projects.js', 'campaign.js', 'winback.js', 'sound.js', 'partners.js', 'people.js', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/stars.svg', 'icons/premium.svg', 'icons/gram.svg'];
 const ROOT = new URL('./', self.location).pathname;
 
