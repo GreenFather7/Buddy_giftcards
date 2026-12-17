@@ -1,6 +1,6 @@
 /* Живой экран: глобус из точек, «кометы» на каждую оплату (цвет — по проекту), монеты на круглой сумме, график темпа.
    Глобус — украшение: стран в данных бота нет, место попадания кометы выбирается случайно.
-   Его можно крутить мышью или пальцем; двойной щелчок возвращает обычный наклон. */
+   Его можно крутить мышью или пальцем; наклон вверх-вниз мягкий и после отпускания сам возвращается к обычному. */
 (() => {
   'use strict';
 
@@ -13,7 +13,9 @@
   const DOT_STEP_DEG = 2;            // шаг сетки точек на сфере
   const DOT_FILL = 0.28;             // радиус точки в долях шага
   const VIEW_TILT = 22 * RAD;        // смотрим на 22° северной широты
-  const TILT_LIMIT = 80 * RAD;       // дальше глобус не наклоняется: через полюс не переворачиваем
+  const TILT_LIMIT = 40 * RAD;       // дальше глобус не наклоняется: полюс не заваливается к зрителю
+  const TILT_RATE = 0.45;            // вверх-вниз шар наклоняется вдвое медленнее, чем крутится вбок
+  const TILT_BACK_SECONDS = 1.2;     // отпустили — наклон плавно возвращается к обычному
   const START_LON = 42;              // долгота в центре при открытии
   const TURN_SECONDS = 600;          // полный оборот глобуса
   const SPIN = TAU / TURN_SECONDS;   // собственное вращение, радиан в секунду
@@ -72,6 +74,7 @@
     view: { yaw: -START_LON * RAD, tilt: VIEW_TILT, since: performance.now(), push: 0 }, grab: null,
     coins: [], coinSprite: null, partyRaf: 0, partyEnd: 0, milestoneTimer: 0, marks: null,
     onScreen: true, watched: false, glows: {}, back: null, ratio: 1,
+    tilt: VIEW_TILT,                 // наклон в текущем кадре (пока шар отпущен, он возвращается к обычному)
   };
 
   // Свечения рисуются один раз на проект и дальше только ставятся.
@@ -139,8 +142,11 @@
   /** Взгляд на глобус после сдвига указателя на (dx, dy) пикселей: точка под указателем идёт за ним.
    *  @param {{yaw: number, tilt: number}} view @param {number} radius радиус глобуса на экране */
   function dragged(view, dx, dy, radius) {
-    return { yaw: view.yaw + dx / radius, tilt: Math.max(-TILT_LIMIT, Math.min(TILT_LIMIT, view.tilt + dy / radius)) };
+    return { yaw: view.yaw + dx / radius, tilt: Math.max(-TILT_LIMIT, Math.min(TILT_LIMIT, view.tilt + dy / radius * TILT_RATE)) };
   }
+
+  /** Наклон через seconds секунд после того, как шар отпустили: плавно возвращается к обычному. */
+  const tiltBack = (tilt, seconds) => VIEW_TILT + (tilt - VIEW_TILT) * Math.exp(-seconds / TILT_BACK_SECONDS);
 
   /** Поворот через seconds секунд после того, как глобус отпустили: своё вращение плюс затухающий бросок.
    *  @param {number} push скорость броска, радиан в секунду */
@@ -153,11 +159,16 @@
     return glide(view.yaw, view.push, Math.max(0, now - view.since) / 1000);
   }
   const gliding = (now) => W.view.push !== 0 && now - W.view.since < GLIDE_SECONDS * 5000;
+  function tiltAt(now) {
+    if (W.grab || reduceMotion.matches) return W.view.tilt;
+    return tiltBack(W.view.tilt, Math.max(0, now - W.view.since) / 1000);
+  }
+  const tilting = (now) => !W.grab && Math.abs(tiltAt(now) - VIEW_TILT) > 0.002;
 
   // Положение точки суши на экране; depth > 0 — на видимой стороне.
   function project(index, angle) {
     const d = W.dots, i = index * 3;
-    const cosA = Math.cos(angle), sinA = Math.sin(angle), cosT = Math.cos(W.view.tilt), sinT = Math.sin(W.view.tilt);
+    const cosA = Math.cos(angle), sinA = Math.sin(angle), cosT = Math.cos(W.tilt), sinT = Math.sin(W.tilt);
     const x = d[i] * cosA + d[i + 2] * sinA, z1 = -d[i] * sinA + d[i + 2] * cosA;
     const y = d[i + 1] * cosT - z1 * sinT;
     return { x: W.cx + W.r * x, y: W.cy - W.r * y, depth: d[i + 1] * sinT + z1 * cosT };
@@ -232,7 +243,7 @@
   const DOT_SHADES = [0.26, 0.5, 0.76, 1];
   function drawLand(ctx, angle) {
     const d = W.dots, { cx, cy, r } = W;
-    const cosA = Math.cos(angle), sinA = Math.sin(angle), cosT = Math.cos(W.view.tilt), sinT = Math.sin(W.view.tilt);
+    const cosA = Math.cos(angle), sinA = Math.sin(angle), cosT = Math.cos(W.tilt), sinT = Math.sin(W.tilt);
     const base = r * DOT_STEP_DEG * RAD * DOT_FILL;
     const paths = DOT_SHADES.map(() => new Path2D());
     for (let i = 0; i < d.length; i += 3) {
@@ -326,6 +337,7 @@
     const ctx = W.ctx;
     if (!ctx || !W.w || !W.r) return;
     const angle = angleAt(now);
+    W.tilt = tiltAt(now);
     if (W.back) {
       ctx.globalCompositeOperation = 'copy';                  // одним проходом: стереть прошлый кадр и положить шар
       ctx.drawImage(W.back, 0, 0, W.w, W.h);
@@ -355,7 +367,7 @@
     W.raf = 0;
     if (document.hidden || reduceMotion.matches) return;
     W.raf = requestAnimationFrame(frame);
-    const busy = W.comets.length > 0 || !!W.grab || gliding(now) || W.hits.some((hit) => now - hit.at < HIT_LABEL_MS);
+    const busy = W.comets.length > 0 || !!W.grab || gliding(now) || tilting(now) || W.hits.some((hit) => now - hit.at < HIT_LABEL_MS);
     if (busy || now - W.lastFrame >= IDLE_FRAME_MS) {
       W.lastFrame = now;
       step(now);
@@ -423,7 +435,7 @@
     // Второе нажатие подряд — это двойное (оно выравнивает наклон), а не два звездопада.
     const double = !!W.tapTimer;
     if (double) { clearTimeout(W.tapTimer); W.tapTimer = 0; }
-    W.view = { yaw, tilt: W.view.tilt, since: now, push: 0 };
+    W.view = { yaw, tilt: tiltAt(now), since: now, push: 0 };       // взяли, пока наклон возвращался, — держим как есть
     W.grab = { id: event.pointerId, x: event.clientX, y: event.clientY, trail: [{ at: now, yaw }],
       start: { x: event.clientX, y: event.clientY, at: now }, double };
     W.slot.setPointerCapture(event.pointerId);
@@ -478,6 +490,13 @@
     slot.addEventListener('lostpointercapture', grabEnd);    // жест забрала система — глобус не остаётся «в руке»
     slot.addEventListener('pointerleave', () => { if (!W.grab) slot.classList.remove('can-grab'); });
     slot.addEventListener('dblclick', resetTilt);
+    // Встроенный браузер Telegram понимает движение пальцем вбок как «назад в чат» и уводит страницу в сторону.
+    // Палец на шаре (или уже крутит его) — касание целиком наше: не отдаём его ни прокрутке, ни жестам браузера.
+    const hold = (event) => {
+      if (W.grab || (event.touches.length === 1 && overGlobe(event.touches[0]))) event.preventDefault();
+    };
+    slot.addEventListener('touchstart', hold, { passive: false });
+    slot.addEventListener('touchmove', hold, { passive: false });
   }
 
   // ---------- праздник на круглой сумме ----------
@@ -713,5 +732,5 @@
     run();
   }
 
-  window.BuddyWall = { mount, hit, shoot, celebrate, pace, odometer, watch, isLand, dayStep, dragged, glide, tapped };
+  window.BuddyWall = { mount, hit, shoot, celebrate, pace, odometer, watch, isLand, dayStep, dragged, glide, tapped, tiltBack };
 })();

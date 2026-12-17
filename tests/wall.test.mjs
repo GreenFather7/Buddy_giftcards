@@ -117,14 +117,24 @@ test('график темпа не ломается, если часов при�
   assert.equal(/NaN|undefined/.test(drawn), false);
 });
 
-test('глобус идёт за указателем: вправо — поворот, вниз — наклон, через полюс не переворачивается', () => {
+test('глобус идёт за указателем: вправо — поворот, вниз — мягкий наклон, не больше 40°', () => {
   const { wall } = loadWall();
   const start = Object.freeze({ yaw: 0, tilt: 0 });
   assert.deepEqual({ ...wall.dragged(start, 100, 0, 200) }, { yaw: 0.5, tilt: 0 });      // на полрадиуса — на полрадиана
-  assert.deepEqual({ ...wall.dragged(start, 0, 50, 200) }, { yaw: 0, tilt: 0.25 });
+  const tilted = wall.dragged(start, 0, 50, 200);
+  assert.equal(tilted.yaw, 0);
+  assert.ok(tilted.tilt > 0.1 && tilted.tilt < 0.125);       // вверх-вниз — вдвое медленнее, чем вбок
   const down = wall.dragged(start, 0, 5000, 200), up = wall.dragged(start, 0, -5000, 200);
-  assert.ok(down.tilt > 1.2 && down.tilt < Math.PI / 2);
+  assert.ok(Math.abs(down.tilt - 40 * Math.PI / 180) < 1e-9);
   assert.equal(up.tilt, -down.tilt);
+});
+
+test('отпущенный шар сам возвращает обычный наклон', () => {
+  const { wall } = loadWall();
+  const normal = wall.tiltBack(0, 1e6);                       // через долгое время — обычный наклон
+  assert.equal(wall.tiltBack(0.6, 0), 0.6);                   // в момент отпускания — как держали
+  assert.ok(Math.abs(wall.tiltBack(0.6, 1) - normal) < Math.abs(0.6 - normal) / 2);   // за секунду — больше половины пути
+  assert.ok(Math.abs(wall.tiltBack(-0.6, 6) - normal) < 0.01);
 });
 
 test('отпущенный глобус докручивается по инерции и возвращается к медленному вращению', () => {
