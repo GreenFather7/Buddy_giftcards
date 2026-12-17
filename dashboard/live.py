@@ -4,6 +4,7 @@
 страницу. Строки храним по (product, id): повтор обновляет прежнюю (например, отметку возврата).
 Вход помнит 90 дней — у нас история копится дольше; раз в час перечитываем всё (возвраты старых покупок).
 Сводки — по дням, база пользователей и подписки VPN — раз в 2 минуты (вход пересчитывает их так же).
+У GPT тогда же — лимиты (кто упёрся) и модели (gptstats).
 Ключ — только в заголовке Authorization и только на сервере; перенаправления не выполняем.
 Имена и ники покупателей храним для страницы, в журнал не пишем.
 """
@@ -24,7 +25,7 @@ from .client import ApiError, AuthError
 log = logging.getLogger("live")
 
 PRODUCTS = {"ai": "GPT", "vpn": "BuddyVPN"}            # названия на странице (smartAIbot показываем как GPT)
-SECTIONS = ("payments", "daily", "overview", "subscriptions")
+SECTIONS = ("payments", "daily", "overview", "subscriptions", "limits", "models")
 WAIT = 25                 # сколько вход держит запрос оплат без изменений
 PAGE = 200
 AGG_EVERY = 120
@@ -44,7 +45,7 @@ CURRENCY = re.compile(r"^[A-Z_]{2,12}$")
 USERNAME = re.compile(r"^[A-Za-z0-9_]{1,32}$")
 DIGITS = re.compile(r"^\d{1,20}$")
 DAILY_COUNTS = ("registrations", "inviters", "invited", "payments", "payers", "first_purchases", "refunded_orders",
-                "active", "writers", "generations", "completed", "subscriptions_created")
+                "active", "writers", "generations", "completed", "failed", "subscriptions_created")
 OVERVIEW_COUNTS = ("users", "active_plans", "blocked", "active_24h", "active_7d", "active_30d", "trial_used",
                    "unexpired_paid_or_granted", "unexpired_trials", "expired")
 
@@ -58,6 +59,9 @@ CREATE INDEX IF NOT EXISTS live_payments_time ON live_payments(product, paid_at)
 CREATE TABLE IF NOT EXISTS live_daily(product TEXT NOT NULL, day TEXT NOT NULL, data TEXT NOT NULL,
   PRIMARY KEY(product, day)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS live_meta(key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS live_models(product TEXT NOT NULL, day TEXT NOT NULL, type TEXT NOT NULL, model TEXT NOT NULL,
+  status TEXT NOT NULL, requests INTEGER NOT NULL, users INTEGER NOT NULL, credits INTEGER NOT NULL, cost REAL,
+  PRIMARY KEY(product, day, type, model, status)) WITHOUT ROWID;
 """
 COLS = ("id", "paid_at", "day", "refunded", "title", "amount", "currency", "method", "purchase_no",
         "telegram_id", "username", "first_name")
@@ -288,6 +292,26 @@ class Live:
         overview = (self.client.read(product, "overview").get("rows") or [None])[0]
         subs = self.client.read(product, "subscriptions", limit=PAGE).get("rows") if product == "vpn" else None
         self.save_aggregates(product, daily, overview, subs)
+        if product == "ai":                       # лимиты и модели есть только у GPT
+            try:
+                self.save_gpt(product, *self._gpt_fetch(product))
+            except AuthError:
+                raise                             # тот же ключ, что у оплат: пауза на час для всего
+            except Exception as exc:              # сбой лимитов не должен останавливать оплаты — попробуем позже
+                log.warning("ai: лимиты и модели: %s", exc)
+
+    def _gpt_fetch(self, product):
+        from . import gptstats                    # gptstats опирается на проверки этого модуля
+        today = dt.datetime.now(MOSCOW).date()
+        first = not self.db.execute("SELECT 1 FROM live_models WHERE product=? LIMIT 1", (product,)).fetchone()
+        return gptstats.fetch(self.client, product, today, first) + (today,)
+
+    def save_gpt(self, product, limits, models, today):
+        from . import gptstats
+        with self._lock:
+            gptstats.save(self.db, product, limits, models, today)
+            self.db.commit()
+        self.version += 1
 
 
 # ---- для страницы ----

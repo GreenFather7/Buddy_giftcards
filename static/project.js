@@ -26,7 +26,7 @@
   };
   // Активность из сводок по дням: сумма за период или среднее за день; чего у проекта нет — не показываем.
   const ACTIVITY = [['registrations', 'Регистраций', 'sum'], ['active', 'Активны за день, в среднем', 'avg'],
-    ['generations', 'Генераций', 'sum'], ['invited', 'Пришли по приглашению', 'sum'],
+    ['generations', 'Генераций', 'sum'], ['failed', 'Генераций с ошибкой', 'sum'], ['invited', 'Пришли по приглашению', 'sum'],
     ['subscriptions_created', 'Оформлено подписок', 'sum']];
 
   function plural(n, one, few, many) {
@@ -202,6 +202,9 @@
     return li;
   }
 
+  // Кирпичики для блоков GPT (gptstats.js): рисуют так же, как остальная страница.
+  const kit = { el, int, plural, when, who, dayShort, title: (period) => TITLES[period].toLowerCase() };
+
   /** Вся страница проекта.
    *  @param {object} rep ответ api/project (rows — все уже загруженные оплаты)
    *  @param {{asOf: ?string, error: ?string, stale: boolean, base: Array}} info из api/projects: свежесть и база
@@ -225,6 +228,7 @@
 
     const act = activity(rep.activity);
     if (act.length) node.append(el('h3', null, 'Активность · ' + TITLES[rep.period].toLowerCase()), rows('proj-base', act));
+    if (window.BuddyGptStats) node.append(...window.BuddyGptStats.blocks(rep, kit, now, list.person));   // у GPT: лимиты, модели
     if (info.base && info.base.length) node.append(el('h3', null, 'База сейчас'), rows('proj-base', info.base));
 
     node.append(el('h3', null, 'Оплаты · ' + int(rep.count)));

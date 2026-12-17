@@ -19,7 +19,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from dashboard import campaign, green, web, winback  # noqa: E402
+from dashboard import campaign, gptstats, green, web, winback  # noqa: E402
 from dashboard.live import Live  # noqa: E402
 from dashboard.paybot import PayBot  # noqa: E402
 from dashboard.people import People  # noqa: E402
@@ -441,6 +441,53 @@ def seed_live(syncer, store, rnd, days=30):
         subs = [{"tariff": "basic", "trial": False, "total": 2299, "unexpired": 617, "expiring_7d": 134}] if product == "vpn" else None
         syncer.live.save_aggregates(product, list(by_day.values()), overview, subs)
         syncer.live.status[product] = {"state": "live", "error": None, "as_of": now.strftime("%Y-%m-%dT%H:%M:%S.000Z")}
+    seed_gpt(syncer.live, rnd, now)
+
+
+DEMO_MODELS = (("chat", "gpt-luna", 4000), ("chat", "or:anthropic/claude-haiku-5.5", 60), ("chat", "or:openai/gpt-5.5", 300),
+               ("image", "flux-pro", 700), ("video", "veo-4", 120), ("music", "suno-v6", 90), ("voice", "tts-1", 50))
+
+
+def seed_gpt(live, rnd, now):
+    """GPT: лимиты (кто упёрся) и модели на выдуманных данных."""
+    today = now.astimezone(dt.timezone(dt.timedelta(hours=3))).date()
+    limits = {}
+    for period, scale in (("today", 1), ("yesterday", 1), ("7d", 7), ("30d", 28), ("90d", 70)):
+        first, last = gptstats.bounds(period, today)
+        hit = rnd.randint(130, 170) * scale
+        people = []
+        for i in range(min(200, hit)):
+            last_hit = now - dt.timedelta(minutes=i * 7 * scale + rnd.randint(0, 5))
+            tasks = {t: (rnd.randint(1, 3) if rnd.random() < w else 0)
+                     for t, w in (("chat", .15), ("image", .6), ("video", .25), ("music", .1), ("voice", .08))}
+            if not any(tasks.values()):
+                tasks["image"] = 1
+            payer = rnd.random() < .12
+            people.append({"telegram_id": str(rnd.randint(10**8, 10**9)), "username": None,
+                           "first_name": rnd.choice(DEMO_NAMES), "hit_limit": True, "refusals": rnd.randint(1, 6),
+                           "by_task": tasks, "last_hit_at": last_hit.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+                           "first_hit_at": last_hit.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+                           "paid_after_first_hit": payer and rnd.random() < .4, "payer": payer,
+                           "payments_count": rnd.randint(1, 4) if payer else 0,
+                           "plan": rnd.choice(["plus", "pro", "max"]) if payer and rnd.random() < .5 else None})
+        limits[period] = gptstats.clean_limits({
+            "from": first.isoformat(), "to": last.isoformat(), "week_start": (today - dt.timedelta(days=today.weekday())).isoformat(),
+            "weekly_free": {"text": 50, "photo": 1},
+            "summary": {"registered": 26427, "hit": hit, "not_hit": 26427 - hit, "refusals": int(hit * 1.6),
+                        "hit_by_task": {"chat": hit // 8, "image": hit // 2, "video": hit // 5, "music": hit // 13, "voice": hit // 15},
+                        "paid_after_first_hit": max(1, hit // 22)},
+            "rows": people})
+    models = []
+    for back in range(10):
+        day = (today - dt.timedelta(days=back)).isoformat()
+        for kind, name, base in DEMO_MODELS:
+            done = rnd.randint(base * 8 // 10, base * 12 // 10)
+            for status, n in (("completed", done), ("failed", done * rnd.randint(0, 6) // 100), ("cancelled", done // 300)):
+                if n:
+                    models.append(gptstats.clean_model({"day": day, "type": kind, "model": name, "status": status,
+                                                        "requests": n, "users": max(1, n // 5), "credits": n // 3 if kind != "chat" else n // 200,
+                                                        "known_cost_usd": round(n * .0006, 4) if status == "completed" else None}))
+    live.save_gpt("ai", limits, models, today)
 
 
 def seed_pay(syncer, store, rnd, days=30):

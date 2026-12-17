@@ -19,7 +19,7 @@ import typing
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import campaign, green, live as live_data, queries, winback
+from . import campaign, gptstats, green, live as live_data, queries, winback
 from .sender import SEND_FROM, SEND_UNTIL
 from .partners import INVITE_DAYS, Partners
 
@@ -300,8 +300,11 @@ def make_handler(config, store, syncer):
             con = store.reader()
             try:
                 rate = queries.star_rub(con, store.now()) if store.ready else queries.STAR_RATE_DEFAULT
-                return dict(live_data.period_report(con, q["product"], q.get("period", "today"), rate,
-                                                    q.get("offset", 0), q.get("limit", 50)), enabled=True)
+                out = dict(live_data.period_report(con, q["product"], q.get("period", "today"), rate,
+                                                   q.get("offset", 0), q.get("limit", 50)), enabled=True)
+                if out["product"] == "ai":               # у GPT — ещё лимиты (кто упёрся) и модели
+                    out.update(gptstats.report(con, "ai", out["period"], out["first"], out["last"]))
+                return out
             finally:
                 con.close()
         if path == "/api/live":
