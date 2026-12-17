@@ -41,7 +41,7 @@ WAIT_MAX = 120                     # дольше по просьбе Telegram (
 RETRY_BAD = 600                    # Telegram отклонил само сообщение — пауза, чтобы не слать вслепую
 SEND = "sendRichMessage"
 # Проба: имя — настоящее, из профиля получателя; Premium — на 12 месяцев (видно значок годового Premium).
-TEST_EXAMPLE = {"звёзды": "500", "дата": "20 декабря", "месяцев": 12}
+TEST_EXAMPLE = {"звёзды": "500\u00a0звёзд", "дата": "20 декабря", "месяцев": 12}
 GONE = ("chat not found", "user is deactivated", "peer_id_invalid", "user not found", "bot was blocked")
 
 

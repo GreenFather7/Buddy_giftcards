@@ -176,8 +176,14 @@ def _reason(now, visits, last, premium, arm):
     return ("rhythm", last, label, {}, pause - start < FRESH_DAYS) if pause >= start else NONE
 
 
+def _stars_word(n):
+    tail, last = n % 100, n % 10
+    return "звёзд" if 11 <= tail <= 14 or last == 0 or last >= 5 else "звезда" if last == 1 else "звезды"
+
+
 def _stars_text(qty):
-    return "{:,}".format(qty).replace(",", "\u00a0") if qty else None
+    """Для {звёзды}: число со словом — «1 500 звёзд», «21 звезда» (значок звезды — в заголовке сообщения)."""
+    return "{:,}".format(qty).replace(",", "\u00a0") + "\u00a0" + _stars_word(qty) if qty else None
 
 
 def pick(con, now, arm_weights=None, sending_on=False):

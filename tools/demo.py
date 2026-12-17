@@ -354,7 +354,7 @@ class DemoSender:
 def seed_campaign(store, now):
     """Умные рассылки на пробных данных: второй вариант у «Пора пополнить», вариант разбора на проверке, журнал."""
     campaign.seed(store.db, winback.GROUPS, now)
-    alt = campaign.propose(store.db, "rhythm", "Звёзды кончились? 😉 {звёзды} ⭐ — как в прошлый раз, в одно касание.",
+    alt = campaign.propose(store.db, "rhythm", "Звёзды кончились? 😉 {звёзды} — как в прошлый раз, в одно касание.",
                            "Взять ещё", "короче и с вопросом", "claude", now)
     campaign.decide(store.db, alt, "approve", now)
     campaign.propose(store.db, "lapsing", "Мы скучали! Звёзды и Premium — по-прежнему за минуту, без лишних шагов.",

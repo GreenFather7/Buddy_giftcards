@@ -112,9 +112,10 @@ class PiecesTest(unittest.TestCase):
     def test_star_broadcasts_use_the_owners_star_in_heading_and_text(self):
         star = campaign._emoji("6005661956931850799", "⭐")
         for group in ("rhythm", "second"):
-            msg = campaign.rich_message("Привет, Грин!\nЕщё **500 ⭐**?", group, "Повторить заказ")
+            msg = campaign.rich_message("Привет, Грин!\nЕщё **500 ⭐**? ⭐️", group, "Повторить заказ")
             self.assertEqual(msg["blocks"][0]["text"][:2], [star, " "])                  # в начале заголовка
-            self.assertIn({"type": "bold", "text": ["500 ", star]}, msg["blocks"][1]["text"])   # и вместо ⭐ в тексте
+            self.assertEqual(msg["blocks"][1]["text"], ["Ещё ", {"type": "bold", "text": ["500"]}, "?"])   # из текста — убрана
+            self.assertEqual(campaign.emoji_ids(msg), [star["custom_emoji_id"]])        # один значок на сообщение
         other = campaign.rich_message("Привет!\nЗвёзды ⭐", "lapsing", "Открыть магазин")
         self.assertIn(campaign._emoji(campaign.TEXT_EMOJI["⭐"], "⭐"), other["blocks"][1]["text"])   # другим — как было
         self.assertNotIn(star, other["blocks"][0]["text"])
@@ -306,7 +307,7 @@ class AssignTest(Base):
         self.db.execute("INSERT INTO meta(key,value) VALUES('wb_send','on')")
         winback.assign(self.db, NOW)
         params = json.loads(self.db.execute("SELECT params FROM winback WHERE user_id=1").fetchone()[0])
-        self.assertEqual(params, {"звёзды": "1 500"})
+        self.assertEqual(params, {"звёзды": "1\u00a0500\u00a0звёзд"})              # со словом: значок — в заголовке
 
 
 def plain(payload):
@@ -368,11 +369,10 @@ class SenderTest(Base):
         msg = bot.sent[0]
         self.assertEqual(bot.methods[0], "sendRichMessage")              # Rich Message, а не обычное
         self.assertNotIn("reply_markup", msg)                            # кнопка — внутри сообщения
-        self.assertIn("500 ⭐", plain(msg))
+        self.assertIn("— 500 —", plain(msg))                                   # ⭐ из текста убрана: она в заголовке
         blocks = msg["rich_message"]["blocks"]
         self.assertEqual(blocks[0]["type"], "heading")                  # «Привет!» — заголовком, ниже текст
-        self.assertIn({"type": "bold", "text": ["500 ", campaign._emoji(*campaign.BUY_STAR)]},
-                      blocks[1]["text"])                                # жирным, звезда — та, что выбрал владелец
+        self.assertIn({"type": "bold", "text": ["500"]}, blocks[1]["text"])          # жирным, без звезды в тексте
         self.assertEqual(blocks[0]["text"][0], campaign._emoji(*campaign.BUY_STAR))   # и перед заголовком
         btn = button_of(msg)
         self.assertEqual((btn["callback_data"], btn["style"]), ("MENU_BUY_SELF", "success"))   # кнопка меню бота
