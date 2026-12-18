@@ -130,6 +130,8 @@ class CartTest(unittest.TestCase):
         msg = campaign.rich_message("Привет!\nОплатите — и медведь ваш.", "cart", "Купить и получить медведя",
                                     product="bear", card="premium")
         self.assertEqual(msg["blocks"][0]["text"][0], campaign._emoji(*campaign.BEAR_HEAD))
+        self.assertEqual(campaign.BEAR_HEAD[0], "5271557457980730243")  # анимация подарка «Мишка», а не значок меню
+        self.assertEqual(campaign.head_icon("gift", 10), campaign._emoji(*campaign.BEAR_HEAD))   # тот же подарок
         self.assertEqual(msg["blocks"][-1]["buttons"][0]["callback_data"], "MENU_BUY_PREMIUM")
 
     def test_bear_text_does_not_say_first_purchase(self):
