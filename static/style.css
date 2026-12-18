@@ -1173,3 +1173,19 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .replay-btn { display: none; }       /* кометы выключены — повтор дня показывать нечем */
 }
+
+/* «Что работает»: связи с оплатой, пути возврата, свежие случаи, гипотезы */
+.wb-insights { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
+.wb-insights h4 { margin: 14px 0 6px; font-size: 13.5px; color: var(--text-2); font-weight: 650; }
+.wb-drivers { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.wb-drivers li { display: grid; grid-template-columns: minmax(0, 1fr) 64px 108px; gap: 4px 10px; font-size: 13.5px; align-items: baseline; }
+.wb-drivers.paths li { grid-template-columns: minmax(0, 1fr) 48px 200px; }
+.wb-drv-rate, .wb-drv-diff { text-align: right; font-variant-numeric: tabular-nums; }
+.wb-drv-diff { color: var(--text-2); font-size: 12.5px; }
+.wb-drivers li.up .wb-drv-diff { color: var(--good-text); font-weight: 650; }
+.wb-drivers li.down .wb-drv-diff { color: var(--bad-text); font-weight: 650; }
+.wb-drv-within { grid-column: 1 / -1; color: var(--text-2); font-size: 12px; }
+.wb-cases, .wb-hyp { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; }
+.wb-hyp li { line-height: 1.45; }
+/* наша рассылка в ленте действий человека — выделена: видно, что он сделал после неё */
+.person-acts li.ours .person-act-what { color: var(--amber-hi); font-weight: 650; }

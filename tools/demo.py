@@ -19,7 +19,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from dashboard import campaign, gptstats, green, web, winback  # noqa: E402
+from dashboard import campaign, events, gptstats, green, web, winback  # noqa: E402
 from dashboard.live import Live  # noqa: E402
 from dashboard.paybot import PayBot  # noqa: E402
 from dashboard.people import People  # noqa: E402
@@ -353,6 +353,31 @@ class DemoSender:
         return None, "Демо: пример никуда не отправлен"
 
 
+def seed_screens(store, rnd, now):
+    """Экраны оплаты на выдуманных данных: новички платят редко, вернувшиеся — часто; часть бросивших возвращается."""
+    db = store.db
+    db.executescript(events.SCHEMA)
+    buyers = [u for (u,) in db.execute("SELECT user_id FROM buyers LIMIT 400")]
+    sid = 1
+    for i in range(1500):
+        returning = buyers and rnd.random() < 0.45
+        uid = rnd.choice(buyers) if returning else 9_000_000 + i
+        when = now - dt.timedelta(hours=rnd.uniform(1, 24 * 29))
+        stars = rnd.choice([50, 50, 100, 100, 150, 250, 500, 1000])
+        price = "sub" if rnd.random() < (0.6 if returning else 0.35) else "regular"
+        rate = (0.68 if returning else 0.09) + (0.05 if price == "sub" and returning else 0) - (0.15 if stars >= 1000 else 0)
+        paid = 1 if rnd.random() < rate else 0
+        db.execute("INSERT INTO pay_screens(id,user_id,ts,product,stars,price_kind,paid,reminded) VALUES(?,?,?,?,?,?,?,?)",
+                   (sid, uid, when.strftime("%Y-%m-%d %H:%M:%S"), "stars", stars, price, paid, 1))
+        sid += 1
+        if not paid and rnd.random() < 0.1:       # вернулся и купил позже
+            back = when + dt.timedelta(hours=rnd.uniform(0.3, 60))
+            db.execute("INSERT INTO orders(kind,id,user_id,ts,seen,product,channel,method,label,rub,profit,qty,title,state,"
+                       "self,bot) VALUES(9,?,?,?,?,'stars','bot','SBP','',175,20,?,'',1,1,'stars')",
+                       (sid, uid, back.strftime("%Y-%m-%d %H:%M:%S"), back.strftime("%Y-%m-%d %H:%M:%S"), stars))
+    db.commit()
+
+
 def seed_campaign(store, now):
     """Умные рассылки на пробных данных: второй вариант у «Пора пополнить», вариант разбора на проверке, журнал."""
     campaign.seed(store.db, winback.GROUPS, now)
@@ -558,6 +583,7 @@ def main():
         seed_winback(store, feeder.rnd)
         seed_live(syncer, store, feeder.rnd)
         seed_pay(syncer, store, feeder.rnd)
+        seed_screens(store, feeder.rnd, bot_now(store))   # экраны оплаты — для «Что работает»
         syncer.sender = DemoSender()
         store.set_green(demo_green(store, feeder.rnd))
         server = web.serve(DemoConfig(args.port), store, syncer)

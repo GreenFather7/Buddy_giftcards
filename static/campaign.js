@@ -334,12 +334,74 @@
     return box;
   }
 
+  const PATH_NOTE = { 'после нашего сообщения': 'рассылка', 'подписался на канал и купил дешевле': 'подписка' };
+  const timeOf = (ts) => String(ts || '').slice(11, 16);
+
+  /** Что работает: почему одни платят, а другие нет (связи по экранам оплаты), как возвращаются бросившие,
+   *  свежие случаи возврата и что проверить рассылкой. Связи — не доказательства: каждую проверяет контроль. */
+  function insightsBlock(lab) {
+    const ins = lab && lab.insights;
+    if (!ins || !ins.drivers || !ins.drivers.screens) return null;
+    const dr = ins.drivers, box = el('div', 'wb-insights');
+    const st = dr.strata || {};
+    box.append(el('h3', null, 'Что работает'), el('p', 'wb-line', 'Экранов оплаты за ' + ins.days + ' дней: ' + int(dr.screens)
+      + ', оплачено ' + pct(dr.rate) + ' (новички — ' + pct(st['впервые']) + ', уже покупавшие — ' + pct(st['уже покупал'])
+      + '). Связи — не доказательства: каждую проверяем рассылкой с контролем.'));
+    for (const d of dr.dims) {
+      const strong = d.values.filter((v) => v.strong);
+      if (!strong.length && d.key !== 'buyer') continue;       // без сильных связей — не загромождаем
+      const ul = el('ul', 'wb-drivers');
+      for (const v of d.values) {
+        const li = el('li', v.strong ? (v.diff > 0 ? 'up' : 'down') : null);
+        li.append(el('span', 'wb-drv-what', v.value), el('span', 'wb-drv-rate', pct(v.rate)),
+          el('span', 'wb-drv-diff', (v.diff > 0 ? '+' : '') + String(v.diff).replace('.', ',') + ' п.п.'));
+        const w = v.within || {};
+        const inside = Object.entries(w).map(([k, c]) => (k === 'впервые' ? 'новички ' : 'покупавшие ')
+          + (c.diff > 0 ? '+' : '') + String(c.diff).replace('.', ','));
+        if (inside.length) li.append(el('span', 'wb-drv-within', inside.join(' · ')));
+        ul.append(li);
+      }
+      box.append(el('h4', null, d.title), ul);
+    }
+    const cb = ins.comebacks;
+    if (cb && cb.abandoned) {
+      box.append(el('h4', null, 'Как возвращаются бросившие оплату'), el('p', 'wb-line', 'Бросили ' + int(cb.abandoned)
+        + ', купили в течение недели ' + int(cb.returned) + ' (' + pct(cb.rate) + ').'));
+      const ul = el('ul', 'wb-drivers paths');
+      for (const p of cb.paths) {
+        const li = el('li', PATH_NOTE[p.path] ? 'up' : null);
+        li.append(el('span', 'wb-drv-what', p.path), el('span', 'wb-drv-rate', int(p.n)),
+          el('span', 'wb-drv-diff', pct(p.share) + ' · обычно через ' + String(p.median_hours).replace('.', ',') + ' ч'));
+        ul.append(li);
+      }
+      box.append(ul);
+      if (cb.cases && cb.cases.length) {
+        const cases = el('ul', 'wb-cases');
+        for (const c of cb.cases.slice(0, 6)) {
+          cases.append(el('li', null, c.what + ': бросил ' + c.abandoned.slice(5, 10).split('-').reverse().join('.') + ' в '
+            + timeOf(c.abandoned) + (c.message_at ? ' → наше сообщение в ' + timeOf(c.message_at) : '')
+            + ' → купил ' + (c.paid_at.slice(0, 10) !== c.abandoned.slice(0, 10)
+              ? c.paid_at.slice(5, 10).split('-').reverse().join('.') + ' ' : '') + 'в ' + timeOf(c.paid_at) + ' (' + c.path + ')'));
+        }
+        box.append(el('h4', null, 'Последние возвраты'), cases);
+      }
+    }
+    if (ins.hypotheses && ins.hypotheses.length) {
+      const ul = el('ul', 'wb-hyp');
+      for (const h of ins.hypotheses) ul.append(el('li', null, h));
+      box.append(el('h4', null, 'Что проверить рассылкой'), ul);
+    }
+    return box;
+  }
+
   function progressBlock(lab) {
     const p = lab && lab.progress, box = el('div', 'wb-progress');
     box.append(overallBlock(lab));
     const safe = safetyLine(lab), hours = hoursBlock(lab);
     if (safe) box.append(safe);
     if (hours) box.append(hours);
+    const works = insightsBlock(lab);
+    if (works) box.append(works);
     box.append(el('h3', null, 'Прогресс рассылки'));
     if (!p || p.now == null) {
       box.append(el('p', 'wb-line', 'Появится через неделю после первых отправок: смотрим, сколько людей рассылка '

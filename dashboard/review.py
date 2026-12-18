@@ -14,7 +14,7 @@ import sqlite3
 import sys
 import time
 
-from . import campaign, winback
+from . import campaign, insights, winback
 
 NOTES_MAX = 2000
 PER_GROUP = 2             # за один разбор — не больше стольких новых вариантов в группу
@@ -77,7 +77,18 @@ def export(con):
             "sending": lab["sending"], "total_30d": rep["total"], "progress": lab["progress"], "groups": groups,
             "safety": lab["safety"],     # повторы одному человеку (должно быть 0), тот же текст, без ответа Telegram
             "send_time": lab["hours"],   # своё время каждого против «всем в 17:00», прирост к контролю
+            "what_works": _insights(con, now),   # почему платят, как возвращаются, что проверить (гипотезы)
             "journal": lab["journal"]}
+
+
+def _insights(con, now):
+    """Связи из журнала действий: разрезы оплат, пути возврата и гипотезы — разбор превращает их в тексты-проверки."""
+    try:
+        rep = insights.report(con, now)
+    except Exception:  # журнала экранов оплаты нет — разбор работает и без него
+        return None
+    return {"drivers": rep["drivers"], "comebacks": {k: v for k, v in rep["comebacks"].items() if k != "cases"},
+            "hypotheses": rep["hypotheses"]}
 
 
 def propose(con, data):

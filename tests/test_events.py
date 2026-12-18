@@ -86,6 +86,15 @@ class EventsTest(unittest.TestCase):
         self.assertEqual(card["screens"], [{"ts": "2026-12-17 20:05:00", "what": "500 звёзд", "price": "regular",
                                             "paid": 0}])
 
+    def test_our_messages_are_in_the_timeline(self):
+        self.ev.pull(NOW)
+        self.store.db.execute("INSERT INTO winback(day,user_id,reason,control,at,sent,ok) VALUES(?,?,?,?,?,?,?)",
+                              ("2026-12-17", 7, "cart", 0, "2026-12-17 20:10:00", "2026-12-17 20:10:30", 1))
+        acts = events.person(self.store.db, 7)["actions"]
+        ours = [a for a in acts if a.get("ours")]
+        self.assertEqual(ours[0]["text"], "получил нашу рассылку «Бросил оплату»")
+        self.assertEqual(acts[0]["ts"], "2026-12-17 20:10:30")             # по времени — вместе с действиями
+
     def test_old_actions_are_dropped(self):
         self.ev.pull(NOW)
         self.ev.cleanup("2027-07-01 00:00:00")

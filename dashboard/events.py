@@ -262,17 +262,28 @@ def describe(row, lab):
     if kind in (lab.get("game_steps") or {}):
         return "игры: " + lab["game_steps"][kind] + (": " + pname if pname else "")
     if kind == "bonus":
+        if (detail or "").startswith("raffle_tickets:"):
+            return "билетов в розыгрыше: " + detail.split(":", 1)[1]
         return (lab.get("bonus") or {}).get(detail or "", "бонус")
     return (kind or "") + (" " + str(detail) if detail else "")
 
 
 def person(con, user_id, limit=40):
-    """Последние действия человека во всех ботах (сначала новые) и его экраны оплаты в боте звёзд."""
+    """Последние действия человека во всех ботах (сначала новые) — вместе с нашими рассылками ему (ours) — и его экраны
+    оплаты в боте звёзд."""
+    from . import campaign, winback   # здесь, а не наверху: winback сам не зависит от журнала действий
     lab = labels(con)
     acts = [{"ts": ts, "bot": BOT_NAMES.get(bot, bot), "text": describe((bot, kind, detail, product, region, amount), lab)}
             for bot, kind, detail, product, region, amount, ts in con.execute(
                 "SELECT bot, kind, detail, product, region, amount, ts FROM events WHERE user_id=? "
                 "ORDER BY ts DESC LIMIT ?", (int(user_id), limit))]
+    titles = {g["key"]: g["title"] for g in winback.GROUPS}
+    for sent, reason, ok in con.execute("SELECT sent, reason, ok FROM winback WHERE user_id=? AND control=0 "
+                                        "AND sent IS NOT NULL ORDER BY sent DESC LIMIT 20", (int(user_id),)):
+        acts.append({"ts": sent, "bot": BOT_NAMES.get(campaign.bot_of(reason), ""), "ours": True,
+                     "text": "получил нашу рассылку «%s»" % titles.get(reason, reason) if ok != 0
+                     else "наша рассылка «%s» не дошла: бот заблокирован" % titles.get(reason, reason)})
+    acts = sorted(acts, key=lambda a: a["ts"] or "", reverse=True)[:limit]
     screens = [{"ts": ts, "what": _screen_text(product, stars, months), "price": price_kind,
                 "paid": paid} for ts, product, stars, months, price_kind, paid in con.execute(
                     "SELECT ts, product, stars, months, price_kind, paid FROM pay_screens WHERE user_id=? "

@@ -19,7 +19,7 @@ import typing
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import campaign, events, gptstats, green, live as live_data, paybot, queries, winback
+from . import campaign, events, gptstats, green, insights, live as live_data, paybot, queries, winback
 from .sender import SEND_FROM, SEND_UNTIL
 from .partners import INVITE_DAYS, Partners
 
@@ -339,6 +339,10 @@ def make_handler(config, store, syncer):
                 return day
             if path == "/api/winback":
                 out = winback.report(con, now)
+                try:                                           # что работает: почему платят и как возвращаются
+                    out["lab"]["insights"] = insights.report(con, now)
+                except sqlite3.OperationalError:                 # журнала экранов оплаты ещё нет
+                    out["lab"]["insights"] = None
                 out["lab"]["sending"].update(token=sender is not None, state=sender.status if sender else None,
                                              hours=[send_hours[0], send_hours[1]],
                                              bots=list(getattr(sender, "bots", ("stars",))) if sender else [],   # у кого токен
