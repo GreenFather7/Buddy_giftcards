@@ -346,6 +346,8 @@ class DemoSender:
     """Вместо отправки в Telegram: рассылка «включена», пример себе — будто ушёл."""
     version = 0
     status = {"state": "idle", "error": None, "bot": "buddy_demo_bot"}
+    bots = ("stars", "steam")                 # у Gram-бота в демо токена нет — вкладка покажет подсказку
+    bot_status = {"stars": {"state": "idle", "error": None}, "steam": {"state": "idle", "error": None}}
 
     def test(self, chat_id, variant_id):
         return None, "Демо: пример никуда не отправлен"
@@ -508,13 +510,19 @@ def seed_pay(syncer, store, rnd, days=30):
     stats = {"days": days, "server_time": now.strftime("%Y-%m-%d %H:%M:%S"), "people_with_active_bot_pro_now": 462,
              "pro_granted": {"for_bot": {"grants": 842, "people": 806}, "stars": {"payments": 300, "stars": 44400}},
              "pro_removed": {"bot_deleted": {"grants": 380, "avg_hours_after_grant": 24.3}},
-             "bots_created": {"bots": 902, "by_status_now": {"active": 343, "waiting": 147, "deleted": 408},
+             "bots_created": {"bots": 902, "owners": 800, "deleted_by_now": 408,
+                              "by_status_now": {"active": 343, "waiting": 147, "deleted": 408, "failed": 4},
+                              "owners_by_bot_count": [{"bots": 1, "owners": 742}, {"bots": 2, "owners": 30},
+                                                      {"bots": 3, "owners": 22}, {"bots": 5, "owners": 6}],
                               "by_project": [{"project": "stars", "bots": 544, "deleted_by_now": 390},
                                              {"project": "gpt", "bots": 162, "deleted_by_now": 3},
                                              {"project": "steam", "bots": 161, "deleted_by_now": 2}],
                               "by_source": [{"source": "Buddy_musicbot_subscribe", "bots": 194},
                                             {"source": "Buddy_musicbot_restore_pro", "bots": 192},
                                             {"source": "search_Buddy_musicbot", "bots": 138}]},
+             "bots_deleted": {"bots": 420, "had_pro": 401, "median_hours_after_create": 25.5,
+                              "by_hours_after_create": [{"hours": "0–1", "bots": 16}, {"hours": "1–6", "bots": 3},
+                                                        {"hours": "24–72", "bots": 401}]},
              "start_clicks": {"clicks": 18563, "people_created_bot_within_24h": 682}, "by_day": by_day}
     syncer.pay.saved = {"stats": stats, "stars_by_day": stars, "fetched": time.time()}
     syncer.pay.status = {"state": "live", "error": None}

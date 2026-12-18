@@ -383,6 +383,16 @@ button { cursor: pointer; }
 .proj-bars rect.today { opacity: 1; fill: var(--amber-hi); }
 .proj-bars rect:hover { opacity: 1; }
 .proj-axis { display: flex; justify-content: space-between; margin-top: 4px; color: var(--text-2); font-size: 11px; }
+/* Боты людей в Buddy Pay: создано (цвет проекта) и удалено (красный) — два столбика на день */
+.proj-bars.pair { height: 64px; }
+.proj-bars.pair rect.made { fill: var(--good); opacity: .75; }
+.proj-bars.pair rect.gone { fill: var(--bad); opacity: .75; }
+.proj-bars.pair rect:hover { opacity: 1; }
+.proj-legend { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; font-size: 12px; }
+.proj-key { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-left: 8px; }
+.proj-key:first-child { margin-left: 0; }
+.proj-key.made { background: var(--good); }
+.proj-key.gone { background: var(--bad); }
 .proj-base { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; margin: 0; padding-top: 12px; border-top: 1px solid var(--border); }
 .proj-base div { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; }
 .proj-base dt { color: var(--text-2); }

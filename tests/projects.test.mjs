@@ -59,19 +59,37 @@ test('Buddy Pay: сегодня по его часам, звёзды из под
     name: 'Buddy Pay',
     stats: {
       server_time: '2026-12-16 12:35:04', people_with_active_bot_pro_now: 462,
-      by_day: [{ day: '2026-12-15', bots_created: 137, bot_pro_granted: 123, bot_pro_revoked: 73, start_clicks: 3202 },
-        { day: '2026-12-16', bots_created: 47, bot_pro_granted: 40, bot_pro_revoked: 34, start_clicks: 1023 }],
+      by_day: [{ day: '2026-12-15', bots_created: 137, bots_deleted: 99, bot_pro_granted: 123, bot_pro_revoked: 73, start_clicks: 3202 },
+        { day: '2026-12-16', bots_created: 47, bots_deleted: 31, bot_pro_granted: 40, bot_pro_revoked: 34, start_clicks: 1023 }],
       pro_granted: { for_bot: { grants: 842, people: 806 }, stars: { payments: 300, stars: 44400 } },
       pro_removed: { bot_deleted: { grants: 380, avg_hours_after_grant: 24.3 } },
-      bots_created: { bots: 902, by_status_now: { active: 343 }, by_project: [{ project: 'gpt', bots: 162, deleted_by_now: 3 }],
-        by_source: [{ source: 'Buddy_musicbot_subscribe', bots: 194 }] },
+      bots_created: { bots: 902, owners: 800, deleted_by_now: 451, by_status_now: { active: 343, waiting: 108, failed: 0 },
+        by_project: [{ project: 'gpt', bots: 162, deleted_by_now: 3 }],
+        by_source: [{ source: 'Buddy_musicbot_subscribe', bots: 194 }],
+        owners_by_bot_count: [{ bots: 1, owners: 760 }, { bots: 3, owners: 40 }] },
+      bots_deleted: { bots: 460, had_pro: 440, median_hours_after_create: 25.5,
+        by_hours_after_create: [{ hours: '0–1', bots: 20 }, { hours: '1–6', bots: 0 }, { hours: '24–72', bots: 440 }] },
       start_clicks: { clicks: 18563, people_created_bot_within_24h: 682 },
     },
     stars_by_day: { '2026-12-16': { payments: 5, stars: 900 }, '2026-12-15': { payments: 6, stars: 1100 } },
   });
   assert.equal(plain(s.sum), '900 ⭐');
   assert.equal(plain(s.vs), 'оплат 5 · вчера за весь день 1 100 ⭐');
-  assert.deepEqual(JSON.parse(JSON.stringify(s.tiles.map((t) => t[1]))), [47, 40, 1023, 462]);
+  assert.deepEqual(JSON.parse(JSON.stringify(s.tiles.map((t) => t[1]))), [47, 31, 40, 462]);
+  assert.equal(plain(s.tiles[1][2]), 'вчера 99');                                  // удалено вчера
+  const totals = Object.fromEntries(s.bots.totals.map(([k, v]) => [k, plain(v)]));
+  assert.equal(totals['Создано'], '902 · 800 чел.');
+  assert.equal(totals['Удалено из них'], '451 · 50%');
+  assert.equal(totals['Живы сейчас'], '343');
+  assert.equal(totals['Ждут установки (первые сутки)'], '108');
+  assert.equal(totals['Сбой установки'], undefined);                              // ноль не показываем
+  assert.equal(totals['Удаляют обычно через'], '26 ч после создания');
+  assert.deepEqual(JSON.parse(JSON.stringify(s.bots.when.map(([k, v]) => [k, plain(v)]))),
+    [['0–1 ч', '20 · 4%'], ['24–72 ч', '440 · 96%']]);                           // пустые корзины пропускаем
+  assert.deepEqual(JSON.parse(JSON.stringify(s.bots.perOwner.map(([k, v]) => [k, plain(v)]))),
+    [['1 бот', '760 чел.'], ['3 бота', '40 чел.']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(s.bots.days)), [{ day: '2026-12-15', made: 137, gone: 99 },
+    { day: '2026-12-16', made: 47, gone: 31 }]);
   assert.equal(plain(s.base[2][1]), '300 на 44 400 ⭐');
   assert.deepEqual(JSON.parse(JSON.stringify(s.projects)), [['GPT', '162 · удалено 3']]);
   assert.equal(s.clock, '12:35');

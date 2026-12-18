@@ -103,6 +103,62 @@
   const PROJECT_NAMES = { stars: 'Звёзды', gpt: 'GPT', steam: 'Steam' };
   const PAY_STALE_S = 20 * 60;
 
+  const pct = (part, whole) => (whole ? Math.round(part / whole * 100) + '%' : '—');
+  const STATUS_ROWS = [['active', 'Живы сейчас'], ['waiting', 'Ждут установки (первые сутки)'], ['failed', 'Сбой установки']];
+
+  /** Боты, которые люди создают ради PRO: сколько создали и удалили за 30 дней, по дням, когда удаляют,
+   *  сколько ботов на человека. Всё — из сводки Buddy Pay (bots_created, bots_deleted, by_day). */
+  function botsSummary(st, days) {
+    const made = st.bots_created || {}, gone = st.bots_deleted || {}, now = made.by_status_now || {};
+    if (made.bots == null) return null;
+    const totals = [
+      ['Создано', int(made.bots) + ' · ' + int(made.owners) + ' чел.'],
+      ['Удалено из них', int(made.deleted_by_now) + ' · ' + pct(made.deleted_by_now, made.bots)],
+    ].concat(STATUS_ROWS.filter(([key]) => now[key]).map(([key, label]) => [label, int(now[key])]));
+    if (gone.bots != null) {
+      totals.push(['Удалено за 30 дней', int(gone.bots) + (gone.had_pro != null ? ' · с PRO ' + int(gone.had_pro) : '')]);
+    }
+    if (gone.median_hours_after_create != null) {
+      totals.push(['Удаляют обычно через', int(gone.median_hours_after_create) + ' ч после создания']);
+    }
+    return {
+      totals,
+      days: days.slice(-BARS).map((d) => ({ day: d.day, made: d.bots_created || 0, gone: d.bots_deleted || 0 })),
+      when: (Array.isArray(gone.by_hours_after_create) ? gone.by_hours_after_create : []).filter((r) => r.bots)
+        .map((r) => [r.hours + ' ч', int(r.bots) + ' · ' + pct(r.bots, gone.bots)]),
+      perOwner: (Array.isArray(made.owners_by_bot_count) ? made.owners_by_bot_count : [])
+        .map((r) => [int(r.bots) + ' ' + plural(r.bots, 'бот', 'бота', 'ботов'), int(r.owners) + ' чел.']),
+    };
+  }
+
+  /** Создано и удалено по дням: два столбика на день — создано (цвет проекта) и удалено (красный). */
+  function pairChart(list) {
+    const box = el('div', 'proj-chart');
+    if (!list.length) return box;
+    const max = Math.max(1, ...list.map((d) => Math.max(d.made, d.gone)));
+    const half = BAR.w / 2;
+    const width = list.length * (BAR.w + BAR.gap) - BAR.gap;
+    const pic = svg('svg', { viewBox: '0 0 ' + width + ' ' + BAR.h, preserveAspectRatio: 'none', class: 'proj-bars pair', role: 'img',
+      'aria-label': 'Ботов создано и удалено по дням за ' + list.length + ' дн.' });
+    list.forEach((d, i) => {
+      const x = i * (BAR.w + BAR.gap);
+      [[d.made, 'made', 0], [d.gone, 'gone', half]].forEach(([value, cls, dx]) => {
+        const h = Math.max(value ? 1 : 0, value / max * BAR.h);
+        const rect = svg('rect', { x: x + dx, y: BAR.h - h, width: half, height: h, rx: 1, class: cls });
+        const title = svg('title');
+        title.textContent = dayShort(d.day) + ': создано ' + int(d.made) + ', удалено ' + int(d.gone);
+        rect.append(title);
+        pic.append(rect);
+      });
+    });
+    const axis = el('div', 'proj-axis');
+    axis.append(el('span', null, dayShort(list[0].day)), el('span', null, 'сегодня'));
+    const legend = el('p', 'muted proj-legend');
+    legend.append(el('span', 'proj-key made'), 'создано', el('span', 'proj-key gone'), 'удалено');
+    box.append(pic, axis, legend);
+    return box;
+  }
+
   /** Сводка Buddy Pay: сегодня по его часам, звёзды по дням (считает сервер), итоги за 30 дней. */
   function paySummary(pb) {
     const st = pb.stats || {};
@@ -119,8 +175,6 @@
       ['Снято — бот удалён', deleted.grants != null ? int(deleted.grants)
         + (deleted.avg_hours_after_grant != null ? ' · в среднем через ' + int(deleted.avg_hours_after_grant) + ' ч' : '') : null],
       ['Оплат звёздами', paid.payments != null ? int(paid.payments) + ' на ' + money(paid.stars, 'XTR') : null],
-      ['Ботов живо сейчас', made.by_status_now && made.by_status_now.active != null ? int(made.by_status_now.active)
-        + ' из ' + int(made.bots) : null],
       ['Переходов', clicks.clicks != null ? int(clicks.clicks) + ' · создали бота за сутки ' + int(clicks.people_created_bot_within_24h) : null],
     ].filter(([, v]) => v != null);
     return {
@@ -128,11 +182,12 @@
       vs: 'оплат ' + int(sToday.payments) + ' · вчера за весь день ' + money(sYest.stars, 'XTR'),
       tiles: [
         ['Ботов создано', today.bots_created, 'вчера ' + int(yest.bots_created)],
+        ['Ботов удалено', today.bots_deleted, 'вчера ' + int(yest.bots_deleted)],
         ['PRO за бота', today.bot_pro_granted, 'снято ' + int(today.bot_pro_revoked)],
-        ['Переходов', today.start_clicks, 'вчера ' + int(yest.start_clicks)],
         ['С PRO за бота', st.people_with_active_bot_pro_now, 'человек сейчас'],
       ],
       base,
+      bots: botsSummary(st, days),
       bars: days.slice(-BARS).map((d) => ({ day: d.day, value: (stars[d.day] || {}).stars || 0, payments: (stars[d.day] || {}).payments || 0 })),
       projects: (Array.isArray(made.by_project) ? made.by_project : []).map((r) => [PROJECT_NAMES[r.project] || 'Без проекта',
         int(r.bots) + (r.deleted_by_now ? ' · удалено ' + int(r.deleted_by_now) : '')]),
@@ -172,6 +227,12 @@
       tiles.append(t);
     }
     node.append(hero, tiles, chart(s.bars, 'XTR'), el('h3', null, 'За 30 дней'), rows('proj-base wide', s.base));
+    if (s.bots) {
+      node.append(el('h3', null, 'Боты людей: создано и удалено за 30 дней'), pairChart(s.bots.days),
+        rows('proj-base wide', s.bots.totals));
+      if (s.bots.when.length) node.append(el('h3', null, 'Когда удаляют после создания'), rows('proj-base', s.bots.when));
+      if (s.bots.perOwner.length) node.append(el('h3', null, 'Сколько ботов у человека'), rows('proj-base', s.bots.perOwner));
+    }
     if (s.projects.length) node.append(el('h3', null, 'Боты по проектам'), rows('proj-base', s.projects));
     if (s.sources.length) node.append(el('h3', null, 'Откуда создают ботов'), rows('proj-base', s.sources));
     node.append(el('p', 'muted proj-note', 'PRO включается во всех музыкальных ботах: за созданного бота (31 день) или за звёзды. '

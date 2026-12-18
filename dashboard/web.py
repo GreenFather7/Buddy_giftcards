@@ -341,8 +341,8 @@ def make_handler(config, store, syncer):
                 out = winback.report(con, now)
                 out["lab"]["sending"].update(token=sender is not None, state=sender.status if sender else None,
                                              hours=[send_hours[0], send_hours[1]],
-                                             bots=list(sender.bots) if sender else [],      # у кого задан токен
-                                             bot_state=dict(sender.bot_status) if sender else {},
+                                             bots=list(getattr(sender, "bots", ("stars",))) if sender else [],   # у кого токен
+                                             bot_state=dict(getattr(sender, "bot_status", {})) if sender else {},
                                              titles=campaign.BOT_TITLES)
                 return out
             if path == "/api/missed":
