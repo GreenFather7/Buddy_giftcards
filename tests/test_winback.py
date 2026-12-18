@@ -77,10 +77,12 @@ class PickTest(Base):
         self.buy(1, ago(89), product="premium", qty=3, rub=1200)      # 3 месяца ≈ 91 день: кончится через 2 дня
         self.buy(2, ago(89), product="premium", qty=3, rub=1200, self_=0)   # дарил другу
         self.buy(3, ago(80), product="premium", qty=3, rub=1200)      # ещё 11 дней
+        self.buy(4, ago(83), product="premium", qty=3, rub=1200)      # ещё 8 дней: скоро «Продлим?» — подарить не зовём
         got = self.picked()
         self.assertEqual(got.get(1), ("premium", 3))
         self.assertEqual(got.get(2), ("lapsing", None))
-        self.assertNotIn(3, got)
+        self.assertEqual(got.get(3), ("premium_gift", 3))              # Premium ещё долго — предлагаем подарить другу
+        self.assertNotIn(4, got)
 
     def test_long_gone_are_tried_again_after_a_while_but_not_after_three_years(self):
         self.buy(1, ago(200))
@@ -97,12 +99,13 @@ class PickTest(Base):
         self.buy(1, ago(40), qty=50); self.buy(1, ago(30), qty=500); self.buy(1, ago(20), product="gift", qty=1)
         self.assertEqual(self.picked().get(1), ("rhythm", 500))
 
-    def test_admins_guests_other_bots_and_unpaid_are_skipped(self):
+    def test_admins_guests_and_unpaid_are_skipped(self):
         self.db.execute("INSERT INTO users(id,user_id,label,lang,reg,is_admin) VALUES(1,5,'','ru','2026-01-01',1)")
+        self.db.execute("INSERT INTO steam_users(id,user_id,label,lang,reg,is_admin) VALUES(1,8,'','ru','2026-01-01',1)")
         self.buy(5, ago(20))
         self.buy(winback.GUEST_ID_BASE + 7, ago(20))
-        self.buy(6, ago(20), bot="steam")
         self.buy(7, ago(20), state=2)
+        self.buy(8, ago(20), bot="steam")                       # админ Steam-бота
         self.assertEqual(self.picked(), {})
 
     def test_not_picked_twice_for_same_pause_and_rests_a_week(self):

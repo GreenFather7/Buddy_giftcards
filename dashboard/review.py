@@ -38,7 +38,8 @@ def export(con):
     for g in rep["groups"]:
         mine = lab["groups"][g["key"]]
         groups.append({
-            "group": g["key"], "title": g["title"], "who": g["who"],
+            "group": g["key"], "title": g["title"], "who": g["who"], "bot": campaign.BOT_TITLES[g["bot"]],
+            "products": campaign.products_for(g["key"]) or None,   # у кого бывают свои тексты: товар → как называется
             "result_30d": g["result"],            # вернула рассылка, купили бы и так, вхолостую — против контроля
             "variants": [{k: v.get(k) for k in ("id", "status", "source", "product", "text", "button", "why", "sent", "bought",
                                                 "rate", "share", "p_best", "blocked_pct", "created")} for v in mine["variants"]],
@@ -47,12 +48,18 @@ def export(con):
     return {"now": now, "window_days": rep["window_days"], "control_pct": rep["control_pct"],
             "placeholders": {"{имя}": "имя из профиля Telegram (любая группа; нет имени — обращение убирается само)",
                              "{звёзды}": "сколько звёзд человек брал в прошлый раз, со словом в винительном падеже: «брали 500 звёзд», «на 21 звезду» (rhythm, second)",
-                             "{дата}": "когда кончается Premium (только premium)"},
+                             "{дата}": "когда кончается Premium (только premium)",
+                             "{gram}": "сколько Gram человек брал в прошлый раз: «25 Gram» (gram_rhythm, gram_second, gram_away)"},
             "format": "Rich Message Telegram: первая строка — заголовок, только короткое приветствие «Привет, {имя}!»; ниже — одна-две короткие простые фразы до ~100 знаков "
                       "(каждая строка — абзац), **так** — жирным; эмодзи " + " ".join(campaign.TEXT_EMOJI)
-                      + " приходят анимированными эмодзи бота; у premium, rhythm и second заголовок сам начинается со своей анимированной звезды — ⭐ в их текст не ставь (у rhythm и second она уберётся), в текст premium эмодзи не ставь; в сообщении один значок: есть эмодзи в тексте — кнопка без значка; "
-                      "кнопка внутри сообщения — как в меню бота: premium открывает Premium, "
-                      "rhythm и second — покупку звёзд, lapsing и dormant — главное меню",
+                      + " приходят анимированными эмодзи бота звёзд; у premium, premium_gift, rhythm и second заголовок сам начинается со своей анимированной звезды — ⭐ в их текст не ставь (у rhythm и second она уберётся), в текст premium и premium_gift эмодзи не ставь; в сообщении один значок: есть эмодзи в тексте — кнопка без значка; "
+                      "кнопка внутри сообщения — как в меню бота: premium открывает Premium, premium_gift — «Подарить Premium» (бот спросит ник друга), "
+                      "rhythm и second — покупку звёзд, lapsing и dormant — главное меню. "
+                      "Группы steam_… пишет Steam-бот (там только Steam, App Store, PlayStation, Roblox, Xbox, Google Play и другие карты — "
+                      "звёзды, Premium и подарки в его текстах не упоминай): заголовок сам начинается со значка раздела, эмодзи в текст не ставь; "
+                      "кнопка «Открыть Buddy» — его главное меню, другая надпись — раздел товара варианта (App Store, Steam, PlayStation, Roblox). "
+                      "Группы gram_… пишет Gram-бот (продаёт только Gram, себе, от 1 до 100): заголовок начинается со значка Gram, "
+                      "любая кнопка открывает покупку Gram",
             "limits": {"text_max": campaign.TEXT_MAX, "button_max": campaign.BUTTON_MAX, "per_group": PER_GROUP},
             "sending": lab["sending"], "total_30d": rep["total"], "progress": lab["progress"], "groups": groups,
             "journal": lab["journal"]}

@@ -1,12 +1,20 @@
-"""Возвраты: каждый день выбираем покупателей бота звёзд, которым пора напомнить о себе, и считаем, помогло ли.
+"""Возвраты: каждый день выбираем покупателей ботов звёзд, Steam и Gram, которым пора напомнить о себе,
+и считаем, помогло ли.
 
-Группы (человек попадает в одну, по старшинству):
-  premium — свой Telegram Premium кончается в ближайшие 3 дня;
+Группы бота звёзд (человек попадает в одну, по старшинству):
+  premium      — свой Telegram Premium кончается в ближайшие 3 дня;
+  premium_gift — свой Premium ещё долго: через 7, 14 или 30 дней после покупки предлагаем подарить Premium другу
+                 (не позже чем за 10 дней до конца — потом очередь напоминания «Продлим?»);
   rhythm  — покупал 2+ раза и молчит дольше обычного (в 1,25, 1,5 или 2 раза; не меньше недели), меньше 60 дней;
   second  — купил один раз, прошло 10, 14 или 21 день (до 59);
   lapsing — молчит 60–89 дней (пишем с 60-го или с 75-го дня);
   dormant — не покупал 90 дней и больше (до 3 лет): пробуем вернуть раз в 30 или 60 дней.
-Пока рассылка включена и людей больше лимита, первыми идут «тёплые» группы (по порядку GROUPS), «давно ушли» — на остаток.
+Ботов Steam и Gram — по покупкам в них: steam_rhythm / gram_rhythm и steam_second / gram_second — как rhythm
+и second; steam_away / gram_away — не покупал 60 дней и больше (до 3 лет), пробуем раз в 30 или 60 дней.
+Пишет тот бот, где человек покупал. Если человек подходит сразу в нескольких ботах, берём одну, самую «тёплую»
+группу (TIER): одному человеку — одно сообщение в неделю на все боты.
+Пока рассылка включена и людей больше лимита, первыми идут «тёплые» группы, «давно ушли» — на остаток.
+Лимит в день — у каждого бота свой.
 Срок у каждого человека свой и подбирается по итогам (campaign.py).
 После 90 дней — своя группа и редкие попытки: сами почти не возвращаются, а частые сообщения ведут к блокировке.
 Покупки в течение суток — одна покупка (человек оплатил два экрана подряд).
@@ -41,7 +49,9 @@ GUEST_ID_BASE = 1 << 52   # гости сайта у бота звёзд — с�
 MONTH_DAYS = 30.4
 RHYTHM_MIN = 7            # «пора пополнить» — не раньше недели паузы; сам срок (во сколько раз дольше обычного) — campaign.ARMS
 LAPSING_FROM = 60         # с 60 дней — «давно не виделись»; когда именно писать — тоже campaign.ARMS
+GIFT_QUIET = REST_DAYS + 3   # «подарить Premium» — не позже, чем за столько дней до конца своего Premium
 GIVE_UP = 90              # с 90 дней — «давно ушли» (dormant)
+USER_TABLES = {"stars": "users", "steam": "steam_users", "gram": "gram_users"}   # где у бота отмечены админы
 DORMANT_MAX = 3 * 365     # старше — уже не пробуем
 FEW = 30                  # меньше стольких в контроле — сравнение неточное
 
@@ -60,28 +70,58 @@ MONTHS_GEN = ("января", "февраля", "марта", "апреля", "�
 # то, что подставится каждому своё ({имя} — из профиля; нет имени — обращение убирается), **так** — жирным,
 # ⭐ 👑 🎁 🔄 — анимированные эмодзи бота. button — надпись кнопки внутри сообщения (кнопка — как в меню бота).
 GROUPS = (
-    {"key": "premium", "title": "Кончается Premium",
+    {"key": "premium", "bot": "stars", "tier": 0, "title": "Кончается Premium",
      "who": "Брал Telegram Premium себе, скоро кончается: пишем за 1–3 дня до конца",
      "text": campaign._NOW["premium"],
      "button": "Продлить Premium"},
-    {"key": "rhythm", "title": "Пора пополнить",
+    {"key": "premium_gift", "bot": "stars", "tier": 1, "title": "Подарить Premium",
+     "who": "Брал Telegram Premium себе, и он ещё долго действует: через 1–4 недели после покупки предлагаем "
+            "подарить Premium другу",
+     "text": campaign._NOW["premium_gift"],
+     "button": "Подарить Premium", "new": True},
+    {"key": "rhythm", "bot": "stars", "tier": 2, "title": "Пора пополнить",
      "who": "Покупал 2 раза и больше, а сейчас молчит дольше своего обычного: не меньше недели и до 2 месяцев",
      "text": campaign._NOW["rhythm"],
      "button": "Повторить заказ"},
-    {"key": "second", "title": "Вторая покупка",
+    {"key": "second", "bot": "stars", "tier": 3, "title": "Вторая покупка",
      "who": "Купил один раз, от 10 дней до 2 месяцев назад",
      "text": campaign._NOW["second"],
      "button": "Повторить заказ"},
-    {"key": "lapsing", "title": "Давно не виделись",
+    {"key": "lapsing", "bot": "stars", "tier": 4, "title": "Давно не виделись",
      "who": "Не покупал 2–3 месяца",
      "text": campaign._NOW["lapsing"],
      "button": "Открыть Buddy"},
-    {"key": "dormant", "title": "Давно ушли",
+    {"key": "dormant", "bot": "stars", "tier": 5, "title": "Давно ушли",
      "who": "Не покупал больше 3 месяцев: пробуем вернуть раз в месяц-два",
      "text": campaign._NOW["dormant"],
      "button": "Открыть Buddy", "new": True},
+    {"key": "steam_rhythm", "bot": "steam", "tier": 2, "title": "Steam-бот: пора пополнить",
+     "who": "Покупал в Steam-боте 2 раза и больше, а сейчас молчит дольше обычного: не меньше недели и до 2 месяцев",
+     "text": campaign._NOW["steam_rhythm"],
+     "button": "Открыть Buddy", "new": True},
+    {"key": "steam_second", "bot": "steam", "tier": 3, "title": "Steam-бот: вторая покупка",
+     "who": "Купил в Steam-боте один раз, от 10 дней до 2 месяцев назад",
+     "text": campaign._NOW["steam_second"],
+     "button": "Открыть Buddy", "new": True},
+    {"key": "steam_away", "bot": "steam", "tier": 5, "title": "Steam-бот: давно не покупали",
+     "who": "Не покупал в Steam-боте 2 месяца и больше: пробуем вернуть раз в месяц-два",
+     "text": campaign._NOW["steam_away"],
+     "button": "Открыть Buddy", "new": True},
+    {"key": "gram_rhythm", "bot": "gram", "tier": 2, "title": "Gram-бот: пора пополнить",
+     "who": "Покупал в Gram-боте 2 раза и больше, а сейчас молчит дольше обычного: не меньше недели и до 2 месяцев",
+     "text": campaign._NOW["gram_rhythm"],
+     "button": "Купить Gram", "new": True},
+    {"key": "gram_second", "bot": "gram", "tier": 3, "title": "Gram-бот: вторая покупка",
+     "who": "Купил в Gram-боте один раз, от 10 дней до 2 месяцев назад",
+     "text": campaign._NOW["gram_second"],
+     "button": "Купить Gram", "new": True},
+    {"key": "gram_away", "bot": "gram", "tier": 5, "title": "Gram-бот: давно не покупали",
+     "who": "Не покупал в Gram-боте 2 месяца и больше: пробуем вернуть раз в месяц-два",
+     "text": campaign._NOW["gram_away"],
+     "button": "Купить Gram", "new": True},
 )
 KEYS = tuple(g["key"] for g in GROUPS)
+TIER = {g["key"]: g["tier"] for g in GROUPS}       # чем меньше, тем «теплее»: при лимите и споре ботов — первыми
 
 
 def _dt(ts):
@@ -98,30 +138,37 @@ def in_control(day, user_id):
     return int.from_bytes(digest[:4], "big") % 100 < CONTROL_PCT
 
 
-def _history(con):
-    """Покупки бота звёзд по людям: начала покупок (сутки — одна), последняя, звёзд в последней, свой Premium
-    и что куплено последним (для текста: звёзды, подарки, Gram — campaign.last_product)."""
-    visits, last, stars, premium, kind, gift = defaultdict(list), {}, {}, {}, {}, {}
+def _history(con, bot="stars"):
+    """Покупки одного бота по людям: начала покупок (сутки — одна), последняя, сколько в последней (у бота звёзд —
+    звёзд в последней покупке звёзд, у Gram-бота — Gram), свой Premium и что куплено последним (для текста:
+    campaign.last_product)."""
+    visits, last, amount, premium, kind, gift = defaultdict(list), {}, {}, {}, {}, {}
     rows = con.execute(
-        "SELECT user_id, ts, product, qty, self FROM orders WHERE state=1 AND bot='stars' AND user_id>0 AND user_id<? "
-        "AND user_id NOT IN (SELECT user_id FROM users WHERE is_admin=1) ORDER BY ts", (GUEST_ID_BASE,))
+        "SELECT user_id, ts, product, qty, self FROM orders WHERE state=1 AND bot=? AND user_id>0 AND user_id<? "
+        "AND user_id NOT IN (SELECT user_id FROM %s WHERE is_admin=1) ORDER BY ts" % USER_TABLES[bot],
+        (bot, GUEST_ID_BASE))
     for uid, ts, product, qty, self_ in rows:
         when = _dt(ts)
         if not visits[uid] or when - visits[uid][-1] >= timedelta(days=1):
             visits[uid].append(when)
         last[uid] = when
-        kind[uid] = campaign.last_product(product)
+        kind[uid] = campaign.last_product(product, bot)
+        if bot == "gram":
+            if qty:
+                amount[uid] = qty
+            continue
         if product == "gift" and qty:
             gift[uid] = qty                               # номер подарка в каталоге бота — его значок в заголовке
         if product == "stars" and qty:
-            stars[uid] = qty
-        if product == "premium":
+            amount[uid] = qty
+        if product == "premium" and bot == "stars":
             premium[uid] = (when, qty or 0, self_ == 1)
-    return visits, last, stars, premium, kind, gift
+    return visits, last, amount, premium, kind, gift
 
 
 def _picks_so_far(con, today=None, sending_on=False):
-    """Прошлые выборы по людям: [(группа, когда)] и кто не получил сообщение (бот заблокирован).
+    """Прошлые выборы по людям: [(группа, когда)] и кому какой бот не может писать: {(человек, бот)} — заблокировал
+    этого бота (другие боты ему писать могут).
 
     Когда рассылка включена, не считаются прошлые выборы, которым ничего не ушло: замер до включения,
     не хватило лимита или часов. Этим людям ещё не писали — их можно выбрать снова. Контроль дней рассылки
@@ -134,7 +181,7 @@ def _picks_so_far(con, today=None, sending_on=False):
     for uid, day, reason, at, ok, control, sent in con.execute(
             "SELECT user_id, day, reason, at, ok, control, sent FROM winback"):
         if ok == 0:
-            blocked.add(uid)
+            blocked.add((uid, campaign.bot_of(reason)))
         if sending_on and day != today and not sent and not (control and day in sent_days):
             continue
         past[uid].append((reason, _dt(at)))
@@ -149,19 +196,49 @@ def _date_ru(dt):
     return "%d %s" % (dt.day, MONTHS_GEN[dt.month - 1])
 
 
-def _reason(now, visits, last, premium, arm):
+def _own_premium(now, own, arm):
+    """Свой Premium ещё действует: «Кончается Premium» за 1–3 дня до конца, раньше — один раз «Подарить Premium»
+    (через свой срок после покупки и не позже чем за GIFT_QUIET дней до конца), иначе — никого."""
+    end = own[0] + timedelta(days=MONTH_DAYS * own[1])
+    label, ahead = arm("premium")
+    if now <= end <= now + timedelta(days=ahead):
+        left = (end - now).total_seconds() / 86400
+        return "premium", own[0], label, {"дата": _date_ru(end), "месяцев": own[1]}, ahead - left < FRESH_DAYS
+    if end - now < timedelta(days=GIFT_QUIET):
+        return NONE                         # скоро напомним продлить — до этого не пишем
+    label, after = arm("premium_gift")
+    age = (now - own[0]).total_seconds() / 86400
+    if age < after:
+        return NONE
+    return "premium_gift", own[0], label, {"месяцев": own[1]}, age - after < FRESH_DAYS
+
+
+def _reason_bot(now, visits, last, arm, bot):
+    """Группа покупателя ботов Steam и Gram: пора пополнить, вторая покупка или «давно не покупали»."""
+    pause = (now - last).total_seconds() / 86400
+    if pause >= LAPSING_FROM:
+        if pause > DORMANT_MAX:
+            return NONE
+        label, every = arm(bot + "_away")   # раз в столько дней: «уже выбирали» — только за последние every дней
+        return bot + "_away", now - timedelta(days=every), label, {}, True
+    if len(visits) == 1:
+        label, start = arm(bot + "_second")
+        return (bot + "_second", last, label, {}, pause - start < FRESH_DAYS) if pause >= start else NONE
+    usual = statistics.median((b - a).total_seconds() / 86400 for a, b in zip(visits, visits[1:]))
+    label, factor = arm(bot + "_rhythm")
+    start = max(factor * usual, RHYTHM_MIN)
+    return (bot + "_rhythm", last, label, {}, pause - start < FRESH_DAYS) if pause >= start else NONE
+
+
+def _reason(now, visits, last, premium, arm, bot="stars"):
     """Группа человека сейчас (или None), с какого момента считать «уже выбирали в эту группу», его срок
     и что подставить в текст, и «свежий» ли он (дошёл до срока меньше FRESH_DAYS назад, а не ждал с прошлых дней).
     arm(группа) → (метка срока, значение) — у каждого свой срок (campaign.arm_for)."""
+    if bot != "stars":
+        return _reason_bot(now, visits, last, arm, bot)
     own = premium if premium and premium[2] and premium[1] else None
-    if own:
-        end = own[0] + timedelta(days=MONTH_DAYS * own[1])
-        label, ahead = arm("premium")
-        if now <= end <= now + timedelta(days=ahead):
-            left = (end - now).total_seconds() / 86400
-            return "premium", own[0], label, {"дата": _date_ru(end), "месяцев": own[1]}, ahead - left < FRESH_DAYS
-        if end > now:
-            return NONE                     # свой Premium ещё надолго — напомним, когда будет кончаться
+    if own and own[0] + timedelta(days=MONTH_DAYS * own[1]) >= now:
+        return _own_premium(now, own, arm)  # свой Premium ещё действует — других напоминаний не шлём
     pause = (now - last).total_seconds() / 86400
     if pause >= GIVE_UP:
         if pause > DORMANT_MAX:
@@ -191,31 +268,54 @@ def _stars_text(qty):
     return "{:,}".format(qty).replace(",", "\u00a0") + "\u00a0" + _stars_word(qty) if qty else None
 
 
-def pick(con, now, arm_weights=None, sending_on=False):
+def _gram_text(qty):
+    """Для {gram}: «25 Gram» — сколько человек брал в последний раз в Gram-боте."""
+    return "{:,}".format(qty).replace(",", " ") + " Gram" if qty else None
+
+
+def _params(bot, reason, qty, kind, gift):
+    """Что подставить в текст и по чему выбрать вариант: товар последней покупки, звёзды или Gram, подарок."""
+    params = {}
+    if bot == "stars":
+        if reason not in ("premium", "premium_gift") and _stars_text(qty):
+            params["звёзды"] = _stars_text(qty)
+        if kind == "gift" and gift:
+            params["подарок"] = gift                      # какой подарок дарил — его значок перед заголовком
+    if bot == "gram" and _gram_text(qty):
+        params["gram"] = _gram_text(qty)
+    if bot != "gram":
+        params["товар"] = kind                            # что брал последним: от этого текст и кнопка
+    return params
+
+
+def pick(con, now, arm_weights=None, sending_on=False, allow=None):
     """Кого выбрать сейчас: [(user_id, группа, qty, срок, подстановки, свежий)]; qty — звёзд в последней покупке
-    звёзд или месяцев Premium. arm_weights — доли сроков (campaign.learn); без них — прежние сроки."""
+    звёзд, месяцев Premium или Gram в последней покупке Gram-бота. arm_weights — доли сроков (campaign.learn);
+    без них — прежние сроки. Человек, который подходит в нескольких ботах, — один раз, в самой «тёплой» группе
+    из тех, что разрешает allow(uid, группа, подстановки) (есть токен бота и одобренный текст)."""
     t = _dt(now)
-    visits, last, stars, premium, kind, gift = _history(con)
     past, blocked = _picks_so_far(con, now[:10], sending_on)
-    out = []
-    for uid in visits:
-        if uid in blocked:
-            continue
-        mine = past.get(uid, ())
-        if any((t.date() - at.date()).days < REST_DAYS for _, at in mine):   # по дням: поздний выбор вчера не сдвигает
-            continue
-        reason, since, arm, params, fresh = _reason(t, visits[uid], last[uid], premium.get(uid),
-                                                    lambda group, uid=uid: campaign.arm_for(uid, group, arm_weights))
-        if reason is None or any(r == reason and at > since for r, at in mine):
-            continue
-        qty = premium[uid][1] if reason == "premium" else stars.get(uid)
-        if reason != "premium" and _stars_text(qty):
-            params = dict(params, звёзды=_stars_text(qty))
-        params = dict(params, товар=kind[uid])            # что брал последним: от этого текст и кнопка
-        if kind[uid] == "gift" and gift.get(uid):
-            params = dict(params, подарок=gift[uid])      # какой подарок дарил — его значок перед заголовком
-        out.append((uid, reason, qty, arm, params, fresh))
-    return out
+    best = {}
+    for bot in campaign.BOTS:
+        visits, last, amount, premium, kind, gift = _history(con, bot)
+        for uid in visits:
+            if (uid, bot) in blocked:
+                continue
+            mine = past.get(uid, ())
+            if any((t.date() - at.date()).days < REST_DAYS for _, at in mine):   # по дням: поздний выбор вчера не сдвигает
+                continue
+            reason, since, arm, params, fresh = _reason(
+                t, visits[uid], last[uid], premium.get(uid),
+                lambda group, uid=uid: campaign.arm_for(uid, group, arm_weights), bot)
+            if reason is None or any(r == reason and at > since for r, at in mine):
+                continue
+            qty = premium[uid][1] if reason in ("premium", "premium_gift") else amount.get(uid)
+            params = dict(params, **_params(bot, reason, qty, kind[uid], gift.get(uid)))
+            if allow is not None and not allow(uid, reason, params):
+                continue
+            if uid not in best or TIER[reason] < TIER[best[uid][1]]:
+                best[uid] = (uid, reason, qty, arm, params, fresh)
+    return list(best.values())
 
 
 def sending(db):
@@ -228,10 +328,11 @@ def sending(db):
     return meta.get("wb_send") == "on", cap
 
 
-def assign(db, now):
+def assign(db, now, bots=None):
     """Раз в день после PICK_HOUR: пересчитывает доли сроков и вариантов (campaign.learn), выбирает людей,
-    каждому вне контроля — вариант текста. Когда рассылка включена — не больше лимита человек (остальные завтра).
-    Возвращает, сколько записал (0 — рано или уже выбрали)."""
+    каждому вне контроля — вариант текста. Когда рассылка включена — не больше лимита человек от каждого бота
+    (остальные завтра). bots — боты, которым есть чем писать (задан токен); группы других не выбираем, чтобы
+    не копить контроль без писем. None — все. Возвращает, сколько записал (0 — рано или уже выбрали)."""
     day = now[:10]
     campaign.seed(db, GROUPS, now)          # первые варианты — сразу, чтобы вкладка их показывала и до выбора
     if int(now[11:13]) < PICK_HOUR:
@@ -242,22 +343,28 @@ def assign(db, now):
         return 0
     learned = campaign.learn(db, now, GROUPS)
     on, cap = sending(db)
-    picks = pick(db, now, learned["arms"], on)
-    if on:   # сначала «тёплые» группы, внутри — случайный порядок дня: лимит отрезает без перекоса, контроль — вместе
-        rank = {key: i for i, key in enumerate(KEYS)}
-        picks.sort(key=lambda p: (rank[p[1]], campaign.unit(p[0], "order:" + day)))
     active = campaign.variants(db)
-    rows, treated = [], 0
+
+    def usable(uid, reason, params):
+        """Боту есть чем писать: задан токен, а пока рассылка включена — есть одобренный текст под этого человека."""
+        if bots is not None and campaign.bot_of(reason) not in bots:
+            return False
+        return not on or campaign.variant_for(uid, day, reason, params, active, learned["variants"]) is not None
+    picks = pick(db, now, learned["arms"], on, usable)
+    if on:   # сначала «тёплые» группы, внутри — случайный порядок дня: лимит отрезает без перекоса, контроль — вместе
+        picks.sort(key=lambda p: (TIER[p[1]], KEYS.index(p[1]), campaign.unit(p[0], "order:" + day)))
+    rows, treated = [], defaultdict(int)
     for uid, reason, qty, arm, params, fresh in picks:
+        bot = campaign.bot_of(reason)
         control = int(in_control(day, uid))
-        if on and treated >= cap:
-            break
+        if on and treated[bot] >= cap:
+            continue
         # Пока рассылка выключена — только замер: вариант не нужен. Включена — человеку нужен текст, который
         # к нему подходит (хватает подстановок); нет такого — не выбираем ни его, ни его «контрольного двойника».
         variant = campaign.variant_for(uid, day, reason, params, active, learned["variants"]) if on else None
         if on and variant is None:
             continue
-        treated += 0 if control else 1
+        treated[bot] += 0 if control else 1
         rows.append((day, uid, reason, control, now, qty, arm, None if control else variant,
                      json.dumps(params, ensure_ascii=False) if params else None, int(bool(fresh))))
     db.executemany("INSERT OR IGNORE INTO winback(day,user_id,reason,control,at,qty,arm,variant,params,fresh) "

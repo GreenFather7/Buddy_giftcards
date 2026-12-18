@@ -33,8 +33,10 @@ def main():
     # Проекты smartAIbot и BuddyVPN: свои потоки, свой ключ; сбой входа не мешает оплатам ботов
     syncer.live = Live(config.db_path, LiveClient(config.live_url, config.live_key)) if config.live_key else None
     syncer.pay = PayBot(config.db_path, PayClient(config.pay_url, config.pay_key)) if config.pay_key else None
-    # Рассылки возврата от имени бота звёзд: только с токеном и только когда включены во вкладке «Возвраты»
-    syncer.sender = Sender(config.db_path, BotClient(config.bot_token), store.now) if config.bot_token else None
+    # Рассылки возврата от имени ботов звёзд, Steam и Gram: каждый — только со своим токеном и только когда
+    # рассылка включена во вкладке «Возвраты»
+    clients = {bot: BotClient(token) for bot, token in config.bot_tokens.items() if token}
+    syncer.sender = Sender(config.db_path, clients, store.now) if clients else None
     server = serve(config, store, syncer)
     syncer.start()
     if syncer.live:

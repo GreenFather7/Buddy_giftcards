@@ -286,15 +286,21 @@ cmd_pay_key() {
 cmd_bot_token() {
   need_root
   [ -e "$MARK" ] || fail "сначала установите: bash install.sh"
-  local key
-  say "Токен бота звёзд (у @BotFather) — для рассылок возврата. Вставьте его один раз и сразу нажмите Enter (на экране он не появится)."
-  say "Рассылка сама не начнётся: её включают кнопкой во вкладке «Возвраты»."
+  local which="${1:-stars}" var title key
+  case "$which" in
+    stars) var=STARS_BOT_TOKEN; title="бота звёзд" ;;
+    steam) var=STEAM_BOT_TOKEN; title="Steam-бота" ;;
+    gram)  var=GRAM_BOT_TOKEN;  title="Gram-бота" ;;
+    *) fail "какой бот: stars, steam или gram (например: install.sh bot-token steam)" ;;
+  esac
+  say "Токен $title (у @BotFather) — для рассылок возврата его покупателям. Вставьте его один раз и сразу нажмите Enter (на экране он не появится)."
+  say "Рассылка сама не начнётся: её включают кнопкой во вкладке «Возвраты», а тексты — кнопкой «Одобрить»."
   read -rsp "Токен: " key || [ -n "$key" ]; echo
   case "$key" in ""|*[[:space:]]*) fail "токен пустой или с пробелами — ничего не изменено";; esac
   printf '%s' "$key" | grep -Eq '^[0-9]{5,}:[A-Za-z0-9_-]{30,}$' || fail "не похоже на токен бота — ничего не изменено"
-  set_env STARS_BOT_TOKEN "$key"
+  set_env "$var" "$key"
   start_service
-  say "Токен сохранён. Во вкладке «Возвраты» появится кнопка «Включить рассылку»."
+  say "Токен $title сохранён."
 }
 
 # Еженедельный разбор рассылок (его по расписанию запускает Claude через SSH): итоги без имён и ID — и
@@ -332,7 +338,7 @@ case "${1:-install}" in
   green-key) cmd_green_key ;;
   live-key) cmd_live_key ;;
   pay-key) cmd_pay_key ;;
-  bot-token) cmd_bot_token ;;
+  bot-token) cmd_bot_token "${2:-stars}" ;;
   review-export) review_run export ;;
   review-propose) review_run propose ;;
   status)  cmd_status ;;

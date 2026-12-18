@@ -340,7 +340,10 @@ def make_handler(config, store, syncer):
             if path == "/api/winback":
                 out = winback.report(con, now)
                 out["lab"]["sending"].update(token=sender is not None, state=sender.status if sender else None,
-                                             hours=[send_hours[0], send_hours[1]])
+                                             hours=[send_hours[0], send_hours[1]],
+                                             bots=list(sender.bots) if sender else [],      # у кого задан токен
+                                             bot_state=dict(sender.bot_status) if sender else {},
+                                             titles=campaign.BOT_TITLES)
                 return out
             if path == "/api/missed":
                 return queries.missed(con, now, queries.fmt_ts(queries.parse_ts(q["since"])))

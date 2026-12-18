@@ -45,8 +45,10 @@ class Config:
         # Buddy Pay (PRO в музыкальных ботах): сводка его входа для аналитика. Без ключа карточки нет.
         self.pay_url = env.get("BUDDY_PAY_URL", "https://buddygpt.ru/buddypaybot/api/agent").strip()
         self.pay_key = env.get("BUDDY_PAY_KEY", "").strip()
-        # Токен бота звёзд — для рассылок возврата (необязательно). Без него рассылка не включается.
+        # Токены ботов — для рассылок возврата (необязательно): бот без токена не пишет своим покупателям.
         self.bot_token = env.get("STARS_BOT_TOKEN", "").strip()
+        self.bot_tokens = {"stars": self.bot_token, "steam": env.get("STEAM_BOT_TOKEN", "").strip(),
+                           "gram": env.get("GRAM_BOT_TOKEN", "").strip()}
         self.host = env.get("DASH_HOST", "127.0.0.1").strip()
         self.port = _int("DASH_PORT", 8080)
         self.password = env.get("DASH_PASSWORD", "")

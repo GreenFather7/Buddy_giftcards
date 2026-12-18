@@ -10,7 +10,7 @@
   const rub = (n) => NF.format(Math.round(n || 0)) + ' ₽';
   const share = (part, all) => (all > 0 ? Math.round(part / all * 100) + '%' : '—');
   // Что бот подставит каждому своё: подписи для плашек в тексте
-  const SLOTS = { 'звёзды': 'сколько брал', 'дата': 'дата конца', 'имя': 'имя' };
+  const SLOTS = { 'звёзды': 'сколько брал', 'дата': 'дата конца', 'имя': 'имя', gram: 'сколько Gram брал' };
 
   function plural(n, one, few, many) {
     const t = Math.abs(n) % 100, u = t % 10;
@@ -86,8 +86,16 @@
     return box;
   }
 
-  const HEAD_EMOJI = { premium: '⭐', rhythm: '⭐', second: '⭐' };   // как campaign.HEAD_EMOJI и HEAD_ONLY на сервере
+  const HEAD_EMOJI = { premium: '⭐', premium_gift: '⭐', rhythm: '⭐', second: '⭐' };   // как campaign.HEAD_EMOJI и HEAD_ONLY
   const PRODUCT_HEAD = { gift: '🎁', topup: '💰' };   // у подарков в Telegram — значок того подарка, что человек дарил
+  // Steam-бот — значок раздела товара (campaign.STEAM_HEAD), Gram-бот — значок Gram (campaign.GRAM_HEAD).
+  const STEAM_HEAD = { appstore: '🍏', steam: '🎮', playstation: '🎮', roblox: '🎮' };
+
+  function headIcon(grp, product) {
+    if (grp.startsWith('steam_')) return STEAM_HEAD[product] || '';
+    if (grp.startsWith('gram_')) return '💎';
+    return PRODUCT_HEAD[product] || HEAD_EMOJI[grp] || '';
+  }
 
   /** Одна строка сообщения: **так** — жирным, подстановки — плашками ({имя} — имя из профиля). */
   function line(source, cls) {
@@ -113,9 +121,9 @@
     const bubble = el('div', 'wb-msg');
     bubble.title = '⭐ 👑 🎁 🔄 в Telegram — анимированные эмодзи бота';
     const lines = String(group.text).split('\n').map((s) => s.trim()).filter(Boolean);
-    const head = PRODUCT_HEAD[group.product] || HEAD_EMOJI[group.key || group.grp];   // значок в начале заголовка
+    const grp = String(group.key || group.grp || '');
+    const head = headIcon(grp, group.product);   // значок в начале заголовка
     if (head && lines.length) {               // звезда уже в заголовке — из текста её убираем, как при отправке
-      const grp = group.key || group.grp;
       if ((grp === 'rhythm' || grp === 'second') && !PRODUCT_HEAD[group.product]) {
         for (let i = 0; i < lines.length; i += 1) lines[i] = lines[i].replace(/[ \t]*⭐\uFE0F?/g, '');
       }

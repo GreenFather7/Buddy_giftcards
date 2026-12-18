@@ -1,8 +1,10 @@
-"""Отправка сообщений возврата от имени бота звёзд (Telegram Bot API: только sendRichMessage и getChat).
+"""Отправка сообщений возврата от имени ботов звёзд, Steam и Gram (Telegram Bot API: только sendRichMessage
+и getChat). Каждое сообщение уходит от того бота, чья группа (campaign.bot_of): где человек покупал.
 
-Работает, только если на сервере задан токен бота (STARS_BOT_TOKEN, `install.sh bot-token`) и рассылка
-включена во вкладке «Возвраты» (meta wb_send='on'). Токен — только в адресе запроса к api.telegram.org;
-в журнал, ответы страницы и ошибки он не попадает, перенаправления не выполняем.
+Бот пишет, только если на сервере задан его токен (STARS_BOT_TOKEN, STEAM_BOT_TOKEN, GRAM_BOT_TOKEN —
+`install.sh bot-token [stars|steam|gram]`) и рассылка включена во вкладке «Возвраты» (meta wb_send='on').
+Токен — только в адресе запроса к api.telegram.org; в журнал, ответы страницы и ошибки он не попадает,
+перенаправления не выполняем. Дневной лимит и паузы после отказов — у каждого бота свои.
 
 Пишем сегодняшним выбранным вне контроля, с SEND_FROM до SEND_UNTIL по часам бота, пачками по BATCH
 с паузой PAUSE (лимиты Telegram), и не больше дневного лимита (wb_cap) — даже если включили после выбора.
@@ -41,7 +43,8 @@ WAIT_MAX = 120                     # дольше по просьбе Telegram (
 RETRY_BAD = 600                    # Telegram отклонил само сообщение — пауза, чтобы не слать вслепую
 SEND = "sendRichMessage"
 # Проба: имя — настоящее, из профиля получателя; Premium — на 12 месяцев; подарок — медведь (№1 каталога бота).
-TEST_EXAMPLE = {"звёзды": "500\u00a0звёзд", "дата": "20 декабря", "месяцев": 12, "подарок": 1}   # подарок — медведь
+TEST_EXAMPLE = {"звёзды": "500\u00a0звёзд", "дата": "20 декабря", "месяцев": 12, "подарок": 1,   # подарок — медведь
+                "gram": "25 Gram"}
 GONE = ("chat not found", "user is deactivated", "peer_id_invalid", "user not found", "bot was blocked")
 
 
@@ -128,16 +131,23 @@ def emoji_note(wanted, sent):
 
 
 class Sender:
-    def __init__(self, db_path, client, now):
+    def __init__(self, db_path, clients, now):
+        """clients — {бот: BotClient} тех ботов, чей токен задан; один клиент — бот звёзд."""
         self.db = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.client = client
+        self.clients = dict(clients) if isinstance(clients, dict) else {"stars": clients}
         self.now = now                         # часы бота: store.now
         self.stop_event = threading.Event()
         self.version = 0
         self.status = {"state": "wait", "error": None, "bot": None}
+        self.bot_status = {}                   # бот → его состояние (как status): вкладка показывает по каждому
         self._lock = threading.Lock()
-        self._paused_until = 0.0
+        self._paused_until = {}                # бот → до какого времени не пишет (токен не принят, отказ сообщения)
+
+    @property
+    def bots(self):
+        """Боты, которым есть чем писать (задан токен), — в порядке campaign.BOTS."""
+        return tuple(b for b in campaign.BOTS if b in self.clients)
 
     def start(self):
         threading.Thread(target=self._run, name="sender", daemon=True).start()
@@ -151,51 +161,64 @@ class Sender:
                 sent = 0
             self.stop_event.wait(PAUSE if sent else IDLE)
 
-    def _auth_failed(self):
-        self._paused_until = time.time() + RETRY_AUTH
-        self.status = dict(self.status, state="error", error="токен бота не принят — пауза на час")
-        log.error("рассылка: токен бота не принят, пауза на час")
+    def _set(self, bot, **status):
+        """Состояние бота и общее (общее — у бота звёзд, а пока он молчит — у того, кто пишет или сбоит)."""
+        self.bot_status[bot] = dict(self.bot_status.get(bot) or {"state": "wait", "error": None}, **status)
+        if bot == "stars" or status.get("state") in ("sending", "error") or "stars" not in self.clients:
+            self.status = dict(self.status, **status)
+
+    def _auth_failed(self, bot):
+        self._paused_until[bot] = time.time() + RETRY_AUTH
+        self._set(bot, state="error", error="токен %s не принят — пауза на час" % campaign.BOT_TITLES[bot])
+        log.error("рассылка: токен бота %s не принят, пауза на час", bot)
 
     def tick(self, now=None):
-        """Одна пачка. Возвращает, сколько сообщений отправлено."""
+        """Одна пачка от каждого бота. Возвращает, сколько сообщений отправлено."""
         now = now or self.now()
-        if time.time() < self._paused_until:
-            return 0
         with self._lock:
             on = self.db.execute("SELECT value FROM meta WHERE key='wb_send'").fetchone() == ("on",)
-            if not on:
-                self.status = dict(self.status, state="off", error=None)
-                return 0
-            if not SEND_FROM <= int(now[11:13]) < SEND_UNTIL:
-                self.status = dict(self.status, state="hours", error=None)
-                return 0
-            day = now[:10]
-            _, cap = sending(self.db)
-            done = self.db.execute("SELECT COUNT(*) FROM winback WHERE day=? AND control=0 AND sent IS NOT NULL",
-                                   (day,)).fetchone()[0]
-            if done >= cap:                       # лимит дня — даже если включили после выбора или снизили лимит
-                self.status = dict(self.status, state="cap", error=None)
-                return 0
-            # Сначала те, чьё имя уже знаем; без имени — когда после выбора прошло NAME_WAIT (имя не пришло).
-            waited = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(_ts(now) - NAME_WAIT))
-            rows = self.db.execute(
-                "SELECT w.user_id, w.reason, w.variant, w.params, p.name FROM winback w "
-                "LEFT JOIN people p ON p.user_id=w.user_id WHERE w.day=? AND w.control=0 AND w.variant IS NOT NULL "
-                "AND w.sent IS NULL AND COALESCE(w.tries,0)<? AND (p.name IS NOT NULL AND p.name<>'' OR w.at<=?) "
-                "ORDER BY (p.name IS NULL OR p.name=''), w.user_id LIMIT ?",
-                (day, MAX_TRIES, waited, min(BATCH, cap - done))).fetchall()
-            if not rows:
-                self.status = dict(self.status, state="idle", error=None)
-                return 0
-            active = campaign.variants(self.db)
-            by_id = {v["id"]: v for v in active}
-            learned = campaign.weights(self.db) or {}
-            sent = self._send_rows(rows, day, now, by_id, active, learned)
+            hours = SEND_FROM <= int(now[11:13]) < SEND_UNTIL
+            sent = 0
+            for bot, client in self.clients.items():
+                if time.time() < self._paused_until.get(bot, 0):
+                    continue
+                if not on:
+                    self._set(bot, state="off", error=None)
+                elif not hours:
+                    self._set(bot, state="hours", error=None)
+                else:
+                    sent += self._tick_bot(bot, client, now)
             if sent:
                 self.version += 1
             return sent
 
-    def _send_rows(self, rows, day, now, by_id, active, learned):
+    def _tick_bot(self, bot, client, now):
+        day = now[:10]
+        _, cap = sending(self.db)
+        groups = [g for g in campaign.ARMS if campaign.bot_of(g) == bot]
+        marks = ",".join("?" * len(groups))
+        done = self.db.execute("SELECT COUNT(*) FROM winback WHERE day=? AND control=0 AND sent IS NOT NULL "
+                               "AND reason IN (%s)" % marks, [day] + groups).fetchone()[0]
+        if done >= cap:                       # лимит дня — даже если включили после выбора или снизили лимит
+            self._set(bot, state="cap", error=None)
+            return 0
+        # Сначала те, чьё имя уже знаем; без имени — когда после выбора прошло NAME_WAIT (имя не пришло).
+        waited = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(_ts(now) - NAME_WAIT))
+        rows = self.db.execute(
+            "SELECT w.user_id, w.reason, w.variant, w.params, p.name FROM winback w "
+            "LEFT JOIN people p ON p.user_id=w.user_id WHERE w.day=? AND w.control=0 AND w.variant IS NOT NULL "
+            "AND w.sent IS NULL AND COALESCE(w.tries,0)<? AND (p.name IS NOT NULL AND p.name<>'' OR w.at<=?) "
+            "AND w.reason IN (%s) ORDER BY (p.name IS NULL OR p.name=''), w.user_id LIMIT ?" % marks,
+            [day, MAX_TRIES, waited] + groups + [min(BATCH, cap - done)]).fetchall()
+        if not rows:
+            self._set(bot, state="idle", error=None)
+            return 0
+        active = campaign.variants(self.db)
+        by_id = {v["id"]: v for v in active}
+        learned = campaign.weights(self.db) or {}
+        return self._send_rows(bot, client, rows, day, now, by_id, active, learned)
+
+    def _send_rows(self, bot, client, rows, day, now, by_id, active, learned):
         sent = 0
         for uid, reason, vid, params_json, name in rows:
             params = json.loads(params_json) if params_json else {}
@@ -213,10 +236,10 @@ class Sender:
                 self._fail(day, uid, "нет подходящего текста", MAX_TRIES)
                 continue
             try:
-                self.client.call(SEND, dict(msg, chat_id=uid))
+                client.call(SEND, dict(msg, chat_id=uid))
             except TelegramError as exc:
                 if exc.code == 401:
-                    self._auth_failed()
+                    self._auth_failed(bot)
                     break
                 if exc.code == 429:
                     self.stop_event.wait(min(WAIT_MAX, int(exc.retry_after or 5)))
@@ -228,18 +251,19 @@ class Sender:
                     continue
                 if exc.code == 0:
                     self._fail(day, uid, exc.text, 1)
-                    self.status = dict(self.status, state="error", error=exc.text)
+                    self._set(bot, state="error", error=exc.text)
                     break             # нет связи — попробуем следующей пачкой
-                # Отказ из-за самого сообщения: человеку не пишем снова этим днём, рассылку — на паузу.
+                # Отказ из-за самого сообщения: человеку не пишем снова этим днём, этому боту — пауза.
                 self._fail(day, uid, exc.text, MAX_TRIES)
-                self._paused_until = time.time() + RETRY_BAD
-                self.status = dict(self.status, state="error", error="Telegram отклонил сообщение: " + exc.text)
-                log.warning("рассылка: Telegram отклонил сообщение (%s), пауза %d мин", exc.code, RETRY_BAD // 60)
+                self._paused_until[bot] = time.time() + RETRY_BAD
+                self._set(bot, state="error", error="Telegram отклонил сообщение %s: %s"
+                          % (campaign.BOT_TITLES[bot], exc.text))
+                log.warning("рассылка %s: Telegram отклонил сообщение (%s), пауза %d мин", bot, exc.code, RETRY_BAD // 60)
                 break
             self._mark(day, uid, now, 1, None)
             sent += 1
         if sent:
-            self.status = dict(self.status, state="sending", error=None)
+            self._set(bot, state="sending", error=None)
         return sent
 
     def _mark(self, day, uid, now, ok, error):
@@ -264,23 +288,27 @@ class Sender:
         if not row:
             return "нет такого варианта", None
         variant = dict(zip(("id", "grp", "text", "button", "product"), row))
+        bot = campaign.bot_of(variant["grp"])
+        client = self.clients.get(bot)
+        if client is None:                    # пробу шлёт тот же бот, что и рассылку этой группы
+            return "нет токена: %s пока не может писать (install.sh bot-token %s)" % (campaign.BOT_TITLES[bot], bot), None
         try:
-            name = self._name(int(chat_id))
+            name = self._name(client, int(chat_id))
             msg = message(variant, dict(TEST_EXAMPLE, имя=name) if name else TEST_EXAMPLE)
-            sent = self.client.call(SEND, dict(msg, chat_id=int(chat_id)))
+            sent = client.call(SEND, dict(msg, chat_id=int(chat_id)))
         except TelegramError as exc:
             if exc.code == 401:
-                self._auth_failed()
-                return "токен бота не принят", None
+                self._auth_failed(bot)
+                return "токен %s не принят" % campaign.BOT_TITLES[bot], None
             if blocked(exc):
-                return "бот не может вам написать: сначала откройте бота и нажмите «Старт»", None
+                return "%s не может вам написать: сначала откройте его и нажмите «Старт»" % campaign.BOT_TITLES[bot], None
             return exc.text, None
         return None, emoji_note(len(campaign.emoji_ids(msg)), sent)
 
-    def _name(self, chat_id):
+    def _name(self, client, chat_id):
         """Имя для пробы — из профиля Telegram получателя (getChat); не вышло — из базы покупателей, как в рассылке."""
         try:
-            name = campaign.clean_name((self.client.call("getChat", {"chat_id": chat_id}) or {}).get("first_name"))
+            name = campaign.clean_name((client.call("getChat", {"chat_id": chat_id}) or {}).get("first_name"))
         except TelegramError as exc:
             if exc.code == 401:
                 raise

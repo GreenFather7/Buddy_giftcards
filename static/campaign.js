@@ -107,8 +107,14 @@
     title.append(el('h3', null, s.on ? 'Рассылка включена' : 'Рассылка выключена'),
       el('p', 'wb-line', s.token
         ? 'Пишет с ' + s.hours[0] + ':00 до ' + s.hours[1] + ':00, не больше ' + int(s.cap) + ' ' + plural(s.cap, 'человека', 'человек', 'человек')
-          + ' в день' + (s.state && s.state.state ? ' · сейчас ' + (STATE[s.state.state] || s.state.state) : '')
+          + ' в день от каждого бота' + (s.state && s.state.state ? ' · сейчас ' + (STATE[s.state.state] || s.state.state) : '')
         : 'Нужен токен бота звёзд: на сервере один раз выполните install.sh bot-token'));
+    const titles = s.titles || {};
+    const missing = Object.keys(titles).filter((b) => !(s.bots || []).includes(b));
+    if (s.token && missing.length) {        // этим ботам писать пока нечем: их группы не выбираются
+      title.append(el('p', 'wb-few', 'Без токена молчат: ' + missing.map((b) => titles[b]).join(', ')
+        + '. На сервере: install.sh bot-token ' + missing.join(' / ')));
+    }
     head.append(title);
     if (s.token) {
       head.append(button(s.on ? '' : 'primary', s.on ? 'Пауза' : 'Включить рассылку', () => {
@@ -131,8 +137,18 @@
     return box;
   }
 
-  // Для кого вариант в группах «Пора пополнить» и «Вторая покупка»: что человек брал последним.
-  const FOR = { stars: 'для звёзд', gift: 'для подарков', topup: 'для Gram' };
+  // Для кого вариант в группах «Пора пополнить» и «Вторая покупка»: что человек брал последним
+  // (у бота звёзд — звёзды, подарки, Gram; у Steam-бота — App Store, Steam, PlayStation, Roblox, другие карты).
+  const FOR_STARS = { stars: 'для звёзд', gift: 'для подарков', topup: 'для Gram' };
+  const FOR_STEAM = { appstore: 'для App Store', steam: 'для Steam', playstation: 'для PlayStation', roblox: 'для Roblox',
+    other: 'для других карт' };
+  const FOR = Object.assign({}, FOR_STARS, FOR_STEAM);
+
+  function forOptions(groupKey) {
+    if (groupKey === 'rhythm' || groupKey === 'second') return FOR_STARS;
+    if (groupKey === 'steam_rhythm' || groupKey === 'steam_second') return FOR_STEAM;
+    return null;
+  }
 
   function variantCard(v, best, message) {
     const card = el('div', 'wb-var ' + v.status + (v.id === best ? ' best' : ''));
@@ -168,15 +184,21 @@
     text.maxLength = 700;
     text.placeholder = 'Первая строка — заголовок, например «Привет, {имя}!», ниже — текст. {имя} — имя из профиля, **так** — жирным'
       + (groupKey === 'rhythm' || groupKey === 'second' ? ', {звёзды} — сколько брал в прошлый раз' : '')
+      + (groupKey.startsWith('gram_') ? ', {gram} — сколько Gram брал в прошлый раз' : '')
       + (groupKey === 'premium' ? ', {дата} — когда кончается Premium' : '')
-      + '. ⭐ 👑 🎁 🔄 придут анимированными эмодзи бота' + (groupKey === 'premium' ? ' (👑 — значок срока Premium человека)' : '');
+      + (groupKey.startsWith('steam_') || groupKey.startsWith('gram_') ? '. Значок раздела бот поставит перед заголовком сам'
+        : '. ⭐ 👑 🎁 🔄 придут анимированными эмодзи бота' + (groupKey === 'premium' ? ' (👑 — значок срока Premium человека)' : ''));
     const btn = el('input');
     btn.maxLength = 40;
-    btn.placeholder = 'Надпись кнопки, например «Купить звёзды» — откроет раздел, как в меню бота';
-    const forWhom = groupKey === 'rhythm' || groupKey === 'second' ? el('select') : null;
+    btn.placeholder = groupKey.startsWith('steam_')
+      ? 'Надпись кнопки: «Открыть Buddy» — меню Steam-бота, другая — раздел товара (App Store, Steam…)'
+      : groupKey.startsWith('gram_') ? 'Надпись кнопки, например «Купить Gram» — откроет покупку Gram'
+        : 'Надпись кнопки, например «Купить звёзды» — откроет раздел, как в меню бота';
+    const options = forOptions(groupKey);
+    const forWhom = options ? el('select') : null;
     if (forWhom) {
       forWhom.setAttribute('aria-label', 'Для кого: что человек брал последним');
-      for (const [key, label] of Object.entries(FOR)) {
+      for (const [key, label] of Object.entries(options)) {
         const opt = el('option', null, label);
         opt.value = key;
         forWhom.append(opt);

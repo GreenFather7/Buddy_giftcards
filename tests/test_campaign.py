@@ -173,7 +173,9 @@ class VariantsTest(Base):
             head, body = text.split("\n")
             self.assertEqual(head, "Привет, {имя}!")                     # заголовок — только короткое приветствие
             self.assertLessEqual(len(body), 120)                          # ниже — одна-две короткие фразы
-        self.assertEqual(len({t.split("\n")[1][:12] for t in campaign._NOW.values()}), len(campaign._NOW))   # тексты разные
+        for bot in campaign.BOTS:                                         # у одного бота тексты групп разные
+            mine = [t for g, t in campaign._NOW.items() if campaign.bot_of(g) == bot]
+            self.assertEqual(len({t.split("\n")[1][:12] for t in mine}), len(mine), bot)
         self.db.execute("UPDATE wb_variants SET button='Открыть магазин' WHERE grp='lapsing'")
         campaign.seed(self.db, winback.GROUPS, NOW)
         self.assertEqual(self.db.execute("SELECT button FROM wb_variants WHERE grp='lapsing'").fetchone()[0], "Открыть Buddy")
@@ -181,9 +183,11 @@ class VariantsTest(Base):
 
     def test_first_variants_are_group_texts_and_new_ones_wait_for_approval(self):
         active = campaign.variants(self.db)
-        self.assertEqual(sorted(v["grp"] for v in active), sorted(k for k in winback.KEYS if k != "dormant"))
-        first_dormant = campaign.variants(self.db, ("pending",))
-        self.assertIn("dormant", [v["grp"] for v in first_dormant])     # новая группа — её текст ждёт одобрения
+        new = {g["key"] for g in winback.GROUPS if g.get("new")}
+        self.assertEqual(sorted(v["grp"] for v in active), sorted(k for k in winback.KEYS if k not in new))
+        waiting = [v["grp"] for v in campaign.variants(self.db, ("pending",))]
+        for key in new:                                                 # новая группа — её тексты ждут одобрения
+            self.assertIn(key, waiting)
         vid = self.variant("rhythm", status="pending")
         self.assertNotIn(vid, [v["id"] for v in campaign.variants(self.db)])
         campaign.decide(self.db, vid, "approve", NOW)
@@ -440,7 +444,7 @@ class SenderTest(Base):
         self.assertEqual(s.tick(), 0)                                      # пауза — не шлём дальше вслепую
         gone = FakeBot({2: sender.TelegramError(400, "Bad Request: chat not found")})
         s2 = self.make(gone)
-        s2._paused_until = 0
+        s2._paused_until = {}
         s2.tick()
         self.assertEqual(self.db.execute("SELECT ok FROM winback WHERE user_id=2").fetchone()[0], 0)
 
@@ -656,6 +660,8 @@ class ProductTest(Base):
 
     def test_gift_and_gram_texts_remind_of_everything_and_old_ones_are_upgraded(self):
         for (grp, product), (text, label) in campaign.PRODUCT_TEXTS.items():
+            if grp not in campaign.PRODUCT_GROUPS:                         # Steam-бот — отдельный тест
+                continue
             self.assertIn("App Store и Steam", text)                       # не только подарки или Gram
             self.assertNotIn("Спасибо", text)
         self.assertEqual(campaign.button("second", "Открыть Buddy", product="gift")["callback_data"], "BACK")
