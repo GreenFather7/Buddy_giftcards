@@ -19,7 +19,7 @@ import typing
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import campaign, events, gptstats, green, insights, live as live_data, paybot, queries, winback
+from . import campaign, events, gptpeople, gptstats, green, insights, live as live_data, paybot, queries, winback
 from .sender import SEND_FROM, SEND_UNTIL
 from .partners import INVITE_DAYS, Partners
 
@@ -383,6 +383,10 @@ def make_handler(config, store, syncer):
                     projects = live_data.person(con, q["id"], queries.star_rub(con, now))
                     out = dict(out, projects=projects)
                     who = who or projects["who"]                    # в ботах звёзд не знаем — имя из оплат проекта
+                if isinstance(out, dict) and str(q["id"]).isdigit():    # в GPT-боте: заходы, лимиты, токены, тариф
+                    profile = gptpeople.profile(con, q["id"])
+                    if profile:
+                        out = dict(out, gpt=profile)
                 return dict(out, who=who) if who and isinstance(out, dict) else out
         finally:
             con.close()

@@ -16,6 +16,8 @@
 (_elsewhere): купил где угодно за последние 3 дня — не пишем; «давно не покупали» — только если давно не покупал
 нигде; Gram и игры, взятые раньше в боте звёзд, — если человек уже покупает в Gram- или Steam-боте, пишет тот бот.
 Steam и карты бот звёзд продаёт и сам (товар games, {сервис}); раздел Gram в нём выключен — кнопка ведёт в Gram-бот.
+У GPT-бота группы свои (gpt_…): по профилю каждого со входа GPT — заходы, отказы бота, остаток бесплатного, токены,
+тариф — и оплатам GPT (gptwinback.py, тексты — gptgroups.py); правила «раз в неделю на все боты» и «только что купил» — общие.
 Пока рассылка включена и людей больше лимита, первыми идут «тёплые» группы, «давно ушли» — на остаток.
 Лимит в день — у каждого бота свой.
 
@@ -46,7 +48,8 @@ import zlib
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from . import campaign
+from . import campaign, gptgroups, gptwinback
+from .gptpeople import SCHEMA as GPT_SCHEMA
 
 FMT = "%Y-%m-%d %H:%M:%S"
 PICK_HOUR = 10            # выбор раз в день после 10:00 по часам бота; пишем каждому в его час (campaign.HOURS)
@@ -87,7 +90,7 @@ CREATE INDEX IF NOT EXISTS winback_user ON winback(user_id, at);
 CREATE TABLE IF NOT EXISTS ref_pairs(owner INTEGER NOT NULL, ref INTEGER NOT NULL, PRIMARY KEY(owner, ref)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ref_pairs_ref ON ref_pairs(ref);
 CREATE TABLE IF NOT EXISTS ref_balance(user_id INTEGER PRIMARY KEY, balance REAL, total REAL, status TEXT);
-""" + campaign.SCHEMA
+""" + campaign.SCHEMA + GPT_SCHEMA
 DEFAULT_CAP = 800         # человек в день, кому пишем, когда рассылка включена (вкладка «Возвраты» меняет)
 MONTHS_GEN = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
               "ноября", "декабря")
@@ -171,7 +174,7 @@ GROUPS = (
      "who": "Запустил Gram-бот и ничего не купил ни в одном из ботов: один раз, через 1–3 дня после запуска",
      "text": campaign._NOW["gram_first"],
      "button": "Купить Gram", "new": True},
-)
+) + tuple(dict(g) for g in gptgroups.GROUPS)   # GPT-бот: тарифы, лимиты, токены, затихшие, новички
 KEYS = tuple(g["key"] for g in GROUPS)
 TIER = {g["key"]: g["tier"] for g in GROUPS}       # чем меньше, тем «теплее»: при лимите и споре ботов — первыми
 
@@ -373,13 +376,13 @@ def pick(con, now, arm_weights=None, sending_on=False, allow=None):
     из тех, что разрешает allow(uid, группа, подстановки) (есть токен бота и одобренный текст)."""
     t = _dt(now)
     past, blocked = _picks_so_far(con, now[:10], sending_on)
-    histories = {bot: _history(con, bot) for bot in campaign.BOTS}
+    histories = {bot: _history(con, bot) for bot in campaign.ORDER_BOTS}
     last_any = {}                                         # последняя покупка человека в любом из ботов
     for visits, last, *_ in histories.values():
         for uid, when in last.items():
             last_any[uid] = max(when, last_any.get(uid, when))
     best = {}
-    for bot in campaign.BOTS:
+    for bot in campaign.ORDER_BOTS:
         visits, last, amount, premium, kind, gift, service = histories[bot]
         for uid in visits:
             if (uid, bot) in blocked:
@@ -400,8 +403,16 @@ def pick(con, now, arm_weights=None, sending_on=False, allow=None):
                 continue
             if uid not in best or TIER[reason] < TIER[best[uid][1]]:
                 best[uid] = (uid, reason, qty, arm, params, fresh)
+    gpt = [item for item in gptwinback.picks(con, t, past, blocked, arm_weights, last_any)
+           if allow is None or allow(item[0], item[1], item[4])]
+    for item in gpt:                              # GPT-бот: тот же спор групп по старшинству, новички — ниже
+        if item[1] not in campaign.FIRST_GROUPS and (item[0] not in best or TIER[item[1]] < TIER[best[item[0]][1]]):
+            best[item[0]] = item
     for item in _newcomers(con, t, last_any, past, blocked, arm_weights, allow):
         best.setdefault(item[0], item)            # кто хоть раз покупал — уже выше, новичок — только без покупок
+    for item in gpt:
+        if item[1] in campaign.FIRST_GROUPS:
+            best.setdefault(item[0], item)
     for item in _referrals(con, t, histories["stars"], past, blocked, arm_weights, allow):
         best.setdefault(item[0], item)            # рефералка — только кому сегодня не пишем про покупки
     return list(best.values())
@@ -457,7 +468,7 @@ def _newcomers(con, t, last_any, past, blocked, arm_weights, allow):
     Пишем один раз (через 1 или 3 дня после запуска — срок подбирается), свежий запуск — первым."""
     since = _fmt(t - timedelta(days=FIRST_MAX_DAYS))
     out = []
-    for bot in campaign.BOTS:
+    for bot in campaign.ORDER_BOTS:
         group = "first" if bot == "stars" else bot + "_first"
         for uid, reg in con.execute("SELECT user_id, MIN(reg) FROM %s WHERE reg>=? AND is_admin=0 AND user_id>0 "
                                     "AND user_id<? GROUP BY user_id" % USER_TABLES[bot], (since, GUEST_ID_BASE)):
@@ -481,7 +492,7 @@ def _newcomers(con, t, last_any, past, blocked, arm_weights, allow):
 def start_hours(con, picks):
     """Свой час новичков: когда он запускал бота (покупок нет — по ним часа не узнать)."""
     out = {}
-    for bot in campaign.BOTS:
+    for bot in campaign.ORDER_BOTS:
         group = "first" if bot == "stars" else bot + "_first"
         uids = [p[0] for p in picks if p[1] == group]
         for chunk in _chunks(uids):
@@ -565,6 +576,7 @@ def assign(db, now, bots=None):
     uids = [p[0] for p in picks]
     hours, seen = usual_hours(db, uids), seen_variants(db, uids)
     hours.update(start_hours(db, picks))
+    hours.update(gptwinback.hours(db, [p[0] for p in picks if campaign.bot_of(p[1]) == gptgroups.BOT]))
     rows, treated = [], defaultdict(int)
     for uid, reason, qty, arm, params, fresh in picks:
         bot = campaign.bot_of(reason)
@@ -738,13 +750,16 @@ def report(con, now):
             a["base"][0] += 1
             a["base"][1] += 1 if bought else 0
     groups = []
+    ready = _meta_json(con, "gpt_ready") or {}
     for g in GROUPS:
         a = acc[g["key"]]
         res = outcome(*a["res"]) if a["res"][0] or a["res"][3] else None
         if res:
             res["delivered"] = a["delivered"]
+        extra = {"ready": (ready.get("groups") or {}).get(g["key"], 0), "ready_at": ready.get("at")} \
+            if g["bot"] == gptgroups.BOT and ready else {}
         groups.append(dict(g, last={"send": a["last"][0], "control": a["last"][1]}, waiting=a["waiting"], result=res,
-                           baseline={"n": a["base"][0], "bought": a["base"][1]} if a["base"][0] else None))
+                           baseline={"n": a["base"][0], "bought": a["base"][1]} if a["base"][0] else None, **extra))
     sums = [sum(acc[k]["res"][i] for k in KEYS) for i in range(6)]
     total = outcome(*sums) if sums[0] or sums[3] else None
     if total:
@@ -753,6 +768,29 @@ def report(con, now):
     return {"now": now, "last_day": last_day, "pick_hour": PICK_HOUR, "control_pct": CONTROL_PCT,
             "window_days": WINDOW_DAYS, "result_days": RESULT_DAYS, "sending": sent_ever,
             "groups": groups, "total": total, "lab": campaign.lab(con, now, GROUPS, sending(con), last_day)}
+
+
+def _meta_json(con, key):
+    row = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    try:
+        return json.loads(row[0]) if row else None
+    except (TypeError, ValueError):
+        return None
+
+
+def gpt_ready(db, now):
+    """Сколько людей GPT-бота подходят в каждую его группу прямо сейчас (без лимита дня и токена бота): для вкладки
+    «Возвраты» — видно, на кого будет рассылка, ещё до её включения. Пишет в meta gpt_ready; транзакцию закрывает
+    вызывающий."""
+    on, _ = sending(db)
+    past, blocked = _picks_so_far(db, now[:10], on)
+    counts = defaultdict(int)
+    for item in gptwinback.picks(db, _dt(now), past, blocked, (campaign.weights(db) or {}).get("arms")):
+        counts[item[1]] += 1
+    out = {"at": now, "groups": dict(counts)}
+    db.execute("INSERT INTO meta(key,value) VALUES('gpt_ready',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+               (json.dumps(out),))
+    return out
 
 
 # ---- кто купил после нашего сообщения: пометки для ленты и карточки покупателя ----
@@ -792,9 +830,14 @@ def person_messages(con, user_id, limit=20):
     for reason, sent, ok in con.execute(
             "SELECT reason, sent, ok FROM winback WHERE user_id=? AND control=0 AND sent IS NOT NULL "
             "ORDER BY sent DESC LIMIT ?", (int(user_id), limit)).fetchall():
+        until = _fmt(_dt(sent) + timedelta(days=WINDOW_DAYS))
         bought, rub = con.execute(
             "SELECT COUNT(*), COALESCE(SUM(rub), 0) FROM orders WHERE user_id=? AND state=1 AND ts>? AND ts<=?",
-            (int(user_id), sent, _fmt(_dt(sent) + timedelta(days=WINDOW_DAYS)))).fetchone()
+            (int(user_id), sent, until)).fetchone()
+        if campaign.bot_of(reason) == gptgroups.BOT:     # у GPT — и оплаты в самом GPT-боте
+            more, more_rub = con.execute("SELECT COUNT(*), COALESCE(SUM(rub), 0) FROM gpt_pays WHERE user_id=? "
+                                         "AND ts>? AND ts<=?", (int(user_id), sent, until)).fetchone()
+            bought, rub = bought + more, (rub or 0) + (more_rub or 0)
         out.append({"group": reason, "title": titles.get(reason, reason), "sent": sent, "delivered": ok == 1,
                     "bought": bought, "rub": round(rub or 0)})
     return out

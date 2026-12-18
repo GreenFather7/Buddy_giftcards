@@ -22,6 +22,8 @@ import random
 import re
 from datetime import datetime, timedelta
 
+from . import gptgroups
+
 FMT = "%Y-%m-%d %H:%M:%S"
 LEARN_DAYS = 60            # учимся на выборах за столько дней (у кого неделя после выбора уже прошла)
 WINDOW_DAYS = 7            # как в winback: покупка за неделю после выбора — «вернулся»
@@ -41,7 +43,7 @@ BOLD = re.compile(r"\*\*(.+?)\*\*", re.S)
 ACTIONS = {"premium": "premium", "premium_gift": "premium_gift", "rhythm": "stars", "second": "stars",
            "lapsing": "shop", "dormant": "shop", "first": "stars", "ref_invite": "ref", "ref_active": "ref_mine"}
 # Новички: запустили бота и ничего не купили ни в одном из ботов — один раз, через 1 или 3 дня после запуска.
-FIRST_GROUPS = ("first", "steam_first", "gram_first")
+FIRST_GROUPS = ("first", "steam_first", "gram_first", "gpt_first")
 # Бросил оплату: открыл экран оплаты в боте звёзд и не оплатил (pay_screens) — через 2 или 24 часа, ровно про то,
 # что выбирал. Видел обычную цену (не подписан на канал) — «с подпиской дешевле» и кнопка подписки на канал скидки.
 CART = "cart"
@@ -72,14 +74,16 @@ BUTTONS = {"premium": "MENU_BUY_PREMIUM",   # выбор срока Premium
            "shop": "BACK"}                  # главное меню бота
 # Рассылки трёх ботов. У групп ботов Steam и Gram ключ с приставкой бота (steam_rhythm, gram_second…): сообщение
 # уходит от имени того бота, где человек покупал, и кнопка — из меню этого бота.
-BOTS = ("stars", "steam", "gram")
-BOT_TITLES = {"stars": "бот звёзд", "steam": "Steam-бот", "gram": "Gram-бот"}
+# GPT-бот (ChatGPT Buddy) — свои группы gpt_… (gptgroups.py): люди и покупки — со входа GPT, а не из заказов ботов.
+ORDER_BOTS = ("stars", "steam", "gram")   # у этих ботов покупки — в заказах (orders), по ним считаются группы покупателей
+BOTS = ORDER_BOTS + (gptgroups.BOT,)
+BOT_TITLES = {"stars": "бот звёзд", "steam": "Steam-бот", "gram": "Gram-бот", gptgroups.BOT: gptgroups.TITLE}
 
 
 def bot_of(group):
-    """Бот группы: steam_… и gram_… — свои боты, остальные группы — бот звёзд."""
+    """Бот группы: steam_…, gram_… и gpt_… — свои боты, остальные группы — бот звёзд."""
     head = str(group).split("_", 1)[0]
-    return head if head in ("steam", "gram") else "stars"
+    return head if head in ("steam", "gram", gptgroups.BOT) else "stars"
 
 
 # Steam-бот (BUDDY_STEAM: telegram_bot/callbacks.py, constans.py): кнопки разделов меню и их значки.
@@ -134,7 +138,7 @@ GRAM_BOT_URL = "https://t.me/Gram_buddy_bot"
 STEAM_PRODUCTS = {"appstore": "App Store", "steam": "Steam", "playstation": "PlayStation", "roblox": "Roblox",
                   "other": "другие карты"}
 STEAM_PRODUCT_GROUPS = ("steam_rhythm", "steam_second")
-PRODUCT_LABELS = dict(PRODUCTS, **STEAM_PRODUCTS)
+PRODUCT_LABELS = dict(PRODUCTS, **STEAM_PRODUCTS, **gptgroups.LABELS)
 
 
 def products_for(group):
@@ -143,6 +147,8 @@ def products_for(group):
         return CART_PRODUCTS
     if group == "ref_invite":
         return REF_PRODUCTS
+    if group in gptgroups.PRODUCTS:
+        return gptgroups.PRODUCTS[group]
     return PRODUCTS if group in PRODUCT_GROUPS else STEAM_PRODUCTS if group in STEAM_PRODUCT_GROUPS else {}
 PRODUCT_ACTIONS = {"gift": ("GIFTS", ("6032937473162614352", "🎁")),          # кнопка «Подарки» в меню бота
                    "topup": (GRAM_BOT_URL, ("5771755323572359189", "💎")),     # Gram — теперь отдельный бот (ссылка)
@@ -214,6 +220,8 @@ PRODUCT_TEXTS = {   # тем, кто брал подарки или Gram, — н
     ("steam_second", "roblox"): ("Привет, {имя}!\nВ прошлый раз вы пополняли Roblox. Кроме Roblox, в Buddy можно "
                                  "пополнить Steam, App Store, PlayStation, Xbox и Google Play.", "Открыть Buddy"),
 }
+PRODUCT_TEXTS.update({key: (text, gptgroups.BUTTON) for key, text in gptgroups.PRODUCT_TEXTS.items()})
+GPT_WHY = {"gpt_limit": "упёрся: ", "gpt_quiet": "затих, ", "gpt_first": "новичок: "}
 # Прошлые версии этих текстов → нынешние (с надписью кнопки), пока они никому не уходили.
 PRODUCT_EARLIER = {
     ("rhythm", "gift"): ("Привет, {имя}!\nВ прошлый раз вы дарили подарок. Подарим ещё один?",),
@@ -249,11 +257,11 @@ HEAD_ONLY = {"rhythm": "⭐", "second": "⭐"}
 NAME_MAX = 24
 NAME_OK = re.compile(r"[^\W\d_]", re.U)  # в имени должна быть хоть одна буква
 NAME_SAFE = re.compile(r"[^\w\s'’-]", re.U)
-KNOWN = ("звёзды", "дата", "имя", "gram", "сервис", "что", "баланс")
-OWN_PLACEHOLDER = {"дата": ("premium",), "звёзды": ("rhythm", "second"),   # чья подстановка: у других групп её нет
-                   "сервис": ("rhythm", "second"), "gram": ("gram_rhythm", "gram_second", "gram_away"),
-                   "что": ("cart",), "баланс": ("ref_active",)}
-OWN_WHERE = {"дата": "у группы «Кончается Premium»", "звёзды": "у групп «Пора пополнить» и «Вторая покупка» бота звёзд",
+KNOWN = ("звёзды", "дата", "имя", "gram", "сервис", "что", "баланс") + tuple(gptgroups.PLACEHOLDERS)
+OWN_PLACEHOLDER = dict({"дата": ("premium", "gpt_plan"), "звёзды": ("rhythm", "second"),   # чья подстановка: у других групп её нет
+                        "сервис": ("rhythm", "second"), "gram": ("gram_rhythm", "gram_second", "gram_away"),
+                        "что": ("cart",), "баланс": ("ref_active",)}, **gptgroups.PLACEHOLDERS)
+OWN_WHERE = {**gptgroups.PLACEHOLDER_WHERE, "дата": "у групп «Кончается Premium» и «GPT: кончается тариф»", "звёзды": "у групп «Пора пополнить» и «Вторая покупка» бота звёзд",
              "сервис": "у групп «Пора пополнить» и «Вторая покупка» бота звёзд (для игр и карт)",
              "gram": "у групп Gram-бота", "что": "у группы «Бросил оплату»", "баланс": "у группы «Уже приглашает»"}
 
@@ -286,6 +294,8 @@ ARMS[CART] = (("0.25", 0.25), ("2", 2), ("24", 24))
 CLASSIC[CART] = "2"
 ARM_TITLES[CART] = "через {} ч после брошенной оплаты"
 ARM_NAMES = {(CART, "0.25"): "через 15 мин после брошенной оплаты"}
+for _key, (_arms, _classic, _title) in gptgroups.ARMS.items():   # группы GPT-бота
+    ARMS[_key], CLASSIC[_key], ARM_TITLES[_key] = _arms, _classic, _title
 ARMS["ref_invite"] = (("1", 1), ("3", 3))     # дней после удачной покупки — пока человек доволен
 CLASSIC["ref_invite"] = "1"
 ARM_TITLES["ref_invite"] = "через {} дн. после покупки"
@@ -566,6 +576,8 @@ def button(group, label, premium=PREMIUM_EMOJI, bare=False, product=None):
     в сообщении один значок, и если анимированный эмодзи уже есть в тексте, на кнопке его не ставим.
     У ботов Steam и Gram кнопка всегда без значка: значок товара — в заголовке."""
     bot = bot_of(group)
+    if bot == gptgroups.BOT:                       # разделов GPT-бота не знаем: ссылка на него (бот получит /start)
+        return {"text": label, "style": BUTTON_STYLE, "url": gptgroups.BOT_URL}
     if bot != "stars":
         return {"text": label, "style": BUTTON_STYLE, "callback_data": bot_callback(bot, label, product)}
     if group == CART and label.strip() != "Открыть Buddy":
@@ -689,9 +701,12 @@ def seed(db, groups, now):
     # У Steam-бота первый текст групп «пора пополнить» и «вторая покупка» — для «других карт».
     db.execute("UPDATE wb_variants SET product='other' WHERE source='base' AND product IS NULL AND grp IN (%s)"
                % ",".join("?" * len(STEAM_PRODUCT_GROUPS)), STEAM_PRODUCT_GROUPS)
+    for grp, product in gptgroups.BASE_PRODUCT.items():   # у групп GPT первый текст — для одного «товара»
+        db.execute("UPDATE wb_variants SET product=? WHERE source='base' AND product IS NULL AND grp=?", (product, grp))
     for (grp, product), (text, label) in PRODUCT_TEXTS.items():
         why = (("бросил оплату: " + CART_PRODUCTS[product]) if grp == CART
                else ("пригласить друзей: " + REF_PRODUCTS[product]) if grp == "ref_invite"
+               else (GPT_WHY[grp] + PRODUCT_LABELS[product]) if grp in GPT_WHY
                else "для тех, кто в последний раз брал " + PRODUCT_LABELS[product])
         for old in PRODUCT_EARLIER.get((grp, product), ()):
             db.execute("UPDATE wb_variants SET text=?, button=?, why=? WHERE grp=? AND product=? AND source='base' AND text=? "
@@ -779,12 +794,19 @@ def outcomes(db, now, days=LEARN_DAYS):
 _REF_IN = "(%s)" % ",".join("'%s'" % g for g in REF_GROUPS)
 # Успех выбора за неделю: у реферальных групп — сколько новых приглашённых (запустили бота по его ссылке),
 # у остальных — сколько покупок; рубли — только у покупок. Параметры: окно (дважды для успеха, раз для рублей).
+# У групп GPT-бота в покупки идут и оплаты GPT (gpt_pays — во времени бота звёзд, в рублях).
+_GPT = "w.reason LIKE 'gpt\\_%' ESCAPE '\\'"
+_GPT_PAYS = ("(SELECT COUNT(*) FROM gpt_pays g WHERE g.user_id=w.user_id AND g.ts>w.at AND g.ts<=datetime(w.at, '+%d days'))"
+             % WINDOW_DAYS)
+_GPT_RUB = ("(SELECT COALESCE(SUM(g.rub),0) FROM gpt_pays g WHERE g.user_id=w.user_id AND g.ts>w.at "
+            "AND g.ts<=datetime(w.at, '+%d days'))" % WINDOW_DAYS)
 SUCCESS_SQL = ("CASE WHEN w.reason IN " + _REF_IN + " THEN (SELECT COUNT(*) FROM ref_pairs rp JOIN users u "
                "ON u.user_id=rp.ref WHERE rp.owner=w.user_id AND u.reg>w.at AND u.reg<=datetime(w.at, ?)) "
                "ELSE (SELECT COUNT(*) FROM orders o WHERE o.user_id=w.user_id AND o.state=1 AND o.ts>w.at "
-               "AND o.ts<=datetime(w.at, ?)) END")
+               "AND o.ts<=datetime(w.at, ?)) + CASE WHEN " + _GPT + " THEN " + _GPT_PAYS + " ELSE 0 END END")
 RUB_SQL = ("CASE WHEN w.reason IN " + _REF_IN + " THEN 0 ELSE (SELECT COALESCE(SUM(o.rub),0) FROM orders o "
-           "WHERE o.user_id=w.user_id AND o.state=1 AND o.ts>w.at AND o.ts<=datetime(w.at, ?)) END")
+           "WHERE o.user_id=w.user_id AND o.state=1 AND o.ts>w.at AND o.ts<=datetime(w.at, ?)) "
+           "+ CASE WHEN " + _GPT + " THEN " + _GPT_RUB + " ELSE 0 END END")
 
 
 def hour_outcomes(db, now, days=LEARN_DAYS):

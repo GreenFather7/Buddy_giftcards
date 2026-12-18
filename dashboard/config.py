@@ -48,7 +48,7 @@ class Config:
         # Токены ботов — для рассылок возврата (необязательно): бот без токена не пишет своим покупателям.
         self.bot_token = env.get("STARS_BOT_TOKEN", "").strip()
         self.bot_tokens = {"stars": self.bot_token, "steam": env.get("STEAM_BOT_TOKEN", "").strip(),
-                           "gram": env.get("GRAM_BOT_TOKEN", "").strip()}
+                           "gram": env.get("GRAM_BOT_TOKEN", "").strip(), "gpt": env.get("GPT_BOT_TOKEN", "").strip()}
         self.host = env.get("DASH_HOST", "127.0.0.1").strip()
         self.port = _int("DASH_PORT", 8080)
         self.password = env.get("DASH_PASSWORD", "")

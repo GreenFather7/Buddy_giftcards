@@ -4,7 +4,8 @@
 страницу. Строки храним по (product, id): повтор обновляет прежнюю (например, отметку возврата).
 Вход помнит 90 дней — у нас история копится дольше; раз в час перечитываем всё (возвраты старых покупок).
 Сводки — по дням, база пользователей и подписки VPN — раз в 2 минуты (вход пересчитывает их так же).
-У GPT тогда же — лимиты (кто упёрся) и модели (gptstats).
+У GPT тогда же — лимиты (кто упёрся) и модели (gptstats); раз в 3 часа, своим потоком, — профиль каждого человека
+GPT для рассылок (gptpeople: все страницы раздела limits) и сколько людей подходит в каждую группу GPT.
 Ключ — только в заголовке Authorization и только на сервере; перенаправления не выполняем.
 Имена и ники покупателей храним для страницы, в журнал не пишем.
 """
@@ -196,6 +197,8 @@ class Live:
         self.db = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        from .gptpeople import SCHEMA as PEOPLE_SCHEMA     # люди GPT для рассылок (создаёт и Store — на всякий случай)
+        self.db.executescript(PEOPLE_SCHEMA)
         self.db.commit()
         self.client = client
         self.version = 0
@@ -206,6 +209,64 @@ class Live:
     def start(self):
         for product in PRODUCTS:
             threading.Thread(target=self._run, args=(product,), name="live-" + product, daemon=True).start()
+        threading.Thread(target=self._people_run, name="live-ai-people", daemon=True).start()
+
+    # ---- люди GPT для рассылок: долгое чтение всех страниц — своим потоком, чтобы не задерживать оплаты ----
+
+    PEOPLE_CHECK = 60          # как часто проверять, не пора ли перечитать
+    PEOPLE_RETRY = 15 * 60     # сбой входа — следующая попытка
+
+    def _people_run(self):
+        from . import gptpeople
+        while not self.stop_event.is_set():
+            wait = self.PEOPLE_CHECK
+            try:
+                if self._people_due(gptpeople.EVERY):
+                    self.people_tick()
+            except AuthError:
+                log.error("ai: люди GPT: ключ не принят, пауза на час")
+                wait = RETRY_AUTH
+            except Exception as exc:  # фоновый поток не должен умирать
+                log.warning("ai: люди GPT: %s", exc)
+                wait = self.PEOPLE_RETRY
+            self.stop_event.wait(wait)
+
+    def _people_due(self, every):
+        from . import gptpeople
+        with self._lock:
+            last = gptpeople.status(self.db)
+        try:
+            at = dt.datetime.strptime((last or {}).get("at") or "", FMT).replace(tzinfo=dt.timezone.utc)
+        except ValueError:
+            return True
+        return (self._bot_now() - at).total_seconds() >= every
+
+    def _bot_now(self):
+        """Сейчас по часам бота звёзд (как store.now), но как aware-datetime: сдвиг — из meta time_offset."""
+        from . import gptpeople
+        with self._lock:
+            shift = gptpeople.shift_of(self.db)
+        return dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=shift)
+
+    def people_tick(self):
+        """Перечитать всех людей GPT, обновить оплаты GPT для рассылок и пересчитать, кто куда подходит."""
+        from . import gptpeople, queries, winback
+        with self._lock:
+            shift = gptpeople.shift_of(self.db)
+        rows, total, free = gptpeople.fetch(self.client, dt.datetime.now(MOSCOW).date(), shift, stop=self.stop_event)
+        now = self._bot_now().strftime(FMT)
+        with self._lock:
+            try:
+                gptpeople.save(self.db, rows, now, total, free)
+                gptpeople.sync_pays(self.db, shift, queries.star_rub(self.db, now))
+                winback.gpt_ready(self.db, now)
+                self.db.commit()
+            except Exception:
+                self.db.rollback()
+                raise
+        log.info("ai: люди GPT: %d из %s", len(rows), total if total is not None else "?")
+        self.version += 1
+        return len(rows)
 
     def _run(self, product):
         revision, agg_at, full_at, backoff = None, 0.0, 0.0, 5

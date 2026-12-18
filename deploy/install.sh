@@ -291,7 +291,8 @@ cmd_bot_token() {
     stars) var=STARS_BOT_TOKEN; title="бота звёзд" ;;
     steam) var=STEAM_BOT_TOKEN; title="Steam-бота" ;;
     gram)  var=GRAM_BOT_TOKEN;  title="Gram-бота" ;;
-    *) fail "какой бот: stars, steam или gram (например: install.sh bot-token steam)" ;;
+    gpt)   var=GPT_BOT_TOKEN;   title="GPT-бота (ChatGPT Buddy)" ;;
+    *) fail "какой бот: stars, steam, gram или gpt (например: install.sh bot-token gpt)" ;;
   esac
   say "Токен $title (у @BotFather) — для рассылок возврата его покупателям. Вставьте его один раз и сразу нажмите Enter (на экране он не появится)."
   say "Рассылка сама не начнётся: её включают кнопкой во вкладке «Возвраты», а тексты — кнопкой «Одобрить»."

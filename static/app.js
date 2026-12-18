@@ -1218,6 +1218,35 @@
     return box;
   }
 
+  const GPT_TASKS = { chat: 'чат', image: 'картинки', video: 'видео', music: 'музыка', voice: 'голос' };
+  const GPT_PLANS = { plus: 'Plus', pro: 'Pro' };
+
+  /** Человек в GPT-боте (вход GPT): когда пришёл и заходил, во что упирался, сколько осталось бесплатного и токенов,
+   *  тариф и оплаты. Переписки вход не отдаёт. */
+  function personGpt(g) {
+    const fact = (name, value) => (value ? h('div', {}, h('dt', { text: name }), h('dd', { text: value })) : null);
+    const left = (n, out, word) => (n == null ? null : out ? word + ': кончились' : word + ': осталось ' + int(n));
+    const tasks = Object.entries(g.tasks || {}).filter(([, n]) => n > 0)
+      .map(([t, n]) => (GPT_TASKS[t] || t) + ' ' + int(n)).join(' · ');
+    const units = [['картинок', g.photo_units], ['видео', g.video_units], ['музыки', g.music_units]]
+      .filter(([, n]) => n > 0).map(([w, n]) => w + ' ' + int(n)).join(' · ');
+    const plan = g.plan ? (GPT_PLANS[g.plan] || g.plan) + (g.plan_until ? ' до ' + whenText(g.plan_until) : '')
+      + (g.plan_tokens != null ? ' · токенов по тарифу ' + int(g.plan_tokens) : '') : null;
+    return h('div', { class: 'card' }, h('h3', { text: 'GPT-бот' }), h('dl', { class: 'facts' },
+      fact('Пришёл', g.registered ? whenText(g.registered) : null),
+      fact('Последний заход', g.seen ? whenText(g.seen) : null),
+      fact('Бесплатное на неделе', [left(g.text_left, g.text_out, 'сообщения'), left(g.photo_left, g.photo_out, 'картинки')]
+        .filter(Boolean).join(' · ') || null),
+      fact('Бот отказывал', g.hit ? int(g.refusals) + ' ' + plural(g.refusals || 0, 'раз', 'раза', 'раз')
+        + (tasks ? ': ' + tasks : '') + (g.last_hit ? ' · последний ' + whenText(g.last_hit) : '') : 'ни разу'),
+      fact('Токены', g.balance != null ? int(g.balance) : null),
+      fact('Пакеты', units || null),
+      fact('Тариф', plan),
+      fact('Платил в GPT', g.payments ? int(g.payments) + ' ' + plural(g.payments, 'раз', 'раза', 'раз')
+        + (g.last_paid ? ' · последний ' + whenText(g.last_paid) : '') : 'нет'),
+      fact('Данные GPT от', g.updated ? whenText(g.updated) : null)));
+  }
+
   async function openUser(id, who) {
     hideTip();
     if ($('drawer').hidden) {
@@ -1246,8 +1275,9 @@
     if (u.winback && u.winback.length) body.push(personMessages(u.winback));   // что ему писала рассылка и купил ли после
     const act = u.activity;                                  // что делал в ботах: экраны оплаты и последние действия
     if (act && ((act.actions && act.actions.length) || (act.screens && act.screens.length))) body.push(personActivity(act));
+    if (u.gpt) body.push(personGpt(u.gpt));                // заходы, лимиты, токены и тариф в GPT-боте
     if (inProjects) body.push(personPlaces(u, pr), personProjectPays(u.projects.rows || []));
-    if (inProjects && !u.orders) {                          // в боте звёзд не покупал — его цифр не показываем
+    if ((inProjects || u.gpt) && !u.orders) {                          // в боте звёзд не покупал — его цифр не показываем
       body.push(h('p', { class: 'muted person-none', text: 'В боте звёзд (и в Gram и Steam) не покупал.' }));
       $('userBody').replaceChildren(...body);
       return;

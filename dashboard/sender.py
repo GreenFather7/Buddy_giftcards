@@ -1,8 +1,8 @@
-"""Отправка сообщений возврата от имени ботов звёзд, Steam и Gram (Telegram Bot API: только sendRichMessage
+"""Отправка сообщений возврата от имени ботов звёзд, Steam, Gram и GPT (Telegram Bot API: только sendRichMessage
 и getChat). Каждое сообщение уходит от того бота, чья группа (campaign.bot_of): где человек покупал.
 
-Бот пишет, только если на сервере задан его токен (STARS_BOT_TOKEN, STEAM_BOT_TOKEN, GRAM_BOT_TOKEN —
-`install.sh bot-token [stars|steam|gram]`) и рассылка включена во вкладке «Возвраты» (meta wb_send='on').
+Бот пишет, только если на сервере задан его токен (STARS_BOT_TOKEN, STEAM_BOT_TOKEN, GRAM_BOT_TOKEN, GPT_BOT_TOKEN —
+`install.sh bot-token [stars|steam|gram|gpt]`) и рассылка включена во вкладке «Возвраты» (meta wb_send='on').
 Токен — только в адресе запроса к api.telegram.org; в журнал, ответы страницы и ошибки он не попадает,
 перенаправления не выполняем. Дневной лимит и паузы после отказов — у каждого бота свои.
 
@@ -27,7 +27,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import campaign
+from . import campaign, gptgroups
 from .winback import CART_CAP, NEWBIE_CAP, REF_CAP, REST_DAYS, sending
 
 log = logging.getLogger("sender")
@@ -44,8 +44,9 @@ WAIT_MAX = 120                     # дольше по просьбе Telegram (
 RETRY_BAD = 600                    # Telegram отклонил само сообщение — пауза, чтобы не слать вслепую
 SEND = "sendRichMessage"
 # Проба: имя — настоящее, из профиля получателя; Premium — на 12 месяцев; подарок — медведь (№1 каталога бота).
-TEST_EXAMPLE = {"звёзды": "500\u00a0звёзд", "дата": "20 декабря", "месяцев": 12, "подарок": 1,   # подарок — медведь
-                "gram": "25 Gram", "сервис": "Steam", "что": "500\u00a0звёзд", "баланс": "12,50 USDT"}
+TEST_EXAMPLE = dict({"звёзды": "500\u00a0звёзд", "дата": "20 декабря", "месяцев": 12, "подарок": 1,   # подарок — медведь
+                     "gram": "25 Gram", "сервис": "Steam", "что": "500\u00a0звёзд", "баланс": "12,50 USDT"},
+                    **gptgroups.EXAMPLE)   # GPT: тариф, что брал, что осталось
 
 
 def example_for(variant):
@@ -261,16 +262,21 @@ class Sender:
         не стали писать по той же причине; иначе — считаем (skipped=0). Так сравнение с контролем остаётся честным."""
         self.db.execute(
             "UPDATE winback SET skipped=CASE WHEN EXISTS(SELECT 1 FROM orders o WHERE o.user_id=winback.user_id "
-            "AND o.state=1 AND o.ts>winback.at AND o.ts<=?) THEN 1 ELSE 0 END "
+            "AND o.state=1 AND o.ts>winback.at AND o.ts<=?) OR (reason LIKE 'gpt\\_%' ESCAPE '\\' AND EXISTS("
+            "SELECT 1 FROM gpt_pays g WHERE g.user_id=winback.user_id AND g.ts>winback.at AND g.ts<=?)) THEN 1 ELSE 0 END "
             "WHERE day=? AND control=1 AND skipped IS NULL AND CAST(COALESCE(hour, ?) AS INTEGER)<=?",
-            (now[:19], now[:10], campaign.HOUR_DEFAULT, int(now[11:13])))
+            (now[:19], now[:19], now[:10], campaign.HOUR_DEFAULT, int(now[11:13])))
         self.db.commit()
 
-    def _hold(self, uid, at, now):
+    def _hold(self, uid, at, now, reason=None):
         """Почему этому человеку сейчас писать нельзя (последняя проверка перед отправкой) или None:
-        уже купил после выбора — сам вернулся; уже писали ему на этой неделе от любого бота — защита от повторов."""
+        уже купил после выбора — сам вернулся (у групп GPT — и в самом GPT-боте); уже писали ему на этой неделе
+        от любого бота — защита от повторов."""
         if self.db.execute("SELECT 1 FROM orders WHERE user_id=? AND state=1 AND ts>? AND ts<=? LIMIT 1",
                            (uid, at, now[:19])).fetchone():
+            return "bought"
+        if campaign.bot_of(reason) == gptgroups.BOT and self.db.execute(
+                "SELECT 1 FROM gpt_pays WHERE user_id=? AND ts>? AND ts<=? LIMIT 1", (uid, at, now[:19])).fetchone():
             return "bought"
         week = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(_ts(now) - REST_DAYS * 86400))
         if self.db.execute("SELECT 1 FROM winback WHERE user_id=? AND sent IS NOT NULL AND sent>? LIMIT 1",
@@ -281,7 +287,7 @@ class Sender:
     def _send_rows(self, bot, client, rows, day, now, by_id, active, learned):
         sent = 0
         for uid, reason, vid, params_json, name, at in rows:
-            hold = self._hold(uid, at, now)
+            hold = self._hold(uid, at, now, reason)
             if hold == "bought":                  # купил до своего часа — не пишем и не считаем
                 self.db.execute("UPDATE winback SET skipped=1 WHERE day=? AND user_id=?", (day, uid))
                 self.db.commit()

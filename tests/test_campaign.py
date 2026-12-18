@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from dashboard import campaign, review, sender, winback  # noqa: E402
+from dashboard import gptgroups, campaign, review, sender, winback  # noqa: E402
 from dashboard.store import Store  # noqa: E402
 
 NOW = "2026-12-16 17:30:00"
@@ -179,7 +179,8 @@ class VariantsTest(Base):
         self.db.execute("UPDATE wb_variants SET button='Открыть магазин' WHERE grp='lapsing'")
         campaign.seed(self.db, winback.GROUPS, NOW)
         self.assertEqual(self.db.execute("SELECT button FROM wb_variants WHERE grp='lapsing'").fetchone()[0], "Открыть Buddy")
-        self.assertEqual({g["text"] for g in winback.GROUPS}, set(campaign._NOW.values()))
+        self.assertEqual({g["text"] for g in winback.GROUPS if g["bot"] != "gpt"}, set(campaign._NOW.values()))
+        self.assertEqual({g["text"] for g in winback.GROUPS if g["bot"] == "gpt"}, set(gptgroups.TEXTS.values()))
 
     def test_first_variants_are_group_texts_and_new_ones_wait_for_approval(self):
         active = campaign.variants(self.db)

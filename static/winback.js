@@ -11,7 +11,8 @@
   const share = (part, all) => (all > 0 ? Math.round(part / all * 100) + '%' : '—');
   // Что бот подставит каждому своё: подписи для плашек в тексте
   const SLOTS = { 'звёзды': 'сколько брал', 'дата': 'дата конца', 'имя': 'имя', gram: 'сколько Gram брал',
-    'сервис': 'что пополнял', 'что': 'что выбирал', 'баланс': 'баланс в USDT' };
+    'сервис': 'что пополнял', 'что': 'что выбирал', 'баланс': 'баланс в USDT', 'тариф': 'Plus или Pro',
+    'покупка': 'что брал последним', 'остаток': 'что осталось' };
 
   function plural(n, one, few, many) {
     const t = Math.abs(n) % 100, u = t % 10;
@@ -156,7 +157,8 @@
       bubble.append(sub);
     }
     const btn = el('span', 'wb-msg-btn', group.button);
-    btn.title = 'Кнопка как в меню бота: сразу открывает раздел';
+    btn.title = grp.startsWith('gpt_') ? 'Кнопка открывает GPT-бота (он получит /start и покажет своё меню)'
+      : 'Кнопка как в меню бота: сразу открывает раздел';
     bubble.append(btn);
     return bubble;
   }
@@ -194,6 +196,9 @@
       today.textContent = 'Первый выбор — в ' + pickHour + ':00';
     }
     head.append(today);
+    if (group.ready != null) {                    // GPT: сколько людей подходит сейчас — видно и до включения рассылки
+      head.append(el('p', 'wb-today', 'Сейчас подходят: ' + int(group.ready) + ' ' + plural(group.ready, 'человек', 'человека', 'человек')));
+    }
     // Варианты текста и сроки (умные рассылки, campaign.js); у старого сервера их нет — один текст группы.
     const lab = window.BuddyCampaign && window.BuddyCampaign.groupBlock(group.key, labData, message);
     card.append(head, el('p', 'wb-who', group.who), lab || message(group), groupResult(group, sending));
