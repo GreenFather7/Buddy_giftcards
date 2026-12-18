@@ -93,10 +93,24 @@
   const STEAM_HEAD = { appstore: '🍏', steam: '🎮', playstation: '🎮', roblox: '🎮' };
 
   function headIcon(grp, product) {
-    if (grp.startsWith('steam_')) return STEAM_HEAD[product] || '';
+    if (grp.startsWith('steam_') || product === 'games') return '';   // у игр и карт — логотип сервиса (serviceLogo)
     if (grp.startsWith('gram_')) return '💎';
-    if (product === 'games') return '';               // игры в боте звёзд — без звезды в заголовке
     return PRODUCT_HEAD[product] || HEAD_EMOJI[grp] || '';
+  }
+
+  /** Игры и карты (Steam-бот и раздел игр бота звёзд): в Telegram перед заголовком — анимированный значок сервиса
+   *  (campaign.SERVICE_HEAD), здесь — его логотип. У «других карт» и игр бота звёзд значок того, что человек
+   *  пополнял, поэтому в превью — общая карта. */
+  function serviceLogo(grp, product) {
+    const Logos = window.BuddyLogos;
+    if (!Logos || !(grp.startsWith('steam_') || product === 'games')) return null;
+    const name = STEAM_HEAD[product] ? product : 'other';
+    const tile = el('span', 'feed-ico wb-head-ico');
+    tile.setAttribute('data-logo', Logos.kind(name));
+    tile.title = name === 'other' ? 'В Telegram — значок того, что человек пополнял (Steam, App Store, Google Play…)'
+      : 'В Telegram — анимированный значок сервиса';
+    tile.append(Logos.svg(Logos.kind(name)));
+    return tile;
   }
 
   /** Одна строка сообщения: **так** — жирным, подстановки — плашками ({имя} — имя из профиля). */
@@ -132,6 +146,8 @@
       lines[0] = head + ' ' + lines[0];
     }
     lines.forEach((source, i) => bubble.append(line(source, i === 0 && lines.length > 1 ? 'wb-msg-head' : 'wb-msg-text')));
+    const logo = serviceLogo(grp, group.product);
+    if (logo && bubble.firstChild) bubble.firstChild.prepend(logo);
     const btn = el('span', 'wb-msg-btn', group.button);
     btn.title = 'Кнопка как в меню бота: сразу открывает раздел';
     bubble.append(btn);

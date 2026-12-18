@@ -61,6 +61,11 @@ STEAM_ACTIONS = {"appstore": "apple_store", "steam": "steam_topup", "playstation
 STEAM_MENU = "BACK"                         # главное меню Steam-бота
 STEAM_HEAD = {"appstore": ("5469975725761145726", "🍏"), "steam": ("5467644743930391162", "🎮"),
               "playstation": ("5469714750663340534", "🎮"), "roblox": ("5467509508295144652", "🎮")}
+# Фирменные анимированные значки всех сервисов Steam-бота (кнопки его меню, BR_CATEGORIES в constans.py) — перед
+# заголовком сообщений про игры и карты в обоих ботах: какой сервис человек пополнял, такой и значок.
+SERVICE_HEAD = dict(STEAM_HEAD, xbox=("5469892983216188824", "🎮"), nintendo=("5470149955404475720", "🎮"),
+                    gplay=("5469675133885000645", "🎮"), netflix=("5467808274810188442", "🎬"),
+                    spotify=("5467619489522692290", "🎧"))
 # Gram-бот продаёт только Gram: любая кнопка — раздел покупки (MENU_BUY_TOPUP, справочник /api/agent/gram/guide).
 GRAM_BUY = "MENU_BUY_TOPUP"
 GRAM_HEAD = ("5305367315980781885", "💎")   # значок Gram, который выбрал владелец
@@ -481,7 +486,14 @@ def button(group, label, premium=PREMIUM_EMOJI, bare=False, product=None):
 HEADING_SIZE = 2                          # заголовок-приветствие: 1 — самый крупный, 6 — самый мелкий
 
 
-def rich_message(text, group, label, months=None, product=None, gift=None):
+def service_icon(product, card):
+    """Значок сервиса перед заголовком: по товару варианта (App Store, Steam…), а у «других карт» и игр бота
+    звёзд — по тому, что человек пополнял (card: steam, appstore, gplay…)."""
+    key = product if product in SERVICE_HEAD else card
+    return _emoji(*SERVICE_HEAD[key]) if key in SERVICE_HEAD else None
+
+
+def rich_message(text, group, label, months=None, product=None, gift=None, card=None):
     """InputRichMessage: первая строка — заголовок («Привет, Аня!»), если строк больше одной; остальные —
     абзацы; в конце — кнопка раздела в самом сообщении. У группы со своим значком (HEAD_EMOJI) он стоит
     в начале заголовка, а такой же эмодзи из текста убирается (HEAD_ONLY). Анимированный эмодзи есть в тексте
@@ -489,8 +501,8 @@ def rich_message(text, group, label, months=None, product=None, gift=None):
     premium = premium_icon(months)
     table = dict(TEXT_EMOJI, **{"👑": premium})
     bot = bot_of(group)
-    if bot == "steam":                    # значок раздела Steam-бота: App Store, Steam, PlayStation, Roblox
-        head = _emoji(*STEAM_HEAD[product]) if product in STEAM_HEAD else None
+    if bot == "steam" or product == "games":   # значок сервиса: App Store, Steam, PlayStation, Roblox, Google Play…
+        head = service_icon(product, card)
     elif bot == "gram":
         head = _emoji(*GRAM_HEAD)
     else:

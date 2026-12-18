@@ -166,8 +166,8 @@ def _history(con, bot="stars"):
             amount[uid] = qty
         if product == "premium" and bot == "stars":
             premium[uid] = (when, qty or 0, self_ == 1)
-        if bot == "stars" and product in campaign.SERVICE_NAMES:
-            service[uid] = campaign.SERVICE_NAMES[product]
+        if bot == "steam" or product in campaign.SERVICE_NAMES:
+            service[uid] = product                        # что пополнял: steam, appstore, gplay… — значок и {сервис}
     return visits, last, amount, premium, kind, gift, service
 
 
@@ -287,8 +287,11 @@ def _params(bot, reason, qty, kind, gift, service=None):
             params["звёзды"] = _stars_text(qty)
         if kind == "gift" and gift:
             params["подарок"] = gift                      # какой подарок дарил — его значок перед заголовком
-        if kind == "games" and service:
-            params["сервис"] = service
+        if kind == "games" and service in campaign.SERVICE_NAMES:
+            params["сервис"] = campaign.SERVICE_NAMES[service]
+            params["карта"] = service                     # его значок — перед заголовком
+    if bot == "steam" and service:
+        params["карта"] = service
     if bot == "gram" and _gram_text(qty):
         params["gram"] = _gram_text(qty)
     if bot != "gram":

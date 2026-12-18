@@ -76,10 +76,10 @@ class PickTest(Base):
         self.buy(3, ago(25), product="topup", qty=25, bot="gram")
         self.buy(4, ago(200), product="gplay", bot="steam")                          # давно не покупал
         got = self.picked()
-        self.assertEqual(got[1], ("steam_second", {"товар": "appstore"}))
-        self.assertEqual(got[2], ("steam_rhythm", {"товар": "roblox"}))
+        self.assertEqual(got[1], ("steam_second", {"товар": "appstore", "карта": "appstore"}))
+        self.assertEqual(got[2], ("steam_rhythm", {"товар": "roblox", "карта": "roblox"}))
         self.assertEqual(got[3], ("gram_second", {"gram": "25 Gram"}))
-        self.assertEqual(got[4], ("steam_away", {"товар": "other"}))                 # Google Play — «другие карты»
+        self.assertEqual(got[4], ("steam_away", {"товар": "other", "карта": "gplay"}))   # Google Play — «другие карты»
 
     def test_one_person_one_message_in_the_warmest_group_that_can_be_sent(self):
         self.buy(1, ago(25))                                                         # в боте звёзд — вторая покупка
@@ -115,11 +115,12 @@ class PickTest(Base):
         got = self.picked()
         self.assertEqual(got[1], ("second", {"товар": "topup"}))                    # пишет бот звёзд, кнопка — в Gram-бот
         self.assertEqual(got[2][0], "gram_second")                                   # пишет Gram-бот
-        self.assertEqual(got[3], ("second", {"товар": "games", "сервис": "Roblox"}))
+        self.assertEqual(got[3], ("second", {"товар": "games", "сервис": "Roblox", "карта": "roblox"}))
         msg = campaign.rich_message("Привет!\nВ прошлый раз вы пополняли Roblox.", "second", "Открыть Buddy",
-                                    product="games")
+                                    product="games", card="roblox")
         self.assertEqual(button_of(msg)["callback_data"], "BACK")
-        self.assertNotIn("custom_emoji", json.dumps(msg["blocks"][0]))               # звезды над играми нет
+        self.assertEqual(msg["blocks"][0]["text"][0], campaign._emoji(*campaign.SERVICE_HEAD["roblox"]))   # значок Roblox, не звезда
+        self.assertEqual(button_of(msg)["text"], "Открыть Buddy")                     # один значок на сообщение
 
     def test_blocking_one_bot_does_not_silence_the_others(self):
         self.buy(1, ago(25))
@@ -164,9 +165,10 @@ class MessageTest(Base):
         menu = campaign.rich_message("Привет!\nКроме App Store, есть Steam.", "steam_second", "Открыть Buddy",
                                      product="appstore")
         self.assertEqual(button_of(menu)["callback_data"], "BACK")                    # «Открыть Buddy» — меню Steam-бота
-        other = campaign.rich_message("Привет!\nПовторим?", "steam_rhythm", "Открыть Buddy", product="other")
-        self.assertNotEqual(other["blocks"][0]["text"][0].get("type") if isinstance(other["blocks"][0]["text"][0], dict)
-                            else None, "custom_emoji")                                 # у «других карт» значка нет
+        other = campaign.rich_message("Привет!\nПовторим?", "steam_rhythm", "Открыть Buddy", product="other", card="gplay")
+        self.assertEqual(other["blocks"][0]["text"][0], campaign._emoji(*campaign.SERVICE_HEAD["gplay"]))   # что пополнял
+        unknown = campaign.rich_message("Привет!\nПовторим?", "steam_rhythm", "Открыть Buddy", product="other", card="x")
+        self.assertEqual(unknown["blocks"][0]["text"][0], "Привет!")                  # незнакомая карта — без значка
 
     def test_gram_bot_always_opens_gram_purchase(self):
         msg = campaign.rich_message("Привет!\nВ прошлый раз вы брали 25 Gram. Повторим?", "gram_rhythm", "Открыть Buddy")

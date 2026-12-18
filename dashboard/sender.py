@@ -113,7 +113,7 @@ def message(variant, params):
         return None
     params = params or {}
     return {"rich_message": campaign.rich_message(text, variant["grp"], variant["button"], params.get("месяцев"),
-                                                  variant.get("product"), params.get("подарок"))}
+                                                  variant.get("product"), params.get("подарок"), params.get("карта"))}
 
 
 def emoji_note(wanted, sent):
@@ -292,9 +292,11 @@ class Sender:
         client = self.clients.get(bot)
         if client is None:                    # пробу шлёт тот же бот, что и рассылку этой группы
             return "нет токена: %s пока не может писать (install.sh bot-token %s)" % (campaign.BOT_TITLES[bot], bot), None
+        # Значок сервиса в пробе: у «других карт» — Google Play, у игр бота звёзд — Steam (как в {сервис} примера).
+        example = dict(TEST_EXAMPLE, карта="gplay" if variant["product"] == "other" else "steam")
         try:
             name = self._name(client, int(chat_id))
-            msg = message(variant, dict(TEST_EXAMPLE, имя=name) if name else TEST_EXAMPLE)
+            msg = message(variant, dict(example, имя=name) if name else example)
             sent = client.call(SEND, dict(msg, chat_id=int(chat_id)))
         except TelegramError as exc:
             if exc.code == 401:
