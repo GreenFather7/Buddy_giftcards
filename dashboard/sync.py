@@ -193,7 +193,7 @@ class Syncer(threading.Thread):
             self._events_retry = time.time() + EVENTS_RETRY
             log.exception("действия людей: сбой загрузки")
             return
-        if n:
+        if n >= 1000:                     # обычный проход — несколько событий: журнал не засоряем
             log.info("действия людей: +%d", n)
 
     def _pick_winback(self):
