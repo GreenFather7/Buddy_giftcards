@@ -640,8 +640,10 @@ class ProductTest(Base):
         self.assertEqual(gift["blocks"][0]["text"][0]["custom_emoji_id"], "6032937473162614352")   # 🎁 перед заголовком
         self.assertEqual(gift["blocks"][-1]["buttons"][0], {"text": "Выбрать подарок", "style": "success",
                                                             "callback_data": "GIFTS"})
-        gram = campaign.button("second", "Пополнить Gram", product="topup")
-        self.assertEqual((gram["callback_data"], gram["text"][0]["custom_emoji_id"]), ("MENU_BUY_TOPUP", "5771755323572359189"))
+        gram = campaign.button("second", "Пополнить Gram", product="topup")   # раздел Gram в боте звёзд выключен —
+        self.assertEqual((gram.get("url"), gram["text"][0]["custom_emoji_id"]),  # кнопка открывает Gram-бот
+                         ("https://t.me/Gram_buddy_bot", "5771755323572359189"))
+        self.assertNotIn("callback_data", gram)
 
     def test_heading_shows_the_gift_he_gave_or_gram(self):
         bear = campaign.rich_message("Привет!\nПодарим ещё один?", "rhythm", "Выбрать подарок", product="gift", gift=1)
@@ -660,7 +662,7 @@ class ProductTest(Base):
 
     def test_gift_and_gram_texts_remind_of_everything_and_old_ones_are_upgraded(self):
         for (grp, product), (text, label) in campaign.PRODUCT_TEXTS.items():
-            if grp not in campaign.PRODUCT_GROUPS:                         # Steam-бот — отдельный тест
+            if grp not in campaign.PRODUCT_GROUPS or product not in ("gift", "topup"):   # остальное — отдельные тесты
                 continue
             self.assertIn("App Store и Steam", text)                       # не только подарки или Gram
             self.assertNotIn("Спасибо", text)

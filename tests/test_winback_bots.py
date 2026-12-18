@@ -82,12 +82,44 @@ class PickTest(Base):
         self.assertEqual(got[4], ("steam_away", {"товар": "other"}))                 # Google Play — «другие карты»
 
     def test_one_person_one_message_in_the_warmest_group_that_can_be_sent(self):
-        self.buy(1, ago(200))                                                        # в боте звёзд давно ушёл
+        self.buy(1, ago(25))                                                         # в боте звёзд — вторая покупка
         for d in (40, 30, 20):
             self.buy(1, ago(d), product="steam", bot="steam")                         # а в Steam-боте — пора пополнить
         self.assertEqual(self.picked()[1][0], "steam_rhythm")
         no_steam = self.picked(allow=lambda uid, reason, params: campaign.bot_of(reason) != "steam")
-        self.assertEqual(no_steam[1][0], "dormant")                                  # Steam-боту писать нечем — пишет бот звёзд
+        self.assertEqual(no_steam[1][0], "second")                                   # Steam-боту писать нечем — пишет бот звёзд
+
+    def test_long_gone_only_if_gone_from_every_bot(self):
+        self.buy(1, ago(200))                                                        # в боте звёзд давно не был
+        self.buy(1, ago(30), product="appstore", bot="steam")                        # а в Steam-боте брал месяц назад
+        self.buy(2, ago(200))
+        self.buy(2, ago(100), product="steam", bot="steam")
+        got = self.picked()
+        self.assertEqual(got[1][0], "steam_second")                                  # «давно вас не было» ему не пишем
+        self.assertEqual(got[2][0], "dormant")                                       # ушёл отовсюду — пробуем вернуть
+
+    def test_nobody_is_bothered_right_after_a_purchase_anywhere(self):
+        self.buy(1, ago(25))                                                         # бот звёзд: пора «вторую покупку»
+        self.buy(1, ago(1), product="topup", qty=10, bot="gram")                     # но вчера купил Gram
+        self.buy(2, ago(89), product="premium", qty=3)                               # Premium кончается — напоминаем
+        self.buy(2, ago(1), product="steam", bot="steam")
+        got = self.picked()
+        self.assertNotIn(1, got)
+        self.assertEqual(got[2][0], "premium")
+
+    def test_gram_and_games_from_the_stars_bot_go_where_he_buys_now(self):
+        self.buy(1, ago(25), product="topup", qty=10)                                # Gram брал в боте звёзд
+        self.buy(2, ago(25), product="topup", qty=10)
+        self.buy(2, ago(40), product="topup", qty=10, bot="gram")                    # а теперь покупает в Gram-боте
+        self.buy(3, ago(25), product="roblox")                                       # Roblox — в разделе игр бота звёзд
+        got = self.picked()
+        self.assertEqual(got[1], ("second", {"товар": "topup"}))                    # пишет бот звёзд, кнопка — в Gram-бот
+        self.assertEqual(got[2][0], "gram_second")                                   # пишет Gram-бот
+        self.assertEqual(got[3], ("second", {"товар": "games", "сервис": "Roblox"}))
+        msg = campaign.rich_message("Привет!\nВ прошлый раз вы пополняли Roblox.", "second", "Открыть Buddy",
+                                    product="games")
+        self.assertEqual(button_of(msg)["callback_data"], "BACK")
+        self.assertNotIn("custom_emoji", json.dumps(msg["blocks"][0]))               # звезды над играми нет
 
     def test_blocking_one_bot_does_not_silence_the_others(self):
         self.buy(1, ago(25))

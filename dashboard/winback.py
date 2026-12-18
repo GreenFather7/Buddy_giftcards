@@ -12,7 +12,10 @@
 Ботов Steam и Gram — по покупкам в них: steam_rhythm / gram_rhythm и steam_second / gram_second — как rhythm
 и second; steam_away / gram_away — не покупал 60 дней и больше (до 3 лет), пробуем раз в 30 или 60 дней.
 Пишет тот бот, где человек покупал. Если человек подходит сразу в нескольких ботах, берём одну, самую «тёплую»
-группу (TIER): одному человеку — одно сообщение в неделю на все боты.
+группу (TIER): одному человеку — одно сообщение в неделю на все боты. Покупки смотрим по всем ботам сразу
+(_elsewhere): купил где угодно за последние 3 дня — не пишем; «давно не покупали» — только если давно не покупал
+нигде; Gram и игры, взятые раньше в боте звёзд, — если человек уже покупает в Gram- или Steam-боте, пишет тот бот.
+Steam и карты бот звёзд продаёт и сам (товар games, {сервис}); раздел Gram в нём выключен — кнопка ведёт в Gram-бот.
 Пока рассылка включена и людей больше лимита, первыми идут «тёплые» группы, «давно ушли» — на остаток.
 Лимит в день — у каждого бота свой.
 Срок у каждого человека свой и подбирается по итогам (campaign.py).
@@ -141,8 +144,8 @@ def in_control(day, user_id):
 def _history(con, bot="stars"):
     """Покупки одного бота по людям: начала покупок (сутки — одна), последняя, сколько в последней (у бота звёзд —
     звёзд в последней покупке звёзд, у Gram-бота — Gram), свой Premium и что куплено последним (для текста:
-    campaign.last_product)."""
-    visits, last, amount, premium, kind, gift = defaultdict(list), {}, {}, {}, {}, {}
+    campaign.last_product), какой подарок дарил и что пополнял в разделе игр бота звёзд (Steam, App Store…)."""
+    visits, last, amount, premium, kind, gift, service = defaultdict(list), {}, {}, {}, {}, {}, {}
     rows = con.execute(
         "SELECT user_id, ts, product, qty, self FROM orders WHERE state=1 AND bot=? AND user_id>0 AND user_id<? "
         "AND user_id NOT IN (SELECT user_id FROM %s WHERE is_admin=1) ORDER BY ts" % USER_TABLES[bot],
@@ -163,7 +166,9 @@ def _history(con, bot="stars"):
             amount[uid] = qty
         if product == "premium" and bot == "stars":
             premium[uid] = (when, qty or 0, self_ == 1)
-    return visits, last, amount, premium, kind, gift
+        if bot == "stars" and product in campaign.SERVICE_NAMES:
+            service[uid] = campaign.SERVICE_NAMES[product]
+    return visits, last, amount, premium, kind, gift, service
 
 
 def _picks_so_far(con, today=None, sending_on=False):
@@ -273,19 +278,40 @@ def _gram_text(qty):
     return "{:,}".format(qty).replace(",", " ") + " Gram" if qty else None
 
 
-def _params(bot, reason, qty, kind, gift):
-    """Что подставить в текст и по чему выбрать вариант: товар последней покупки, звёзды или Gram, подарок."""
+def _params(bot, reason, qty, kind, gift, service=None):
+    """Что подставить в текст и по чему выбрать вариант: товар последней покупки, звёзды или Gram, подарок,
+    что пополнял в разделе игр бота звёзд."""
     params = {}
     if bot == "stars":
         if reason not in ("premium", "premium_gift") and _stars_text(qty):
             params["звёзды"] = _stars_text(qty)
         if kind == "gift" and gift:
             params["подарок"] = gift                      # какой подарок дарил — его значок перед заголовком
+        if kind == "games" and service:
+            params["сервис"] = service
     if bot == "gram" and _gram_text(qty):
         params["gram"] = _gram_text(qty)
     if bot != "gram":
         params["товар"] = kind                            # что брал последним: от этого текст и кнопка
     return params
+
+
+JUST_BOUGHT_DAYS = 3      # купил в любом боте за столько дней — ничего не пишем (кроме «Кончается Premium»)
+AWAY_GROUPS = ("lapsing", "dormant", "steam_away", "gram_away")
+OWN_BOT = {"topup": "gram", "games": "steam"}   # товары бота звёзд, у которых есть свой бот
+
+
+def _elsewhere(now, reason, last_any, bot, kind, uid, histories):
+    """Человек покупает и в других ботах — этому боту ему не писать: купил где угодно только что; «давно не покупали»,
+    а в другом боте покупал меньше LAPSING_FROM дней назад; в боте звёзд брал Gram или игры, а сам покупает
+    в Gram- или Steam-боте — ему пишет тот бот, где он покупает сейчас."""
+    days = (now - last_any).total_seconds() / 86400
+    if reason != "premium" and days < JUST_BOUGHT_DAYS:
+        return True
+    if reason in AWAY_GROUPS and days < LAPSING_FROM:
+        return True
+    own = OWN_BOT.get(kind) if bot == "stars" else None
+    return own is not None and uid in histories[own][0]
 
 
 def pick(con, now, arm_weights=None, sending_on=False, allow=None):
@@ -295,9 +321,14 @@ def pick(con, now, arm_weights=None, sending_on=False, allow=None):
     из тех, что разрешает allow(uid, группа, подстановки) (есть токен бота и одобренный текст)."""
     t = _dt(now)
     past, blocked = _picks_so_far(con, now[:10], sending_on)
+    histories = {bot: _history(con, bot) for bot in campaign.BOTS}
+    last_any = {}                                         # последняя покупка человека в любом из ботов
+    for visits, last, *_ in histories.values():
+        for uid, when in last.items():
+            last_any[uid] = max(when, last_any.get(uid, when))
     best = {}
     for bot in campaign.BOTS:
-        visits, last, amount, premium, kind, gift = _history(con, bot)
+        visits, last, amount, premium, kind, gift, service = histories[bot]
         for uid in visits:
             if (uid, bot) in blocked:
                 continue
@@ -309,8 +340,10 @@ def pick(con, now, arm_weights=None, sending_on=False, allow=None):
                 lambda group, uid=uid: campaign.arm_for(uid, group, arm_weights), bot)
             if reason is None or any(r == reason and at > since for r, at in mine):
                 continue
+            if _elsewhere(t, reason, last_any[uid], bot, kind[uid], uid, histories):
+                continue
             qty = premium[uid][1] if reason in ("premium", "premium_gift") else amount.get(uid)
-            params = dict(params, **_params(bot, reason, qty, kind[uid], gift.get(uid)))
+            params = dict(params, **_params(bot, reason, qty, kind[uid], gift.get(uid), service.get(uid)))
             if allow is not None and not allow(uid, reason, params):
                 continue
             if uid not in best or TIER[reason] < TIER[best[uid][1]]:

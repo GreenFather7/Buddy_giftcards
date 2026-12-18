@@ -139,7 +139,7 @@
 
   // Для кого вариант в группах «Пора пополнить» и «Вторая покупка»: что человек брал последним
   // (у бота звёзд — звёзды, подарки, Gram; у Steam-бота — App Store, Steam, PlayStation, Roblox, другие карты).
-  const FOR_STARS = { stars: 'для звёзд', gift: 'для подарков', topup: 'для Gram' };
+  const FOR_STARS = { stars: 'для звёзд', gift: 'для подарков', topup: 'для Gram', games: 'для игр и карт' };
   const FOR_STEAM = { appstore: 'для App Store', steam: 'для Steam', playstation: 'для PlayStation', roblox: 'для Roblox',
     other: 'для других карт' };
   const FOR = Object.assign({}, FOR_STARS, FOR_STEAM);
@@ -183,7 +183,7 @@
     text.rows = 4;
     text.maxLength = 700;
     text.placeholder = 'Первая строка — заголовок, например «Привет, {имя}!», ниже — текст. {имя} — имя из профиля, **так** — жирным'
-      + (groupKey === 'rhythm' || groupKey === 'second' ? ', {звёзды} — сколько брал в прошлый раз' : '')
+      + (groupKey === 'rhythm' || groupKey === 'second' ? ', {звёзды} — сколько брал в прошлый раз (для звёзд), {сервис} — что пополнял (для игр и карт)' : '')
       + (groupKey.startsWith('gram_') ? ', {gram} — сколько Gram брал в прошлый раз' : '')
       + (groupKey === 'premium' ? ', {дата} — когда кончается Premium' : '')
       + (groupKey.startsWith('steam_') || groupKey.startsWith('gram_') ? '. Значок раздела бот поставит перед заголовком сам'

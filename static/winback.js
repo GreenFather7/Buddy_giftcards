@@ -10,7 +10,8 @@
   const rub = (n) => NF.format(Math.round(n || 0)) + ' ₽';
   const share = (part, all) => (all > 0 ? Math.round(part / all * 100) + '%' : '—');
   // Что бот подставит каждому своё: подписи для плашек в тексте
-  const SLOTS = { 'звёзды': 'сколько брал', 'дата': 'дата конца', 'имя': 'имя', gram: 'сколько Gram брал' };
+  const SLOTS = { 'звёзды': 'сколько брал', 'дата': 'дата конца', 'имя': 'имя', gram: 'сколько Gram брал',
+    'сервис': 'что пополнял' };
 
   function plural(n, one, few, many) {
     const t = Math.abs(n) % 100, u = t % 10;
@@ -94,6 +95,7 @@
   function headIcon(grp, product) {
     if (grp.startsWith('steam_')) return STEAM_HEAD[product] || '';
     if (grp.startsWith('gram_')) return '💎';
+    if (product === 'games') return '';               // игры в боте звёзд — без звезды в заголовке
     return PRODUCT_HEAD[product] || HEAD_EMOJI[grp] || '';
   }
 

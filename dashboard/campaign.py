@@ -88,8 +88,15 @@ MENU_ICON = "5960672896060756972"         # кнопка «Главное мен
 # Что человек купил последним в боте звёзд — от этого у групп rhythm и second текст и кнопка: звёзды, подарки или
 # Gram (в боте — пополнение, раньше TON). Варианты с товаром уходят только тем, кто брал этот товар последним,
 # и сравниваются только между собой. Остальные группы и варианты без товара — для всех.
-PRODUCTS = {"stars": "звёзды", "gift": "подарки", "topup": "Gram"}
+PRODUCTS = {"stars": "звёзды", "gift": "подарки", "topup": "Gram", "games": "игры и карты"}
 PRODUCT_GROUPS = ("rhythm", "second")
+# В боте звёзд есть и свой раздел игр (Steam, App Store, PlayStation, Roblox и другие карты — заказы steam_orders):
+# такие покупки — товар «games», в тексте {сервис} — что именно пополнял.
+SERVICE_NAMES = {"steam": "Steam", "appstore": "App Store", "playstation": "PlayStation", "roblox": "Roblox",
+                 "xbox": "Xbox", "gplay": "Google Play", "nintendo": "Nintendo", "netflix": "Netflix", "spotify": "Spotify"}
+# Раздел Gram в боте звёзд выключен с 26.11.2026 — Gram продаёт отдельный Gram-бот: кнопка «Gram» в сообщении
+# бота звёзд открывает его (ссылкой; кнопка в меню бота звёзд вела бы в выключенный раздел).
+GRAM_BOT_URL = "https://t.me/Gram_buddy_bot"
 # В Steam-боте так же: App Store, Steam, PlayStation, Roblox; остальные карты (Google Play, Xbox…) — «другое».
 STEAM_PRODUCTS = {"appstore": "App Store", "steam": "Steam", "playstation": "PlayStation", "roblox": "Roblox",
                   "other": "другие карты"}
@@ -101,7 +108,8 @@ def products_for(group):
     """Товары, для которых у группы бывают свои тексты: {} — тексты группы для всех."""
     return PRODUCTS if group in PRODUCT_GROUPS else STEAM_PRODUCTS if group in STEAM_PRODUCT_GROUPS else {}
 PRODUCT_ACTIONS = {"gift": ("GIFTS", ("6032937473162614352", "🎁")),          # кнопка «Подарки» в меню бота
-                   "topup": ("MENU_BUY_TOPUP", ("5771755323572359189", "💎"))}  # кнопка пополнения Gram
+                   "topup": (GRAM_BOT_URL, ("5771755323572359189", "💎")),     # Gram — теперь отдельный бот (ссылка)
+                   "games": ("BACK", ("5960672896060756972", "⭐"))}           # игры — из главного меню бота
 # Значок перед заголовком: у Gram — тот, что выбрал владелец; у подарков — значок того подарка, что человек дарил
 # (каталог бота telegram_bot/models.py: номер подарка = qty его заказа).
 PRODUCT_HEAD = {"gift": ("6032937473162614352", "🎁"), "topup": ("5305367315980781885", "🎁")}
@@ -137,6 +145,11 @@ PRODUCT_TEXTS = {   # тем, кто брал подарки или Gram, — н
                           "подарки, гифт-карты, App Store и Steam.", "Пополнить Gram"),
     ("second", "topup"): ("Привет, {имя}!\nВ прошлый раз вы пополняли Gram. Кроме Gram, в Buddy есть звёзды, Premium, "
                           "подарки, гифт-карты, App Store и Steam.", "Открыть Buddy"),
+    # Игры и карты в боте звёзд: {сервис} — что пополнял (Steam, App Store, Roblox…), кнопка — главное меню бота.
+    ("rhythm", "games"): ("Привет, {имя}!\nВ прошлый раз вы пополняли {сервис}. Повторим? А ещё в Buddy есть звёзды, "
+                          "Premium, подарки и другие карты.", "Открыть Buddy"),
+    ("second", "games"): ("Привет, {имя}!\nВ прошлый раз вы пополняли {сервис}. Кроме игр и карт, в Buddy есть звёзды, "
+                          "Premium и подарки.", "Открыть Buddy"),
     # Steam-бот: «пора пополнить» — повторить то же; «вторая покупка» — что ещё можно пополнить в этом боте.
     ("steam_rhythm", "appstore"): ("Привет, {имя}!\nВ прошлый раз вы пополняли App Store. Повторим?", "Пополнить App Store"),
     ("steam_rhythm", "steam"): ("Привет, {имя}!\nВ прошлый раз вы пополняли Steam. Повторим?", "Пополнить Steam"),
@@ -166,6 +179,8 @@ def last_product(product, bot="stars"):
     в Steam-боте — App Store, Steam, PlayStation, Roblox или «другое»."""
     if bot == "steam":
         return product if product in STEAM_PRODUCTS else "other"
+    if product in SERVICE_NAMES:
+        return "games"
     return product if product in PRODUCTS or product == "premium" else "other"
 
 
@@ -179,10 +194,11 @@ HEAD_ONLY = {"rhythm": "⭐", "second": "⭐"}
 NAME_MAX = 24
 NAME_OK = re.compile(r"[^\W\d_]", re.U)  # в имени должна быть хоть одна буква
 NAME_SAFE = re.compile(r"[^\w\s'’-]", re.U)
-KNOWN = ("звёзды", "дата", "имя", "gram")
+KNOWN = ("звёзды", "дата", "имя", "gram", "сервис")
 OWN_PLACEHOLDER = {"дата": ("premium",), "звёзды": ("rhythm", "second"),   # чья подстановка: у других групп её нет
-                   "gram": ("gram_rhythm", "gram_second", "gram_away")}
+                   "сервис": ("rhythm", "second"), "gram": ("gram_rhythm", "gram_second", "gram_away")}
 OWN_WHERE = {"дата": "у группы «Кончается Premium»", "звёзды": "у групп «Пора пополнить» и «Вторая покупка» бота звёзд",
+             "сервис": "у групп «Пора пополнить» и «Вторая покупка» бота звёзд (для игр и карт)",
              "gram": "у групп Gram-бота"}
 
 # Сроки по группам: (метка, значение). premium — за сколько дней до конца Premium; premium_gift — дней после
@@ -447,8 +463,10 @@ def button(group, label, premium=PREMIUM_EMOJI, bare=False, product=None):
     if label.strip() == "Открыть Buddy":           # кнопка про все продукты — главное меню бота
         action, product = "shop", None
     callback = PRODUCT_ACTIONS[product][0] if product in PRODUCT_ACTIONS else BUTTONS[action]
+    # Раздел другого бота (Gram) — ссылкой на него; раздел этого бота — callback, как кнопка его меню.
+    target = {"url": callback} if callback.startswith("https://") else {"callback_data": callback}
     if bare:
-        return {"text": label, "style": BUTTON_STYLE, "callback_data": callback}
+        return dict({"text": label, "style": BUTTON_STYLE}, **target)
     if product in PRODUCT_ACTIONS:
         icon = _emoji(*PRODUCT_ACTIONS[product][1])
     elif action in ("premium", "premium_gift"):
@@ -457,7 +475,7 @@ def button(group, label, premium=PREMIUM_EMOJI, bare=False, product=None):
         icon = _emoji(TEXT_EMOJI["🔄"], "🔄") if label.lower().startswith("повтор") else _emoji(STAR_ICON, "⭐")
     else:
         icon = _emoji(MENU_ICON, "⭐")
-    return {"text": [icon, " " + label], "style": BUTTON_STYLE, "callback_data": callback}
+    return dict({"text": [icon, " " + label], "style": BUTTON_STYLE}, **target)
 
 
 HEADING_SIZE = 2                          # заголовок-приветствие: 1 — самый крупный, 6 — самый мелкий

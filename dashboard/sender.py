@@ -44,7 +44,7 @@ RETRY_BAD = 600                    # Telegram отклонил само сооб
 SEND = "sendRichMessage"
 # Проба: имя — настоящее, из профиля получателя; Premium — на 12 месяцев; подарок — медведь (№1 каталога бота).
 TEST_EXAMPLE = {"звёзды": "500\u00a0звёзд", "дата": "20 декабря", "месяцев": 12, "подарок": 1,   # подарок — медведь
-                "gram": "25 Gram"}
+                "gram": "25 Gram", "сервис": "Steam"}
 GONE = ("chat not found", "user is deactivated", "peer_id_invalid", "user not found", "bot was blocked")
 
 
