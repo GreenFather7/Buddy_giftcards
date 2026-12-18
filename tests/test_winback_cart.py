@@ -39,10 +39,10 @@ class CartTest(unittest.TestCase):
         self.db.close()
         self.dir.cleanup()
 
-    def screen(self, user, hours_ago, product="stars", stars=500, months=None, price="regular", paid=0):
+    def screen(self, user, hours_ago, product="stars", stars=500, months=None, price="regular", paid=0, reminded=1):
         self.db.execute("INSERT INTO pay_screens(id,user_id,ts,product,stars,months,gift_id,price_kind,paid,reminded,closed) "
-                        "VALUES(?,?,?,?,?,?,?,?,?,1,?)", (self.next_id, user, ago(hours_ago), product, stars, months, None,
-                                                         price, paid, ago(hours_ago - 0.5)))
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?)", (self.next_id, user, ago(hours_ago), product, stars, months, None,
+                                                         price, paid, reminded, ago(hours_ago - 0.5)))
         self.next_id += 1
         self.db.commit()
 
@@ -79,6 +79,21 @@ class CartTest(unittest.TestCase):
         self.assertEqual(winback.assign_carts(self.db, "2026-12-18 23:10:00"), 0)   # ночью не пишем
         self.assertEqual(winback.assign_carts(self.db, NOW), 1)
         self.assertEqual(winback.assign_carts(self.db, "2026-12-18 16:00:00"), 0)   # уже догоняли этот экран
+
+    def test_fifteen_minutes_instead_of_the_bots_own_reminder(self):
+        self.db.execute("UPDATE meta SET value=? WHERE key='wb_weights'", (json.dumps({"arms": {"cart": {"0.25": 1.0}}}),))
+        self.db.commit()
+        self.screen(1, 0.3, reminded=0)                                 # бот не напоминал — пишем через 15 минут
+        self.screen(2, 0.3, reminded=1)                                 # бот уже напомнил — ждём 2 часа, не дважды
+        self.screen(3, 0.1, reminded=0)                                 # 6 минут — ещё может платить
+        winback.assign_carts(self.db, NOW)
+        got = self.rows()
+        self.assertIn(1, got)
+        self.assertNotIn(2, got)
+        self.assertNotIn(3, got)
+        arm = self.db.execute("SELECT arm FROM winback WHERE user_id=1").fetchone()[0]
+        self.assertEqual(arm, "0.25")
+        self.assertEqual(campaign.ARM_NAMES[("cart", "0.25")], "через 15 мин после брошенной оплаты")
 
     def test_regular_price_message_offers_the_discount_channel_first(self):
         msg = campaign.rich_message("Привет!\nВы выбирали 500 звёзд, но не оплатили.", "cart", "Купить звёзды",

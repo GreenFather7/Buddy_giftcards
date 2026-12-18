@@ -252,9 +252,12 @@ for _bot in ("steam", "gram"):
         ARMS[_bot + "_" + _base] = ARMS[_like]
         CLASSIC[_bot + "_" + _base] = CLASSIC[_like]
         ARM_TITLES[_bot + "_" + _base] = ARM_TITLES[_like]
-ARMS[CART] = (("2", 2), ("24", 24))         # часов после брошенного экрана оплаты
+# Часов после брошенного экрана оплаты. 15 минут — вместо напоминания самого бота «Осталось N минут» (его
+# отключают): если бот этому экрану всё же напомнил, ранний срок не используем (не два напоминания подряд).
+ARMS[CART] = (("0.25", 0.25), ("2", 2), ("24", 24))
 CLASSIC[CART] = "2"
 ARM_TITLES[CART] = "через {} ч после брошенной оплаты"
+ARM_NAMES = {(CART, "0.25"): "через 15 мин после брошенной оплаты"}   # где «0,25 ч» читается хуже
 # Новички: через сколько дней после первого запуска бота написать (покупают почти только в первые сутки).
 for _key in FIRST_GROUPS:
     ARMS[_key] = (("1", 1), ("3", 3))
@@ -1078,7 +1081,7 @@ def lab(db, now, groups, sending_state, last_day):
                               blocked_pct=_rate(blocks.get(v["id"], (0, 0))[1], blocks.get(v["id"], (0, 0))[0]),
                               p_best=chance.get(str(v["id"])) if v["status"] == "active" else None)
                          for v in all_variants if v["grp"] == key],
-            "arms": [{"label": label, "title": ARM_TITLES[key].format(label.replace(".", ",")),
+            "arms": [{"label": label, "title": ARM_NAMES.get((key, label)) or ARM_TITLES[key].format(label.replace(".", ",")),
                       "share": ((learned.get("arms") or {}).get(key) or {}).get(label),
                       "sent": astats[label][0], "bought": astats[label][1], "rate": _rate(astats[label][1], astats[label][0]),
                       "control": astats[label][2], "control_rate": _rate(astats[label][3], astats[label][2]),

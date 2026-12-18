@@ -64,6 +64,7 @@ FIRST_MAX_DAYS = 10       # новичок — запустил бота не р
 NEWBIE_CAP = 600          # новичкам — свой лимит в день у каждого бота: им пишем сразу, а не в очереди за покупателями
 CART_CAP = 400            # «бросил оплату» — свой лимит в день: писать надо в течение часов, а не в очереди
 CART_MAX_HOURS = 48       # экран оплаты старше — уже не догоняем
+CART_MIN_HOURS = 0.25     # раньше 15 минут после экрана — не трогаем (человек ещё может платить)
 CART_HOURS = (10, 22)     # догоняем в течение дня: ночью не пишем, поздние — утром
 DORMANT_MAX = 3 * 365     # старше — уже не пробуем
 FEW = 30                  # меньше стольких в контроле — сравнение неточное
@@ -552,14 +553,14 @@ def assign_carts(db, now, bots=None):
     today = {uid for (uid,) in db.execute("SELECT user_id FROM winback WHERE day=?", (day,))}
     # Последний экран человека — брошенный (после него не было оплаченного экрана) и не старше CART_MAX_HOURS.
     screens = db.execute(
-        "SELECT p.user_id, p.ts, p.product, p.stars, p.months, p.gift_id, p.price_kind FROM pay_screens p "
-        "WHERE p.paid=0 AND p.ts>=? AND p.ts<=? AND p.user_id>0 AND p.user_id<? "
+        "SELECT p.user_id, p.ts, p.product, p.stars, p.months, p.gift_id, p.price_kind, p.reminded FROM pay_screens p "
+        "WHERE COALESCE(p.paid,0)=0 AND p.ts>=? AND p.ts<=? AND p.user_id>0 AND p.user_id<? "
         "AND p.ts=(SELECT MAX(q.ts) FROM pay_screens q WHERE q.user_id=p.user_id) "
         "AND NOT EXISTS(SELECT 1 FROM orders o WHERE o.user_id=p.user_id AND o.state=1 AND o.ts>p.ts) "
         "AND p.user_id NOT IN (SELECT user_id FROM users WHERE is_admin=1) ORDER BY p.ts DESC",
-        (_fmt(t - timedelta(hours=CART_MAX_HOURS)), _fmt(t - timedelta(hours=2)), GUEST_ID_BASE)).fetchall()
+        (_fmt(t - timedelta(hours=CART_MAX_HOURS)), _fmt(t - timedelta(hours=CART_MIN_HOURS)), GUEST_ID_BASE)).fetchall()
     rows, treated = [], done
-    for uid, ts, product, stars, months, gift_id, price_kind in screens:
+    for uid, ts, product, stars, months, gift_id, price_kind, reminded in screens:
         if treated >= CART_CAP:
             break
         if uid in today or (uid, "stars") in blocked:
@@ -569,6 +570,8 @@ def assign_carts(db, now, bots=None):
                 any(r == campaign.CART and at > _dt(ts) for r, at in mine):
             continue
         label, delay = campaign.arm_for(uid, campaign.CART, learned.get("arms"))
+        if delay < 1 and reminded:                       # бот уже напомнил сам — не второе напоминание подряд
+            label, delay = campaign.CLASSIC[campaign.CART], dict(campaign.ARMS[campaign.CART])[campaign.CLASSIC[campaign.CART]]
         age = (t - _dt(ts)).total_seconds() / 3600
         what = _cart_what(product, stars, months)
         if age < delay or not what:
