@@ -6,6 +6,7 @@ import sys
 
 from .client import ApiClient
 from .config import Config
+from .events import Events
 from .green import GreenClient
 from .live import Live, LiveClient
 from .paybot import PayBot, PayClient
@@ -30,6 +31,7 @@ def main():
     green = GreenClient(config.green_url, config.green_key) if config.green_key else None
     syncer = Syncer(store, ApiClient(config.api_url, config.api_key), config.poll_seconds, green=green,
                     people=People(config.db_path))
+    syncer.events = Events(store, syncer.client)   # действия людей в ботах: разделы, экраны оплаты, где остановился
     # Проекты smartAIbot и BuddyVPN: свои потоки, свой ключ; сбой входа не мешает оплатам ботов
     syncer.live = Live(config.db_path, LiveClient(config.live_url, config.live_key)) if config.live_key else None
     syncer.pay = PayBot(config.db_path, PayClient(config.pay_url, config.pay_key)) if config.pay_key else None

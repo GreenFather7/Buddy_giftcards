@@ -1192,6 +1192,32 @@
     return h('div', { class: 'card' }, h('h3', { text: 'Рассылки' }), ul);
   }
 
+  const PRICE_KIND = { sub: 'цена подписчика', regular: 'обычная цена (без подписки на канал)' };
+
+  /** Что человек делал в ботах: экраны оплаты (что выбирал, по какой цене, оплатил ли) и последние действия. */
+  function personActivity(a) {
+    const box = h('div', { class: 'card' }, h('h3', { text: 'Что делал в ботах' }));
+    if (a.screens && a.screens.length) {
+      const ul = h('ul', { class: 'person-wb' });
+      for (const s of a.screens) {
+        const result = s.paid === 1 ? 'оплатил' : s.paid === 0 ? 'не оплатил' : 'ещё решает';
+        ul.append(h('li', { class: s.paid === 1 ? 'won' : null },
+          h('span', { class: 'person-wb-what', text: 'Экран оплаты · ' + s.what + ' · ' + whenText(s.ts) }),
+          h('span', { class: 'person-wb-result', text: result + (PRICE_KIND[s.price] ? ' · ' + PRICE_KIND[s.price] : '') })));
+      }
+      box.append(ul);
+    }
+    if (a.actions && a.actions.length) {
+      const ul = h('ul', { class: 'person-acts' });
+      for (const x of a.actions) {
+        ul.append(h('li', {}, h('span', { class: 'person-act-when', text: whenText(x.ts) }),
+          h('span', { class: 'person-act-what', text: x.text }), h('span', { class: 'person-act-bot', text: x.bot })));
+      }
+      box.append(ul);
+    }
+    return box;
+  }
+
   async function openUser(id, who) {
     hideTip();
     if ($('drawer').hidden) {
@@ -1218,6 +1244,8 @@
     const inProjects = Object.keys(pr).length > 0;
     const body = [whoCard(known, id)];
     if (u.winback && u.winback.length) body.push(personMessages(u.winback));   // что ему писала рассылка и купил ли после
+    const act = u.activity;                                  // что делал в ботах: экраны оплаты и последние действия
+    if (act && ((act.actions && act.actions.length) || (act.screens && act.screens.length))) body.push(personActivity(act));
     if (inProjects) body.push(personPlaces(u, pr), personProjectPays(u.projects.rows || []));
     if (inProjects && !u.orders) {                          // в боте звёзд не покупал — его цифр не показываем
       body.push(h('p', { class: 'muted person-none', text: 'В боте звёзд (и в Gram и Steam) не покупал.' }));

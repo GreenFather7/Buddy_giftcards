@@ -1,0 +1,250 @@
+"""Действия людей в ботах: что человек делал — запускал бота, какие разделы открывал, что выбирал, где остановился.
+
+Источники (API ботов, тот же ключ): у бота звёзд и Gram-бота — журнал bot_events (запуск, кнопки, ввод, экран
+оплаты, отказы бота, мини-приложение), у Steam-бота — funnel_events (заход, раздел, регион, товар, счёт, ошибки).
+У бота звёзд ещё экраны оплаты pay_nudges: что выбрал (звёзды, Premium, подарок), по какой цене (подписчика или
+обычной), оплатил ли — для догоняющих сообщений.
+
+Храним KEEP_DAYS дней (боты хранят 120–180). Забираем в проходе синхронизации, не больше PAGES страниц за проход
+у каждого источника: первая загрузка растягивается на несколько минут и не задерживает оплаты.
+Время — в часах бота звёзд, как у оплат: у Gram-бота — со сдвигом его базы, у Steam-бота журнал в UTC.
+Тексты людей боты не отдают (detail — только имя кнопки, шаг, причина); админов не храним.
+"""
+import calendar
+import json
+import logging
+import time
+
+from .client import ApiError
+
+log = logging.getLogger("events")
+
+KEEP_DAYS = 180
+PAGES = 4
+PAGE = 20000
+LABELS_EVERY = 6 * 3600
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS events(
+  bot TEXT NOT NULL, id TEXT NOT NULL, user_id INTEGER, ts TEXT, kind TEXT, detail TEXT, product TEXT,
+  region TEXT, amount REAL, channel TEXT, PRIMARY KEY(bot, id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS events_user ON events(user_id, ts);
+CREATE INDEX IF NOT EXISTS events_ts ON events(ts);
+CREATE TABLE IF NOT EXISTS pay_screens(
+  id INTEGER PRIMARY KEY, user_id INTEGER, ts TEXT, product TEXT, stars INTEGER, months INTEGER, gift_id INTEGER,
+  price_kind TEXT, paid INTEGER, reminded INTEGER, closed TEXT);
+CREATE INDEX IF NOT EXISTS pay_screens_user ON pay_screens(user_id, ts);
+CREATE INDEX IF NOT EXISTS pay_screens_ts ON pay_screens(ts);
+"""
+# (бот, раздел API, таблица, колонка «что сделал»)
+SOURCES = (("stars", "", "bot_events", "event"), ("gram", "/gram", "bot_events", "event"),
+           ("steam", "/steam", "funnel_events", "step"))
+PAY_SCREENS_RECHECK_DAYS = 3   # экран закрывают и отмечают «оплачен» позже — свежие перечитываем
+
+
+def _fmt(epoch):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(epoch))
+
+
+def _epoch(ts):
+    return calendar.timegm(time.strptime(str(ts)[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S"))
+
+
+class Events:
+    def __init__(self, store, client):
+        self.store, self.client = store, client
+        self.store.db.executescript(SCHEMA)
+        self.store.db.commit()
+        self._labels_at = 0
+
+    # ---- чтение API ----
+
+    def _page(self, section, table, after, since):
+        params = {"limit": PAGE}
+        if after:
+            params["after"] = after
+        else:
+            params["from"] = since
+        while True:
+            try:
+                data = self.client.get(section + "/data/" + table, params, guard=not section)
+                break
+            except ApiError as exc:              # долгий запрос API обрывает ответом 503 — уменьшаем страницу
+                if exc.status == 503 and params["limit"] > 1000:
+                    params["limit"] //= 2
+                    continue
+                raise
+        return data.get("columns") or [], data.get("rows") or [], data.get("next_after")
+
+    def _when(self, bot, ts):
+        """Время события в часах бота звёзд: у Steam-бота журнал в UTC, у Gram-бота — сдвиг его базы."""
+        if not ts:
+            return None
+        if bot == "steam":
+            offset = int(round(float(getattr(self.store, "time_offset", 0) or 0) / 60.0)) * 60
+            return _fmt(_epoch(str(ts)) + offset)
+        if bot == "gram":
+            return self.store._ts(ts, "gram")
+        return str(ts)[:19]
+
+    def pull(self, now):
+        """Один проход: новые события каждого бота (не больше PAGES страниц) и свежие экраны оплаты.
+        Возвращает, сколько событий сохранили."""
+        db = self.store.db
+        since = _fmt(_epoch(now) - KEEP_DAYS * 86400)
+        saved = 0
+        admins = {uid for (uid,) in db.execute("SELECT user_id FROM steam_users WHERE is_admin=1")}
+        for bot, section, table, kind_col in SOURCES:
+            key = "ev_after_" + bot
+            after = self.store.get_meta(key, "") or None
+            for _ in range(PAGES):
+                cols, rows, nxt = self._page(section, table, after, since)
+                saved += self._save(bot, cols, rows, kind_col, admins if bot == "steam" else ())
+                if nxt is not None:
+                    after = str(nxt)
+                elif rows:
+                    i = cols.index("id")
+                    after = str(rows[-1][i])
+                self.store.set_meta(key, after or "")
+                db.commit()
+                if nxt is None:
+                    break
+        self._pay_screens(now)
+        self._labels(now)
+        return saved
+
+    def _save(self, bot, cols, rows, kind_col, admins):
+        if not rows:
+            return 0
+        i = {c: n for n, c in enumerate(cols)}
+        get = lambda r, c: r[i[c]] if c in i and i[c] < len(r) else None   # noqa: E731
+        out = []
+        for r in rows:
+            uid = get(r, "user_id")
+            if not isinstance(uid, int) or isinstance(uid, bool) or uid in admins:
+                continue
+            detail = get(r, "detail") if bot != "steam" else (get(r, "source") or get(r, "at"))
+            amount = get(r, "amount")
+            out.append((bot, str(get(r, "id")), uid, self._when(bot, get(r, "ts")), get(r, kind_col),
+                        None if detail is None else str(detail)[:64], get(r, "product"), get(r, "region"),
+                        amount if isinstance(amount, (int, float)) and not isinstance(amount, bool) else None,
+                        get(r, "channel")))
+        self.store.db.executemany(
+            "INSERT OR IGNORE INTO events(bot,id,user_id,ts,kind,detail,product,region,amount,channel) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)", out)
+        return len(out)
+
+    def _pay_screens(self, now):
+        """Экраны оплаты бота звёзд: первый раз — за KEEP_DAYS, потом — последние дни заново (отметки ставятся позже)."""
+        db = self.store.db
+        first = self.store.get_meta("ev_pay_loaded") != "1"
+        days = KEEP_DAYS if first else PAY_SCREENS_RECHECK_DAYS
+        after, since = None, _fmt(_epoch(now) - days * 86400)
+        for _ in range(PAGES * 3):
+            cols, rows, nxt = self._page("", "pay_nudges", after, since)
+            i = {c: n for n, c in enumerate(cols)}
+            get = lambda r, c: r[i[c]] if c in i and i[c] < len(r) else None   # noqa: E731
+            db.executemany(
+                "INSERT OR REPLACE INTO pay_screens(id,user_id,ts,product,stars,months,gift_id,price_kind,paid,reminded,"
+                "closed) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                [(get(r, "id"), get(r, "user_id"), str(get(r, "created_at") or "")[:19], get(r, "product_type"),
+                  get(r, "amount_in_stars"), get(r, "premium_months"), get(r, "gift_id"), get(r, "price_kind"),
+                  1 if get(r, "paid_by_close") else (0 if get(r, "closed_at") else None),
+                  1 if get(r, "reminder_sent") else 0, get(r, "closed_at")) for r in rows if get(r, "id") is not None])
+            db.commit()
+            if nxt is None:
+                break
+            after = nxt
+        if first:
+            self.store.set_meta("ev_pay_loaded", "1")
+            db.commit()
+
+    def _labels(self, now):
+        """Подписи кнопок, шагов и разделов из /schema бота звёзд — чтобы в карточке было «Premium», а не код кнопки."""
+        if time.time() - self._labels_at < LABELS_EVERY:
+            return
+        labels = (self.client.get("/schema", guard=True) or {}).get("labels") or {}
+        if labels:
+            self.store.set_meta("ev_labels", json.dumps(labels, ensure_ascii=False))
+            self.store.db.commit()
+        self._labels_at = time.time()
+
+    def cleanup(self, now):
+        cut = _fmt(_epoch(now) - KEEP_DAYS * 86400)
+        self.store.db.execute("DELETE FROM events WHERE ts < ?", (cut,))
+        self.store.db.execute("DELETE FROM pay_screens WHERE ts < ?", (cut,))
+        self.store.db.commit()
+
+
+# ---- для страницы ----
+
+BOT_NAMES = {"stars": "бот звёзд", "steam": "Steam-бот", "gram": "Gram-бот"}
+STEAM_STEPS = {"visit": "зашёл", "new": "впервые запустил бота", "start": "запустил бота", "section": "открыл раздел",
+               "region": "выбрал регион", "item": "выбрал товар", "invoice": "создал счёт", "login_ok": "ввёл логин Steam",
+               "login_bad": "ошибся в логине Steam", "amount_bad": "ввёл неверную сумму", "region_empty": "пустой регион",
+               "stock_sub": "подписался на поступление", "out_of_stock": "нет в наличии", "invoice_error": "ошибка счёта",
+               "back": "нажал «Назад»", "af_phone": "попросили номер", "af_phone_ok": "подтвердил номер",
+               "af_phone_back": "отказался от номера"}
+PRODUCT_NAMES = {"stars": "звёзды", "premium": "Premium", "gift": "подарок", "topup": "Gram", "steam": "Steam",
+                 "playstation": "PlayStation", "appstore": "App Store", "roblox": "Roblox", "xbox": "Xbox",
+                 "gplay": "Google Play", "nintendo": "Nintendo", "netflix": "Netflix", "spotify": "Spotify",
+                 "gta": "GTA VI", "sales": "скидки", "wallet": "кошелёк"}
+
+
+def labels(con):
+    row = con.execute("SELECT value FROM meta WHERE key='ev_labels'").fetchone()
+    try:
+        return json.loads(row[0]) if row else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def describe(row, lab):
+    """Что сделал человек — словами: «нажал «Premium»», «Steam: выбрал товар, Турция, 1 500 ₽»."""
+    bot, kind, detail, product, region, amount = row
+    pname = PRODUCT_NAMES.get(product or "", product or "")
+    if bot == "steam":
+        text = STEAM_STEPS.get(kind, kind or "")
+        extra = [p for p in (pname, region, ("%s ₽" % "{:,.0f}".format(amount).replace(",", " ")) if amount else None) if p]
+        return text + (": " + ", ".join(extra) if extra else "")
+    sub = lab.get(kind) if isinstance(lab.get(kind), dict) else {}
+    if kind == "start":
+        return (lab.get("start") or {}).get(detail or "", "запустил бота")
+    if kind == "click":
+        return "нажал " + sub.get(detail or "", "кнопку")
+    if kind == "pay_shown":
+        return "открыл экран оплаты" + (": " + str(detail) if detail else "")
+    if kind == "notice":
+        return "бот отказал: " + sub.get(detail or "", detail or "")
+    if kind == "input":
+        return sub.get(detail or "", "ввёл текст")
+    if kind == "app":
+        return "мини-приложение: " + sub.get(detail or "", detail or "")
+    if kind in (lab.get("game_steps") or {}):
+        return "игры: " + lab["game_steps"][kind] + (": " + pname if pname else "")
+    if kind == "bonus":
+        return (lab.get("bonus") or {}).get(detail or "", "бонус")
+    return (kind or "") + (" " + str(detail) if detail else "")
+
+
+def person(con, user_id, limit=40):
+    """Последние действия человека во всех ботах (сначала новые) и его экраны оплаты в боте звёзд."""
+    lab = labels(con)
+    acts = [{"ts": ts, "bot": BOT_NAMES.get(bot, bot), "text": describe((bot, kind, detail, product, region, amount), lab)}
+            for bot, kind, detail, product, region, amount, ts in con.execute(
+                "SELECT bot, kind, detail, product, region, amount, ts FROM events WHERE user_id=? "
+                "ORDER BY ts DESC LIMIT ?", (int(user_id), limit))]
+    screens = [{"ts": ts, "what": _screen_text(product, stars, months), "price": price_kind,
+                "paid": paid} for ts, product, stars, months, price_kind, paid in con.execute(
+                    "SELECT ts, product, stars, months, price_kind, paid FROM pay_screens WHERE user_id=? "
+                    "ORDER BY ts DESC LIMIT 20", (int(user_id),))]
+    return {"actions": acts, "screens": screens}
+
+
+def _screen_text(product, stars, months):
+    if product == "stars" and stars:
+        return "{:,}".format(stars).replace(",", " ") + " звёзд"
+    if product == "premium" and months:
+        return "Premium на %s мес." % months
+    if product == "gift":
+        return "подарок"
+    return PRODUCT_NAMES.get(product or "", product or "")

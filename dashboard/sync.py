@@ -24,6 +24,7 @@ log = logging.getLogger("sync")
 
 PAGE = 20000
 WINBACK_RETRY = 3600   # сбой выбора возвратов — следующая попытка через час
+EVENTS_RETRY = 600     # сбой загрузки действий людей — повтор через 10 минут
 # (название, глубина окна в часах, как часто перечитывать, секунд)
 WINDOWS = (
     ("fast", 3, 0),
@@ -70,6 +71,9 @@ class Syncer(threading.Thread):
         self.people = people            # ники и имена покупателей, которых показывает страница
         self._green_next = 0.0
         self._winback_retry = 0.0       # после сбоя выбора возвратов — когда пробовать снова
+        self.events = None              # действия людей в ботах (events.Events); None — не собираем
+        self._events_retry = 0.0
+        self._events_day = None
         self.poll_seconds = poll_seconds
         self.stop_event = threading.Event()
         self.status = {
@@ -112,6 +116,7 @@ class Syncer(threading.Thread):
                 self._other_bots()
                 self._refresh_people()
                 self._pick_winback()
+                self._pull_events()
             else:
                 self._backfill()
             self.status["last_ok"] = time.time()
@@ -170,6 +175,26 @@ class Syncer(threading.Thread):
             raise
         except Exception:  # фоновый поток не должен умирать из-за имён
             log.exception("ники и имена: сбой")
+
+    def _pull_events(self):
+        """Действия людей в ботах (events.py) — порциями; сбой не мешает оплатам: повтор через EVENTS_RETRY."""
+        if self.events is None or time.time() < self._events_retry:
+            return
+        now = self.store.now()
+        try:
+            n = self.events.pull(now)
+            if self._events_day != now[:10]:
+                self.events.cleanup(now)
+                self._events_day = now[:10]
+        except AuthError:
+            raise
+        except Exception:  # фоновый поток не должен умирать из-за журнала действий
+            self.store.db.rollback()
+            self._events_retry = time.time() + EVENTS_RETRY
+            log.exception("действия людей: сбой загрузки")
+            return
+        if n:
+            log.info("действия людей: +%d", n)
 
     def _pick_winback(self):
         """Раз в день выбирает, кому из покупателей пора напомнить о себе. Сбой не мешает оплатам."""
