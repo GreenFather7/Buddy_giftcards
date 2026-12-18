@@ -1238,7 +1238,7 @@
       fact('Бесплатное на неделе', [left(g.text_left, g.text_out, 'сообщения'), left(g.photo_left, g.photo_out, 'картинки')]
         .filter(Boolean).join(' · ') || null),
       fact('Бот отказывал', g.hit ? int(g.refusals) + ' ' + plural(g.refusals || 0, 'раз', 'раза', 'раз')
-        + (tasks ? ': ' + tasks : '') + (g.last_hit ? ' · последний ' + whenText(g.last_hit) : '') : 'ни разу'),
+        + (tasks ? ': ' + tasks : '') + (g.last_hit ? ' · последний ' + whenText(g.last_hit) : '') : g.hit === 0 ? 'ни разу' : null),
       fact('Токены', g.balance != null ? int(g.balance) : null),
       fact('Пакеты', units || null),
       fact('Тариф', plan),

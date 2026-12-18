@@ -149,13 +149,15 @@ class PeopleTest(Base):
 
 class PickTest(Base):
     def test_limit_is_about_what_the_bot_refused(self):
-        self.person(1, hit=1, image=3, video=1, last_hit=ago(1, 2))                # картинки на этой неделе
-        self.person(2, hit=1, image=1, video=2, last_hit=ago(1, 2))                # видео — чаще
-        self.person(3, hit=1, chat=5, last_hit=ago(6))                             # чат прошлой недели: бесплатное уже есть
+        self.person(1, hit=1, image=3, video=1, last_hit=ago(1, 2), photo_out=1)   # картинка этой недели кончилась
+        self.person(2, hit=1, image=1, video=2, last_hit=ago(1, 2), photo_out=1)   # видео — чаще
+        self.person(3, hit=1, chat=5, last_hit=ago(6), text_out=1)                 # чат прошлой недели: бесплатное уже есть
         self.person(4, hit=1, chat=5, music=1, last_hit=ago(6))                    # …но музыка — за токены
-        self.person(5, hit=1, image=2, last_hit=ago(1, 2))
+        self.person(5, hit=1, image=2, last_hit=ago(1, 2), photo_out=1)
         self.gpt_pay(5, ago(1))                                                     # купил после отказа
-        self.person(6, hit=1, image=2, last_hit=ago(0, 5))                          # ещё рано
+        self.person(6, hit=1, image=2, last_hit=ago(0, 5), photo_out=1)             # ещё рано
+        self.person(7, hit=1, chat=20, video=1, last_hit=ago(1, 2), text_out=0)    # старые отказы в чате, вчера — видео
+        self.person(8, hit=1, chat=20, video=1, last_hit=ago(1, 2), text_out=1)    # сообщения кончились сейчас
         got = self.picked()
         self.assertEqual(got[1], ("gpt_limit", {"товар": "image", "имя": "Аня"}))
         self.assertEqual(got[2][1]["товар"], "video")
@@ -163,6 +165,13 @@ class PickTest(Base):
         self.assertEqual(got[4][1]["товар"], "music")
         self.assertNotIn(5, got)
         self.assertNotIn(6, got)
+        self.assertEqual(got[7][1]["товар"], "video")
+        self.assertEqual(got[8][1]["товар"], "chat")
+
+    def test_admins_of_our_bots_get_nothing(self):
+        self.person(1, hit=1, video=2, last_hit=ago(1, 2))
+        self.db.execute("INSERT INTO users(user_id, is_admin) VALUES(1, 1)")
+        self.assertNotIn(1, self.picked())
 
     def test_plan_reminder_and_silence_while_plan_lasts(self):
         self.person(1, plan="plus", plan_until=ago(-2), hit=1, image=2, last_hit=ago(1, 2))
@@ -203,18 +212,18 @@ class PickTest(Base):
         self.assertNotIn(6, got)
 
     def test_common_rules_across_bots(self):
-        self.person(1, hit=1, image=2, last_hit=ago(1, 2))
+        self.person(1, hit=1, image=2, last_hit=ago(1, 2), photo_out=1)
         self.buy(1, ago(1))                                                          # только что купил звёзды
-        self.person(2, hit=1, image=2, last_hit=ago(1, 2))
+        self.person(2, hit=1, image=2, last_hit=ago(1, 2), photo_out=1)
         self.db.execute("INSERT INTO winback(day,user_id,reason,control,at,sent,ok) VALUES(?,?,?,?,?,?,?)",
                         (ago(3)[:10], 2, "rhythm", 0, ago(3), ago(3), 1))           # писали 3 дня назад
-        self.person(3, hit=1, image=2, last_hit=ago(1, 2))
+        self.person(3, hit=1, image=2, last_hit=ago(1, 2), photo_out=1)
         self.db.execute("INSERT INTO winback(day,user_id,reason,control,at,sent,ok) VALUES(?,?,?,?,?,?,?)",
                         (ago(30)[:10], 3, "gpt_quiet", 0, ago(30), ago(30), 0))     # заблокировал GPT-бот
         self.person(4, registered=ago(2), seen=ago(1))
         self.db.execute("INSERT INTO winback(day,user_id,reason,control,at,sent,ok) VALUES(?,?,?,?,?,?,?)",
                         (ago(20)[:10], 4, "gpt_first", 0, ago(20), ago(20), 1))     # новичку — один раз
-        self.person(5, hit=1, image=2, last_hit=ago(1, 2))                          # и покупатель бота звёзд
+        self.person(5, hit=1, image=2, last_hit=ago(1, 2), photo_out=1)                          # и покупатель бота звёзд
         for d in (40, 30, 20):
             self.buy(5, ago(d))
         self.person(6, registered=ago(2), seen=ago(1))
@@ -240,6 +249,17 @@ class FlowTest(Base):
         self.assertEqual({r[1] for r in rows if r[0] == "gpt_plan"}, {None})
         for key, text in gptgroups.TEXTS.items():
             self.assertIsNone(campaign.check_variant(key, text, gptgroups.BUTTON), key)
+
+    def test_old_texts_are_upgraded_until_sent(self):
+        old_away = gptgroups.EARLIER[gptgroups.TEXTS["gpt_away"]][0]
+        old_plain = gptgroups.PRODUCT_EARLIER[("gpt_quiet", "plain")][0]
+        self.db.execute("UPDATE wb_variants SET text=? WHERE grp='gpt_away'", (old_away,))
+        self.db.execute("UPDATE wb_variants SET text=? WHERE grp='gpt_quiet' AND product='plain'", (old_plain,))
+        campaign.seed(self.db, winback.GROUPS, NOW)
+        self.assertEqual(self.db.execute("SELECT text FROM wb_variants WHERE grp='gpt_away'").fetchone()[0],
+                         gptgroups.TEXTS["gpt_away"])
+        self.assertEqual(self.db.execute("SELECT text FROM wb_variants WHERE grp='gpt_quiet' AND product='plain'").fetchone()[0],
+                         gptgroups.PRODUCT_TEXTS[("gpt_quiet", "plain")])
 
     def test_assign_only_when_gpt_bot_has_a_token(self):
         self.person(1, hit=1, video=2, last_hit=ago(2, 2), seen=ago(2, 1))       # оба срока (1 и 2 дня) уже прошли
@@ -291,13 +311,22 @@ class FlowTest(Base):
         self.assertEqual(winback.person_messages(self.db, 1)[0]["bought"], 1)
 
     def test_ready_counts_show_in_the_tab(self):
-        self.person(1, hit=1, image=2, last_hit=ago(1, 2))
+        self.person(1, hit=1, image=2, last_hit=ago(1, 2), photo_out=1)
         self.person(2, registered=ago(2), seen=ago(2))
         out = winback.gpt_ready(self.db, NOW)
         self.assertEqual(out["groups"], {"gpt_limit": 1, "gpt_first": 1})
         rep = {g["key"]: g for g in winback.report(self.db, NOW)["groups"]}
         self.assertEqual((rep["gpt_limit"]["ready"], rep["gpt_quiet"]["ready"]), (1, 0))
         self.assertNotIn("ready", rep["rhythm"])
+
+    def test_new_gpt_payment_reaches_mailing_checks_at_once(self):
+        from dashboard import live
+        self.db.commit()
+        lv = live.Live(self.store.db_path, None)
+        lv.save_payments("ai", [{"id": "x1", "paid_at": "2026-12-16T10:00:00Z", "day": "2026-12-16", "refunded": False,
+                                 "title": "10 ток.", "amount": "19", "currency": "RUB", "telegram_id": "42"}])
+        self.assertEqual(self.db.execute("SELECT user_id, ts, rub FROM gpt_pays").fetchall(), [(42, "2026-12-16 10:00:00", 19)])
+        lv.db.close()
 
     def test_live_people_tick_saves_profiles_pays_and_ready(self):
         from dashboard import live

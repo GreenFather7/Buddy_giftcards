@@ -243,10 +243,12 @@ class Live:
 
     def _bot_now(self):
         """Сейчас по часам бота звёзд (как store.now), но как aware-datetime: сдвиг — из meta time_offset."""
-        from . import gptpeople
         with self._lock:
-            shift = gptpeople.shift_of(self.db)
-        return dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=shift)
+            return self._bot_now_locked()
+
+    def _bot_now_locked(self):
+        from . import gptpeople
+        return dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=gptpeople.shift_of(self.db))
 
     def people_tick(self):
         """Перечитать всех людей GPT, обновить оплаты GPT для рассылок и пересчитать, кто куда подходит."""
@@ -259,11 +261,16 @@ class Live:
             try:
                 gptpeople.save(self.db, rows, now, total, free)
                 gptpeople.sync_pays(self.db, shift, queries.star_rub(self.db, now))
-                winback.gpt_ready(self.db, now)
                 self.db.commit()
             except Exception:
                 self.db.rollback()
                 raise
+            try:                                  # «сейчас подходят» — отдельно: его сбой не отменяет профили
+                winback.gpt_ready(self.db, now)
+                self.db.commit()
+            except Exception as exc:
+                self.db.rollback()
+                log.warning("ai: сколько подходит в группы GPT: %s", exc)
         log.info("ai: люди GPT: %d из %s", len(rows), total if total is not None else "?")
         self.version += 1
         return len(rows)
@@ -330,8 +337,23 @@ class Live:
             self.db.commit()
             changed = self.db.total_changes - before
         if changed:
+            if product == "ai":
+                self._gpt_pays()                  # рассылки GPT должны сразу видеть покупку («уже купил — не пишем»)
             self.version += 1
         return changed
+
+    def _gpt_pays(self):
+        """Оплаты GPT для рассылок (gpt_pays) — заново из сохранённых оплат: дёшево, без чтения входа.
+        Сбой не мешает оплатам (например, база ещё без таблиц статистики)."""
+        from . import gptpeople, queries
+        with self._lock:
+            try:
+                now = self._bot_now_locked().strftime(FMT)
+                gptpeople.sync_pays(self.db, gptpeople.shift_of(self.db), queries.star_rub(self.db, now))
+                self.db.commit()
+            except sqlite3.Error as exc:
+                self.db.rollback()
+                log.warning("ai: оплаты GPT для рассылок: %s", exc)
 
     def save_aggregates(self, product, daily, overview, subscriptions=None):
         with self._lock:

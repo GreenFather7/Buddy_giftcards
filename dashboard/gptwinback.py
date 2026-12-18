@@ -4,14 +4,15 @@
 и оплатам GPT (gpt_pays). Человек попадает в одну группу, по старшинству:
   gpt_plan    — тариф Plus или Pro кончается через 1–3 дня; пока тариф действует, другого не пишем;
   gpt_limit   — бот отказал (кончилось бесплатное или нет токенов) 1–2 дня назад, не позже LIMIT_MAX_DAYS, и человек
-                после этого ничего не купил: текст — про задачу, в которой отказывали чаще всего (у чата и картинок
-                бесплатное обновляется по понедельникам: отказ прошлой недели — уже не повод);
+                после этого ничего не купил: текст — про задачу, в которой отказывали чаще всего; чат и картинки —
+                только если их бесплатное кончилось сейчас (обновляется по понедельникам, старые отказы — не повод);
   есть токены или пакеты, а не заходит 7 или 14 дней (до 2 месяцев) — gpt_balance; пока заходит — не трогаем;
   покупатель без остатка — как у ботов Steam и Gram: gpt_rhythm, gpt_second, gpt_away (по оплатам GPT);
   gpt_quiet   — не платил, пользовался ботом (упирался в лимит или заходил дольше суток) и пропал на 7 или 14 дней;
   gpt_first   — запустил бота 1 или 3 дня назад и ничего в нём не купил (свой текст тем, кто зашёл и ничего не спросил).
 Общие правила — как у остальных ботов (winback.pick): одному человеку одно сообщение в неделю на все боты, купил
-где угодно за последние 3 дня — не пишем (кроме тарифа), заблокировал GPT-бот — GPT-бот ему больше не пишет.
+где угодно за последние 3 дня — не пишем (кроме тарифа), заблокировал GPT-бот — GPT-бот ему больше не пишет;
+админам ботов (отметка is_admin в ботах звёзд, Steam и Gram) не пишем.
 """
 import statistics
 from collections import defaultdict
@@ -39,7 +40,10 @@ PLANS = {"plus": "Plus", "pro": "Pro"}
 MONTHS_GEN = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
               "ноября", "декабря")
 PEOPLE_COLS = ("user_id", "name", "registered", "seen", "hit", "chat", "image", "video", "music", "voice", "last_hit",
-               "balance", "plan", "plan_until", "photo_units", "video_units", "music_units", "payer")
+               "balance", "plan", "plan_until", "photo_units", "video_units", "music_units", "payer", "text_out",
+               "photo_out")
+OUT_FLAG = {"chat": "text_out", "image": "photo_out"}   # кончилось ли бесплатное этой недели прямо сейчас
+ADMIN_TABLES = ("users", "steam_users", "gram_users")
 
 
 def _dt(ts):
@@ -97,11 +101,13 @@ def left_text(balance, photo, video, music):
 
 
 def main_task(person, t):
-    """В чём бот отказывал чаще всего (при равенстве — платные задачи первыми); у чата и картинок — только если
-    последний отказ был на этой неделе (иначе бесплатное уже обновилось). None — не в чем."""
+    """В чём бот отказывал чаще всего (при равенстве — платные задачи первыми). Чат и картинки — только если их
+    бесплатное кончилось сейчас (отметка входа) и последний отказ был на этой неделе: счётчики отказов — за всё время,
+    а бесплатное обновляется по понедельникам, так что старые отказы в чате не перебьют вчерашний отказ в видео.
+    None — не в чем."""
     this_week = person["last_hit"] is not None and person["last_hit"] >= week_start(t)
     counts = {task: person[task] or 0 for task in gptgroups.TASK_ORDER
-              if this_week or task not in gptgroups.WEEKLY_TASKS}
+              if task not in gptgroups.WEEKLY_TASKS or (this_week and person.get(OUT_FLAG[task]))}
     best = max(counts.values(), default=0)
     return next((task for task in gptgroups.TASK_ORDER if counts.get(task) == best), None) if best > 0 else None
 
@@ -127,6 +133,17 @@ def _pays(con):
             visits[uid].append(when)
         last[uid], title[uid] = when, what
     return visits, last, title
+
+
+def admins(con):
+    """Админы ботов звёзд, Steam и Gram: им рассылки не пишем (как и в группах этих ботов)."""
+    out = set()
+    for table in ADMIN_TABLES:
+        try:
+            out |= {uid for (uid,) in con.execute("SELECT user_id FROM %s WHERE is_admin=1" % table)}
+        except Exception:     # таблицы бота нет — у него и админов нет
+            continue
+    return out
 
 
 def _orders_last(con):
@@ -247,9 +264,10 @@ def picks(con, t, past, blocked, arm_weights=None, last_any=None):
     people = _people(con)
     visits, last, title = _pays(con)
     last_any = _orders_last(con) if last_any is None else last_any
+    skip = admins(con)
     out = []
     for uid in set(people) | set(visits):
-        if (uid, gptgroups.BOT) in blocked:
+        if (uid, gptgroups.BOT) in blocked or uid in skip:
             continue
         mine = past.get(uid, ())
         if any((t.date() - at.date()).days < REST_DAYS for _, at in mine):

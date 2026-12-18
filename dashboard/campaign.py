@@ -234,6 +234,7 @@ PRODUCT_EARLIER = {
     ("ref_invite", "opened"): ("Привет, {имя}!\nВы смотрели реферальную программу. За каждого друга вы получаете 40% "
                                "прибыли с его покупок и шанс выиграть медведя.",),   # в игре — ещё и NFT-подарки
 }
+PRODUCT_EARLIER.update(gptgroups.PRODUCT_EARLIER)
 
 
 def last_product(product, bot="stars"):
@@ -455,6 +456,7 @@ _EARLIER = {
         "{имя}, спасибо, что выбрали Buddy!\nКогда понадобятся звёзды, купить их можно за минуту.",
     ),
 }
+_EARLIER.update(gptgroups.EARLIER)
 PLAIN_BEFORE = {old: new for new, olds in _EARLIER.items() for old in olds}
 # Надписи кнопок прошлых версий → нынешние (у первых текстов, пока они никому не уходили).
 BUTTON_BEFORE = {"Открыть магазин": "Открыть Buddy"}
