@@ -616,7 +616,8 @@ class ProductTest(Base):
         self.assertIn(("second", "topup", "pending"), rows)
         self.assertEqual({p for g, p, s in rows if s == "active"}, {"stars"})
         campaign.seed(self.db, winback.GROUPS, NOW)                         # повтор не плодит копий
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM wb_variants WHERE product='gift'").fetchone()[0], 2)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM wb_variants WHERE product='gift' "
+                                         "AND grp IN ('rhythm','second')").fetchone()[0], 2)
 
     def test_last_purchase_decides_which_texts_fit(self):
         self.buy(1, ago(25), product="gift", qty=1)                         # одна покупка — подарок: «вторая покупка»

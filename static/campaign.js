@@ -142,11 +142,14 @@
   const FOR_STARS = { stars: 'для звёзд', gift: 'для подарков', topup: 'для Gram', games: 'для игр и карт' };
   const FOR_STEAM = { appstore: 'для App Store', steam: 'для Steam', playstation: 'для PlayStation', roblox: 'для Roblox',
     other: 'для других карт' };
-  const FOR = Object.assign({}, FOR_STARS, FOR_STEAM);
+  const FOR_CART = { stars_regular: 'для обычной цены звёзд', stars: 'для цены подписчика', premium: 'для Premium',
+    gift: 'для подарков' };
+  const FOR = Object.assign({}, FOR_STARS, FOR_STEAM, { stars_regular: FOR_CART.stars_regular, premium: FOR_CART.premium });
 
   function forOptions(groupKey) {
     if (groupKey === 'rhythm' || groupKey === 'second') return FOR_STARS;
     if (groupKey === 'steam_rhythm' || groupKey === 'steam_second') return FOR_STEAM;
+    if (groupKey === 'cart') return FOR_CART;
     return null;
   }
 
@@ -185,6 +188,7 @@
     text.placeholder = 'Первая строка — заголовок, например «Привет, {имя}!», ниже — текст. {имя} — имя из профиля, **так** — жирным'
       + (groupKey === 'rhythm' || groupKey === 'second' ? ', {звёзды} — сколько брал в прошлый раз (для звёзд), {сервис} — что пополнял (для игр и карт)' : '')
       + (groupKey.startsWith('gram_') ? ', {gram} — сколько Gram брал в прошлый раз' : '')
+      + (groupKey === 'cart' ? ', {что} — что выбирал: «500 звёзд», «Premium на 3 месяца»' : '')
       + (groupKey === 'premium' ? ', {дата} — когда кончается Premium' : '')
       + (groupKey.startsWith('steam_') || groupKey.startsWith('gram_') ? '. Значок раздела бот поставит перед заголовком сам'
         : '. ⭐ 👑 🎁 🔄 придут анимированными эмодзи бота' + (groupKey === 'premium' ? ' (👑 — значок срока Premium человека)' : ''));

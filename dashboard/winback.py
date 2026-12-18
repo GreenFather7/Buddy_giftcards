@@ -62,6 +62,9 @@ GIVE_UP = 90              # с 90 дней — «давно ушли» (dormant)
 USER_TABLES = {"stars": "users", "steam": "steam_users", "gram": "gram_users"}   # где у бота отмечены админы
 FIRST_MAX_DAYS = 10       # новичок — запустил бота не раньше стольких дней назад (дальше почти не покупают)
 NEWBIE_CAP = 600          # новичкам — свой лимит в день у каждого бота: им пишем сразу, а не в очереди за покупателями
+CART_CAP = 400            # «бросил оплату» — свой лимит в день: писать надо в течение часов, а не в очереди
+CART_MAX_HOURS = 48       # экран оплаты старше — уже не догоняем
+CART_HOURS = (10, 22)     # догоняем в течение дня: ночью не пишем, поздние — утром
 DORMANT_MAX = 3 * 365     # старше — уже не пробуем
 FEW = 30                  # меньше стольких в контроле — сравнение неточное
 
@@ -129,6 +132,11 @@ GROUPS = (
      "who": "Не покупал в Gram-боте 2 месяца и больше: пробуем вернуть раз в месяц-два",
      "text": campaign._NOW["gram_away"],
      "button": "Купить Gram", "new": True},
+    {"key": "cart", "bot": "stars", "tier": 0, "title": "Бросил оплату",
+     "who": "Открыл экран оплаты в боте звёзд и не оплатил: через 2 или 24 часа — про то, что выбирал; видел обычную "
+            "цену — что с подпиской на канал дешевле",
+     "text": campaign._NOW["cart"],
+     "button": "Купить звёзды", "new": True},
     {"key": "first", "bot": "stars", "tier": 6, "title": "Новички: первая покупка",
      "who": "Запустил бота звёзд и ничего не купил ни в одном из ботов: один раз, через 1–3 дня после запуска",
      "text": campaign._NOW["first"],
@@ -510,6 +518,76 @@ def assign(db, now, bots=None):
                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", rows)
     db.execute("INSERT INTO meta(key,value) VALUES('winback_day',?) "
                "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (day,))
+    db.commit()
+    return len(rows)
+
+
+def _cart_what(product, stars, months):
+    """Что выбирал — для {что}: «500 звёзд», «Premium на 3 месяца», «подарок»."""
+    if product == "stars" and stars:
+        return _stars_text(stars)
+    if product == "premium" and months:
+        return "Premium на год" if months == 12 else "Premium на %d %s" % (months, "месяца" if months in (3, 4) else "месяцев")
+    return "подарок" if product == "gift" else None
+
+
+def assign_carts(db, now, bots=None):
+    """В течение дня (CART_HOURS): кто бросил оплату в боте звёзд — через свой срок (2 или 24 часа после экрана)
+    один раз на экран, если с тех пор ничего не купил ни в одном из ботов. Пишем сразу (час — сейчас), контроль — 15%,
+    лимит — свой (CART_CAP). Возвращает, сколько записал."""
+    h = int(now[11:13])
+    if (bots is not None and "stars" not in bots) or not CART_HOURS[0] <= h < CART_HOURS[1]:
+        return 0
+    on, _ = sending(db)
+    if not on or not db.execute("SELECT 1 FROM sqlite_master WHERE name='pay_screens'").fetchone():
+        return 0
+    t, day = _dt(now), now[:10]
+    done = db.execute("SELECT COUNT(*) FROM winback WHERE day=? AND reason=? AND control=0",
+                      (day, campaign.CART)).fetchone()[0]
+    if done >= CART_CAP:
+        return 0
+    learned = campaign.weights(db) or {}
+    active = campaign.variants(db)
+    past, blocked = _picks_so_far(db, day, True)
+    today = {uid for (uid,) in db.execute("SELECT user_id FROM winback WHERE day=?", (day,))}
+    # Последний экран человека — брошенный (после него не было оплаченного экрана) и не старше CART_MAX_HOURS.
+    screens = db.execute(
+        "SELECT p.user_id, p.ts, p.product, p.stars, p.months, p.gift_id, p.price_kind FROM pay_screens p "
+        "WHERE p.paid=0 AND p.ts>=? AND p.ts<=? AND p.user_id>0 AND p.user_id<? "
+        "AND p.ts=(SELECT MAX(q.ts) FROM pay_screens q WHERE q.user_id=p.user_id) "
+        "AND NOT EXISTS(SELECT 1 FROM orders o WHERE o.user_id=p.user_id AND o.state=1 AND o.ts>p.ts) "
+        "AND p.user_id NOT IN (SELECT user_id FROM users WHERE is_admin=1) ORDER BY p.ts DESC",
+        (_fmt(t - timedelta(hours=CART_MAX_HOURS)), _fmt(t - timedelta(hours=2)), GUEST_ID_BASE)).fetchall()
+    rows, treated = [], done
+    for uid, ts, product, stars, months, gift_id, price_kind in screens:
+        if treated >= CART_CAP:
+            break
+        if uid in today or (uid, "stars") in blocked:
+            continue
+        mine = past.get(uid, ())
+        if any((t.date() - at.date()).days < REST_DAYS for _, at in mine) or \
+                any(r == campaign.CART and at > _dt(ts) for r, at in mine):
+            continue
+        label, delay = campaign.arm_for(uid, campaign.CART, learned.get("arms"))
+        age = (t - _dt(ts)).total_seconds() / 3600
+        what = _cart_what(product, stars, months)
+        if age < delay or not what:
+            continue
+        kind = "stars_regular" if product == "stars" and price_kind == "regular" else product
+        params = {"что": what, "товар": kind}
+        if product == "gift" and gift_id:
+            params["подарок"] = gift_id
+        control = int(in_control(day, uid))
+        variant = None if control else campaign.variant_for(uid, day, campaign.CART, params, active,
+                                                            learned.get("variants"))
+        if not control and variant is None:
+            continue
+        treated += 0 if control else 1
+        today.add(uid)
+        rows.append((day, uid, campaign.CART, control, now, stars or months, label, variant,
+                     json.dumps(params, ensure_ascii=False), int(age - delay < 2), str(h), None))
+    db.executemany("INSERT OR IGNORE INTO winback(day,user_id,reason,control,at,qty,arm,variant,params,fresh,hour,hour_arm) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", rows)
     db.commit()
     return len(rows)
 

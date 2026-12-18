@@ -202,7 +202,9 @@ class Syncer(threading.Thread):
             return
         try:
             sender = getattr(self, "sender", None)    # выбираем только для ботов, у которых есть токен
-            n = winback.assign(self.store.db, self.store.now(), getattr(sender, "bots", ("stars",)) if sender else ("stars",))
+            bots = getattr(sender, "bots", ("stars",)) if sender else ("stars",)
+            n = winback.assign(self.store.db, self.store.now(), bots)
+            n += winback.assign_carts(self.store.db, self.store.now(), bots)   # бросил оплату — в течение дня
         except Exception:  # фоновый поток не должен умирать из-за возвратов
             self.store.db.rollback()
             self._winback_retry = time.time() + WINBACK_RETRY   # не перечитываем все оплаты каждые 30 секунд

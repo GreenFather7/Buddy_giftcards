@@ -11,7 +11,7 @@
   const share = (part, all) => (all > 0 ? Math.round(part / all * 100) + '%' : '—');
   // Что бот подставит каждому своё: подписи для плашек в тексте
   const SLOTS = { 'звёзды': 'сколько брал', 'дата': 'дата конца', 'имя': 'имя', gram: 'сколько Gram брал',
-    'сервис': 'что пополнял' };
+    'сервис': 'что пополнял', 'что': 'что выбирал' };
 
   function plural(n, one, few, many) {
     const t = Math.abs(n) % 100, u = t % 10;
@@ -87,7 +87,7 @@
     return box;
   }
 
-  const HEAD_EMOJI = { premium: '⭐', premium_gift: '⭐', rhythm: '⭐', second: '⭐', first: '⭐' };   // как campaign.HEAD_EMOJI
+  const HEAD_EMOJI = { premium: '⭐', premium_gift: '⭐', rhythm: '⭐', second: '⭐', first: '⭐', cart: '⭐' };   // как campaign.HEAD_EMOJI
   const PRODUCT_HEAD = { gift: '🎁', topup: '💰' };   // у подарков в Telegram — значок того подарка, что человек дарил
   // Steam-бот — значок раздела товара (campaign.STEAM_HEAD), Gram-бот — значок Gram (campaign.GRAM_HEAD).
   const STEAM_HEAD = { appstore: '🍏', steam: '🎮', playstation: '🎮', roblox: '🎮' };
@@ -148,6 +148,11 @@
     lines.forEach((source, i) => bubble.append(line(source, i === 0 && lines.length > 1 ? 'wb-msg-head' : 'wb-msg-text')));
     const logo = serviceLogo(grp, group.product);
     if (logo && bubble.firstChild) bubble.firstChild.prepend(logo);
+    if (grp === 'cart' && group.product === 'stars_regular') {   // сначала — подписка на канал скидки
+      const sub = el('span', 'wb-msg-btn', 'Подписаться на канал');
+      sub.title = 'Ссылка на канал «Звёзды • Buddy»: подписчикам звёзды дешевле';
+      bubble.append(sub);
+    }
     const btn = el('span', 'wb-msg-btn', group.button);
     btn.title = 'Кнопка как в меню бота: сразу открывает раздел';
     bubble.append(btn);

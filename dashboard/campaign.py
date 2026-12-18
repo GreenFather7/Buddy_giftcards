@@ -42,6 +42,15 @@ ACTIONS = {"premium": "premium", "premium_gift": "premium_gift", "rhythm": "star
            "lapsing": "shop", "dormant": "shop", "first": "stars"}
 # Новички: запустили бота и ничего не купили ни в одном из ботов — один раз, через 1 или 3 дня после запуска.
 FIRST_GROUPS = ("first", "steam_first", "gram_first")
+# Бросил оплату: открыл экран оплаты в боте звёзд и не оплатил (pay_screens) — через 2 или 24 часа, ровно про то,
+# что выбирал. Видел обычную цену (не подписан на канал) — «с подпиской дешевле» и кнопка подписки на канал скидки.
+CART = "cart"
+CART_PRODUCTS = {"stars_regular": "звёзды по обычной цене", "stars": "звёзды по цене подписчика",
+                 "premium": "Premium", "gift": "подарки"}
+CART_ACTIONS = {"stars_regular": "MENU_BUY_SELF", "stars": "MENU_BUY_SELF", "premium": "MENU_BUY_PREMIUM",
+                "gift": "GIFTS"}
+CHANNEL_URL = "https://t.me/stars_buddy"    # канал «Звёзды • Buddy»: подписчикам звёзды дешевле (цена подписчика)
+CHANNEL_BUTTON = "Подписаться на канал"
 BUTTONS = {"premium": "MENU_BUY_PREMIUM",   # выбор срока Premium
            "premium_gift": "PREMIUM_GIFT",  # «Подарить» в разделе Premium: бот спросит ник друга, потом срок
            "stars": "MENU_BUY_SELF",        # сколько звёзд купить (с подсказкой прошлого заказа)
@@ -115,6 +124,8 @@ PRODUCT_LABELS = dict(PRODUCTS, **STEAM_PRODUCTS)
 
 def products_for(group):
     """Товары, для которых у группы бывают свои тексты: {} — тексты группы для всех."""
+    if group == CART:
+        return CART_PRODUCTS
     return PRODUCTS if group in PRODUCT_GROUPS else STEAM_PRODUCTS if group in STEAM_PRODUCT_GROUPS else {}
 PRODUCT_ACTIONS = {"gift": ("GIFTS", ("6032937473162614352", "🎁")),          # кнопка «Подарки» в меню бота
                    "topup": (GRAM_BOT_URL, ("5771755323572359189", "💎")),     # Gram — теперь отдельный бот (ссылка)
@@ -159,6 +170,12 @@ PRODUCT_TEXTS = {   # тем, кто брал подарки или Gram, — н
                           "Premium, подарки и другие карты.", "Открыть Buddy"),
     ("second", "games"): ("Привет, {имя}!\nВ прошлый раз вы пополняли {сервис}. Кроме игр и карт, в Buddy есть звёзды, "
                           "Premium и подарки.", "Открыть Buddy"),
+    # Бросил оплату: ровно про то, что выбирал (видел обычную цену звёзд — текст группы, с каналом скидки).
+    ("cart", "stars"): ("Привет, {имя}!\nВы выбирали **{что}**, но не оплатили. Оплатить можно за минуту.", "Купить звёзды"),
+    ("cart", "premium"): ("Привет, {имя}!\nВы выбирали **{что}**, но не оплатили. Оформить можно за минуту.",
+                          "Оформить Premium"),
+    ("cart", "gift"): ("Привет, {имя}!\nВы выбирали подарок, но не оплатили. Выбрать и оплатить можно за минуту.",
+                       "Выбрать подарок"),
     # Steam-бот: «пора пополнить» — повторить то же; «вторая покупка» — что ещё можно пополнить в этом боте.
     ("steam_rhythm", "appstore"): ("Привет, {имя}!\nВ прошлый раз вы пополняли App Store. Повторим?", "Пополнить App Store"),
     ("steam_rhythm", "steam"): ("Привет, {имя}!\nВ прошлый раз вы пополняли Steam. Повторим?", "Пополнить Steam"),
@@ -204,12 +221,13 @@ HEAD_ONLY = {"rhythm": "⭐", "second": "⭐"}
 NAME_MAX = 24
 NAME_OK = re.compile(r"[^\W\d_]", re.U)  # в имени должна быть хоть одна буква
 NAME_SAFE = re.compile(r"[^\w\s'’-]", re.U)
-KNOWN = ("звёзды", "дата", "имя", "gram", "сервис")
+KNOWN = ("звёзды", "дата", "имя", "gram", "сервис", "что")
 OWN_PLACEHOLDER = {"дата": ("premium",), "звёзды": ("rhythm", "second"),   # чья подстановка: у других групп её нет
-                   "сервис": ("rhythm", "second"), "gram": ("gram_rhythm", "gram_second", "gram_away")}
+                   "сервис": ("rhythm", "second"), "gram": ("gram_rhythm", "gram_second", "gram_away"),
+                   "что": ("cart",)}
 OWN_WHERE = {"дата": "у группы «Кончается Premium»", "звёзды": "у групп «Пора пополнить» и «Вторая покупка» бота звёзд",
              "сервис": "у групп «Пора пополнить» и «Вторая покупка» бота звёзд (для игр и карт)",
-             "gram": "у групп Gram-бота"}
+             "gram": "у групп Gram-бота", "что": "у группы «Бросил оплату»"}
 
 # Сроки по группам: (метка, значение). premium — за сколько дней до конца Premium; premium_gift — дней после
 # покупки своего Premium; rhythm — во сколько раз пауза длиннее обычной; second — дней после единственной
@@ -234,6 +252,9 @@ for _bot in ("steam", "gram"):
         ARMS[_bot + "_" + _base] = ARMS[_like]
         CLASSIC[_bot + "_" + _base] = CLASSIC[_like]
         ARM_TITLES[_bot + "_" + _base] = ARM_TITLES[_like]
+ARMS[CART] = (("2", 2), ("24", 24))         # часов после брошенного экрана оплаты
+CLASSIC[CART] = "2"
+ARM_TITLES[CART] = "через {} ч после брошенной оплаты"
 # Новички: через сколько дней после первого запуска бота написать (покупают почти только в первые сутки).
 for _key in FIRST_GROUPS:
     ARMS[_key] = (("1", 1), ("3", 3))
@@ -309,6 +330,8 @@ _NOW = {
     "steam_first": "Привет, {имя}!\nВы заглядывали в Buddy. Пополнить Steam, App Store, PlayStation или Roblox можно "
                    "прямо здесь.",
     "gram_first": "Привет, {имя}!\nВы заглядывали в Buddy. Gram можно купить прямо здесь, от 1 до 100 за раз.",
+    # Бросил оплату, видел обычную цену: с подпиской на канал дешевле (кнопка подписки — сама, см. rich_message).
+    "cart": "Привет, {имя}!\nВы выбирали **{что}**, но не оплатили. Подпишитесь на наш канал, и звёзды будут дешевле.",
 }
 # Ещё варианты новых групп сразу на проверку: сравнивать есть с чем с первого дня.
 EXTRA = {
@@ -505,6 +528,8 @@ def button(group, label, premium=PREMIUM_EMOJI, bare=False, product=None):
     bot = bot_of(group)
     if bot != "stars":
         return {"text": label, "style": BUTTON_STYLE, "callback_data": bot_callback(bot, label, product)}
+    if group == CART and label.strip() != "Открыть Buddy":
+        return {"text": label, "style": BUTTON_STYLE, "callback_data": CART_ACTIONS.get(product, "MENU_BUY_SELF")}
     action = ACTIONS.get(group, "shop")
     if label.strip() == "Открыть Buddy":           # кнопка про все продукты — главное меню бота
         action, product = "shop", None
@@ -544,6 +569,8 @@ def rich_message(text, group, label, months=None, product=None, gift=None, card=
     bot = bot_of(group)
     if bot == "steam" or product == "games":   # значок сервиса: App Store, Steam, PlayStation, Roblox, Google Play…
         head = service_icon(product, card)
+    elif group == CART:                         # бросил оплату: звезда, звезда Premium или значок того подарка
+        head = head_icon("gift", gift) if product == "gift" else _emoji(*(PREMIUM_STAR if product == "premium" else BUY_STAR))
     elif bot == "gram":
         head = _emoji(*GRAM_HEAD)
     else:
@@ -557,8 +584,10 @@ def rich_message(text, group, label, months=None, product=None, gift=None, card=
         blocks[0] = {"type": "heading", "text": rich_text(lines[0], table), "size": HEADING_SIZE}
     if head and blocks:
         blocks[0] = dict(blocks[0], text=[head, " "] + blocks[0]["text"])
-    blocks.append({"type": "buttons", "buttons": [button(group, label, premium, bare=bool(head or emoji_ids(blocks)),
-                                                         product=product)]})
+    buttons = [button(group, label, premium, bare=bool(head or emoji_ids(blocks)), product=product)]
+    if group == CART and product == "stars_regular":     # сначала подписаться (звёзды дешевле), потом купить заново
+        buttons.insert(0, {"text": CHANNEL_BUTTON, "style": "primary", "url": CHANNEL_URL})
+    blocks.append({"type": "buttons", "buttons": buttons})
     return {"blocks": blocks, "skip_entity_detection": True}
 
 
@@ -612,6 +641,7 @@ def seed(db, groups, now):
     # Тексты про звёзды — «для звёзд»; для тех, кто брал последним подарки или Gram, — свои (ждут «Одобрить»).
     db.execute("UPDATE wb_variants SET product='stars' WHERE source='base' AND product IS NULL AND grp IN (%s)"
                % ",".join("?" * len(PRODUCT_GROUPS)), PRODUCT_GROUPS)
+    db.execute("UPDATE wb_variants SET product='stars_regular' WHERE source='base' AND product IS NULL AND grp=?", (CART,))
     # У Steam-бота первый текст групп «пора пополнить» и «вторая покупка» — для «других карт».
     db.execute("UPDATE wb_variants SET product='other' WHERE source='base' AND product IS NULL AND grp IN (%s)"
                % ",".join("?" * len(STEAM_PRODUCT_GROUPS)), STEAM_PRODUCT_GROUPS)
@@ -623,7 +653,8 @@ def seed(db, groups, now):
         if not db.execute("SELECT 1 FROM wb_variants WHERE grp=? AND product=? LIMIT 1", (grp, product)).fetchone():
             db.execute("INSERT INTO wb_variants(grp,text,button,status,source,why,created,product) "
                        "VALUES(?,?,?,'pending','base',?,?,?)",
-                       (grp, text, label, "для тех, кто в последний раз брал " + PRODUCT_LABELS[product], now, product))
+                       (grp, text, label, ("бросил оплату: " + CART_PRODUCTS[product]) if grp == CART
+                        else "для тех, кто в последний раз брал " + PRODUCT_LABELS[product], now, product))
 
 
 def variants(db, statuses=("active",)):
