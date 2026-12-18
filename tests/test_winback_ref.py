@@ -40,6 +40,16 @@ class RefTest(unittest.TestCase):
             (self.next_id, user, ago(days_ago), ago(days_ago), self_))
         self.next_id += 1
 
+    def test_game_prize_is_a_bear_or_an_nft_gift(self):
+        campaign.seed(self.db, winback.GROUPS, NOW)
+        old = campaign.PRODUCT_EARLIER[("ref_invite", "opened")][0]
+        self.db.execute("UPDATE wb_variants SET text=? WHERE grp='ref_invite' AND product='opened'", (old,))
+        campaign.seed(self.db, winback.GROUPS, NOW)                    # текст ещё не уходил — меняется сам
+        text, status = self.db.execute("SELECT text, status FROM wb_variants WHERE grp='ref_invite' "
+                                       "AND product='opened'").fetchone()
+        self.assertTrue(text.endswith("шанс выиграть медведя или NFT-подарок."))
+        self.assertEqual(status, "pending")
+
     def picked(self):
         return {uid: (reason, params) for uid, reason, _, _, params, _ in winback.pick(self.db, NOW)
                 if reason in campaign.REF_GROUPS}
