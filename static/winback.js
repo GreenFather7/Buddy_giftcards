@@ -87,7 +87,7 @@
     return box;
   }
 
-  const HEAD_EMOJI = { premium: '⭐', premium_gift: '⭐', rhythm: '⭐', second: '⭐' };   // как campaign.HEAD_EMOJI и HEAD_ONLY
+  const HEAD_EMOJI = { premium: '⭐', premium_gift: '⭐', rhythm: '⭐', second: '⭐', first: '⭐' };   // как campaign.HEAD_EMOJI
   const PRODUCT_HEAD = { gift: '🎁', topup: '💰' };   // у подарков в Telegram — значок того подарка, что человек дарил
   // Steam-бот — значок раздела товара (campaign.STEAM_HEAD), Gram-бот — значок Gram (campaign.GRAM_HEAD).
   const STEAM_HEAD = { appstore: '🍏', steam: '🎮', playstation: '🎮', roblox: '🎮' };
@@ -104,7 +104,7 @@
   function serviceLogo(grp, product) {
     const Logos = window.BuddyLogos;
     if (!Logos || !(grp.startsWith('steam_') || product === 'games')) return null;
-    const name = STEAM_HEAD[product] ? product : 'other';
+    const name = STEAM_HEAD[product] ? product : grp === 'steam_first' ? 'steam' : 'other';   // новичкам Steam-бота — Steam
     const tile = el('span', 'feed-ico wb-head-ico');
     tile.setAttribute('data-logo', Logos.kind(name));
     tile.title = name === 'other' ? 'В Telegram — значок того, что человек пополнял (Steam, App Store, Google Play…)'

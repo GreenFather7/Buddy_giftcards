@@ -60,6 +60,8 @@ LAPSING_FROM = 60         # с 60 дней — «давно не виделис�
 GIFT_QUIET = REST_DAYS + 3   # «подарить Premium» — не позже, чем за столько дней до конца своего Premium
 GIVE_UP = 90              # с 90 дней — «давно ушли» (dormant)
 USER_TABLES = {"stars": "users", "steam": "steam_users", "gram": "gram_users"}   # где у бота отмечены админы
+FIRST_MAX_DAYS = 10       # новичок — запустил бота не раньше стольких дней назад (дальше почти не покупают)
+NEWBIE_CAP = 600          # новичкам — свой лимит в день у каждого бота: им пишем сразу, а не в очереди за покупателями
 DORMANT_MAX = 3 * 365     # старше — уже не пробуем
 FEW = 30                  # меньше стольких в контроле — сравнение неточное
 
@@ -126,6 +128,18 @@ GROUPS = (
     {"key": "gram_away", "bot": "gram", "tier": 5, "title": "Gram-бот: давно не покупали",
      "who": "Не покупал в Gram-боте 2 месяца и больше: пробуем вернуть раз в месяц-два",
      "text": campaign._NOW["gram_away"],
+     "button": "Купить Gram", "new": True},
+    {"key": "first", "bot": "stars", "tier": 6, "title": "Новички: первая покупка",
+     "who": "Запустил бота звёзд и ничего не купил ни в одном из ботов: один раз, через 1–3 дня после запуска",
+     "text": campaign._NOW["first"],
+     "button": "Открыть Buddy", "new": True},
+    {"key": "steam_first", "bot": "steam", "tier": 6, "title": "Steam-бот: новички",
+     "who": "Запустил Steam-бот и ничего не купил ни в одном из ботов: один раз, через 1–3 дня после запуска",
+     "text": campaign._NOW["steam_first"],
+     "button": "Открыть Buddy", "new": True},
+    {"key": "gram_first", "bot": "gram", "tier": 6, "title": "Gram-бот: новички",
+     "who": "Запустил Gram-бот и ничего не купил ни в одном из ботов: один раз, через 1–3 дня после запуска",
+     "text": campaign._NOW["gram_first"],
      "button": "Купить Gram", "new": True},
 )
 KEYS = tuple(g["key"] for g in GROUPS)
@@ -356,7 +370,54 @@ def pick(con, now, arm_weights=None, sending_on=False, allow=None):
                 continue
             if uid not in best or TIER[reason] < TIER[best[uid][1]]:
                 best[uid] = (uid, reason, qty, arm, params, fresh)
+    for item in _newcomers(con, t, last_any, past, blocked, arm_weights, allow):
+        best.setdefault(item[0], item)            # кто хоть раз покупал — уже выше, новичок — только без покупок
     return list(best.values())
+
+
+def _newcomers(con, t, last_any, past, blocked, arm_weights, allow):
+    """Новички каждого бота: запустили его за последние FIRST_MAX_DAYS дней и ничего не купили ни в одном из ботов.
+    Пишем один раз (через 1 или 3 дня после запуска — срок подбирается), свежий запуск — первым."""
+    since = _fmt(t - timedelta(days=FIRST_MAX_DAYS))
+    out = []
+    for bot in campaign.BOTS:
+        group = "first" if bot == "stars" else bot + "_first"
+        for uid, reg in con.execute("SELECT user_id, MIN(reg) FROM %s WHERE reg>=? AND is_admin=0 AND user_id>0 "
+                                    "AND user_id<? GROUP BY user_id" % USER_TABLES[bot], (since, GUEST_ID_BASE)):
+            if uid in last_any or (uid, bot) in blocked:
+                continue
+            mine = past.get(uid, ())
+            if any(r in campaign.FIRST_GROUPS for r, _ in mine) or \
+                    any((t.date() - at.date()).days < REST_DAYS for _, at in mine):
+                continue
+            label, after = campaign.arm_for(uid, group, arm_weights)
+            age = (t - _reg_dt(reg)).total_seconds() / 86400
+            if age < after:
+                continue
+            params = {"карта": "steam"} if bot == "steam" else {}   # значок Steam перед заголовком
+            if allow is not None and not allow(uid, group, params):
+                continue
+            out.append((uid, group, None, label, params, age - after < FRESH_DAYS))
+    return out
+
+
+def start_hours(con, picks):
+    """Свой час новичков: когда он запускал бота (покупок нет — по ним часа не узнать)."""
+    out = {}
+    for bot in campaign.BOTS:
+        group = "first" if bot == "stars" else bot + "_first"
+        uids = [p[0] for p in picks if p[1] == group]
+        for chunk in _chunks(uids):
+            for uid, reg in con.execute("SELECT user_id, MIN(reg) FROM %s WHERE user_id IN (%s) GROUP BY user_id"
+                                        % (USER_TABLES[bot], ",".join("?" * len(chunk))), chunk):
+                out[uid] = campaign.send_hour({_reg_dt(reg).hour: 1})
+    return out
+
+
+def _reg_dt(reg):
+    """Когда запустил бота: в базе бывает и одна дата, без времени."""
+    reg = str(reg or "")
+    return _dt(reg if len(reg) >= 19 else reg[:10] + " 12:00:00")
 
 
 def _chunks(ids, size=500):
@@ -420,15 +481,19 @@ def assign(db, now, bots=None):
             return False
         return not on or campaign.variant_for(uid, day, reason, params, active, learned["variants"]) is not None
     picks = pick(db, now, learned["arms"], on, usable)
-    if on:   # сначала «тёплые» группы, внутри — случайный порядок дня: лимит отрезает без перекоса, контроль — вместе
-        picks.sort(key=lambda p: (TIER[p[1]], KEYS.index(p[1]), campaign.unit(p[0], "order:" + day)))
+    if on:   # сначала «тёплые» группы, внутри — случайный порядок дня: лимит отрезает без перекоса, контроль — вместе;
+        # у новичков — сначала те, кто только что дошёл до своего срока (свежий запуск)
+        picks.sort(key=lambda p: (TIER[p[1]], KEYS.index(p[1]), 0 if p[1] in campaign.FIRST_GROUPS and p[5] else 1,
+                                  campaign.unit(p[0], "order:" + day)))
     uids = [p[0] for p in picks]
     hours, seen = usual_hours(db, uids), seen_variants(db, uids)
+    hours.update(start_hours(db, picks))
     rows, treated = [], defaultdict(int)
     for uid, reason, qty, arm, params, fresh in picks:
         bot = campaign.bot_of(reason)
         control = int(in_control(day, uid))
-        if on and treated[bot] >= cap:
+        newbie = reason in campaign.FIRST_GROUPS        # у новичков — свой лимит, не в очереди за покупателями
+        if on and treated[(bot, newbie)] >= (NEWBIE_CAP if newbie else cap):
             continue
         # Пока рассылка выключена — только замер: вариант не нужен. Включена — человеку нужен текст, который
         # к нему подходит (хватает подстановок); нет такого — не выбираем ни его, ни его «контрольного двойника».
@@ -438,7 +503,7 @@ def assign(db, now, bots=None):
         if on and variant is None:
             continue
         hour_arm, hour = campaign.hour_for(uid, day, learned.get("hours"), hours.get(uid))
-        treated[bot] += 0 if control else 1
+        treated[(bot, newbie)] += 0 if control else 1
         rows.append((day, uid, reason, control, now, qty, arm, None if control else variant,
                      json.dumps(params, ensure_ascii=False) if params else None, int(bool(fresh)), str(hour), hour_arm))
     db.executemany("INSERT OR IGNORE INTO winback(day,user_id,reason,control,at,qty,arm,variant,params,fresh,hour,hour_arm) "

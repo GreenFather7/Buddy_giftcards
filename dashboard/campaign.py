@@ -39,7 +39,9 @@ BOLD = re.compile(r"\*\*(.+?)\*\*", re.S)
 # Кнопка — та же, что в меню бота звёзд (telegram_bot/callback_data.py и constans.py бота): сообщение уходит
 # от имени бота, поэтому нажатие обрабатывает сам бот и сразу открывает раздел.
 ACTIONS = {"premium": "premium", "premium_gift": "premium_gift", "rhythm": "stars", "second": "stars",
-           "lapsing": "shop", "dormant": "shop"}
+           "lapsing": "shop", "dormant": "shop", "first": "stars"}
+# Новички: запустили бота и ничего не купили ни в одном из ботов — один раз, через 1 или 3 дня после запуска.
+FIRST_GROUPS = ("first", "steam_first", "gram_first")
 BUTTONS = {"premium": "MENU_BUY_PREMIUM",   # выбор срока Premium
            "premium_gift": "PREMIUM_GIFT",  # «Подарить» в разделе Premium: бот спросит ник друга, потом срок
            "stars": "MENU_BUY_SELF",        # сколько звёзд купить (с подсказкой прошлого заказа)
@@ -196,7 +198,8 @@ def last_product(product, bot="stars"):
 # текста убираем (HEAD_ONLY): один значок дважды не ставим.
 BUY_STAR = ("6005661956931850799", "⭐")
 PREMIUM_STAR = ("6136464120779638846", "⭐")
-HEAD_EMOJI = {"premium": PREMIUM_STAR, "premium_gift": PREMIUM_STAR, "rhythm": BUY_STAR, "second": BUY_STAR}
+HEAD_EMOJI = {"premium": PREMIUM_STAR, "premium_gift": PREMIUM_STAR, "rhythm": BUY_STAR, "second": BUY_STAR,
+              "first": BUY_STAR}
 HEAD_ONLY = {"rhythm": "⭐", "second": "⭐"}
 NAME_MAX = 24
 NAME_OK = re.compile(r"[^\W\d_]", re.U)  # в имени должна быть хоть одна буква
@@ -231,6 +234,11 @@ for _bot in ("steam", "gram"):
         ARMS[_bot + "_" + _base] = ARMS[_like]
         CLASSIC[_bot + "_" + _base] = CLASSIC[_like]
         ARM_TITLES[_bot + "_" + _base] = ARM_TITLES[_like]
+# Новички: через сколько дней после первого запуска бота написать (покупают почти только в первые сутки).
+for _key in FIRST_GROUPS:
+    ARMS[_key] = (("1", 1), ("3", 3))
+    CLASSIC[_key] = "1"
+    ARM_TITLES[_key] = "через {} дн. после первого запуска бота"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS wb_variants(
@@ -296,11 +304,18 @@ _NOW = {
     "gram_rhythm": "Привет, {имя}!\nВ прошлый раз вы брали **{gram}**. Повторим?",
     "gram_second": "Привет, {имя}!\nНужно ещё Gram? Купить можно за минуту, прямо в Telegram.",
     "gram_away": "Привет, {имя}!\nДавно вас не было. Если понадобится Gram, Buddy на месте.",
+    # Новички: заходили в бота и ничего не купили — что здесь есть и что это быстро.
+    "first": "Привет, {имя}!\nВы заглядывали в Buddy. Звёзды, Premium и подарки здесь можно купить за минуту.",
+    "steam_first": "Привет, {имя}!\nВы заглядывали в Buddy. Пополнить Steam, App Store, PlayStation или Roblox можно "
+                   "прямо здесь.",
+    "gram_first": "Привет, {имя}!\nВы заглядывали в Buddy. Gram можно купить прямо здесь, от 1 до 100 за раз.",
 }
 # Ещё варианты новых групп сразу на проверку: сравнивать есть с чем с первого дня.
 EXTRA = {
     "premium_gift": (("Привет, {имя}!\nКому из друзей пригодился бы Premium? Подарить его можно прямо в Buddy.",
                       "Подарить Premium", "второй текст: вопрос вместо подсказки"),),
+    "first": (("Привет, {имя}!\nНужны звёзды? В Buddy их можно купить за минуту, прямо в Telegram.",
+               "Купить звёзды", "второй текст: сразу про звёзды, кнопка — покупка звёзд"),),
 }
 # Прошлые версии первых текстов → нынешние, пока они никому не уходили.
 _EARLIER = {

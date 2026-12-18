@@ -28,7 +28,7 @@ import urllib.error
 import urllib.request
 
 from . import campaign
-from .winback import REST_DAYS, sending
+from .winback import NEWBIE_CAP, REST_DAYS, sending
 
 log = logging.getLogger("sender")
 
@@ -201,31 +201,44 @@ class Sender:
     def _tick_bot(self, bot, client, now):
         day = now[:10]
         _, cap = sending(self.db)
-        groups = [g for g in campaign.ARMS if campaign.bot_of(g) == bot]
-        marks = ",".join("?" * len(groups))
-        done = self.db.execute("SELECT COUNT(*) FROM winback WHERE day=? AND control=0 AND sent IS NOT NULL "
-                               "AND reason IN (%s)" % marks, [day] + groups).fetchone()[0]
-        if done >= cap:                       # лимит дня — даже если включили после выбора или снизили лимит
-            self._set(bot, state="cap", error=None)
-            return 0
-        # Каждому — в его час (w.hour; старые выборы — в 17). Сначала те, чьё имя уже знаем; без имени — когда после
-        # выбора прошло NAME_WAIT (имя не пришло).
-        waited = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(_ts(now) - NAME_WAIT))
-        rows = self.db.execute(
-            "SELECT w.user_id, w.reason, w.variant, w.params, p.name, w.at FROM winback w "
-            "LEFT JOIN people p ON p.user_id=w.user_id WHERE w.day=? AND w.control=0 AND w.variant IS NOT NULL "
-            "AND w.sent IS NULL AND COALESCE(w.tries,0)<? AND COALESCE(w.skipped,0)=0 "
-            "AND CAST(COALESCE(w.hour, ?) AS INTEGER)<=? AND (p.name IS NOT NULL AND p.name<>'' OR w.at<=?) "
-            "AND w.reason IN (%s) ORDER BY (p.name IS NULL OR p.name=''), w.user_id LIMIT ?" % marks,
-            [day, MAX_TRIES, campaign.HOUR_DEFAULT, int(now[11:13]), waited] + groups
-            + [min(BATCH, cap - done)]).fetchall()
+        mine = [g for g in campaign.ARMS if campaign.bot_of(g) == bot]
+        # Лимиты дня — отдельно покупателям (лимит вкладки) и новичкам (winback.NEWBIE_CAP); держатся, даже если
+        # рассылку включили после выбора или лимит снизили.
+        rows, capped = [], False
+        for groups, limit in (([g for g in mine if g not in campaign.FIRST_GROUPS], cap),
+                              ([g for g in mine if g in campaign.FIRST_GROUPS], NEWBIE_CAP)):
+            left = limit - self._sent_today(day, groups) if groups else 0
+            if groups and left <= 0:
+                capped = True
+            if left > 0 and len(rows) < BATCH:
+                rows += self._due(day, now, groups, min(BATCH - len(rows), left))
         if not rows:
-            self._set(bot, state="idle", error=None)
+            self._set(bot, state="cap" if capped else "idle", error=None)
             return 0
         active = campaign.variants(self.db)
         by_id = {v["id"]: v for v in active}
         learned = campaign.weights(self.db) or {}
         return self._send_rows(bot, client, rows, day, now, by_id, active, learned)
+
+    def _sent_today(self, day, groups):
+        marks = ",".join("?" * len(groups))
+        return self.db.execute("SELECT COUNT(*) FROM winback WHERE day=? AND control=0 AND sent IS NOT NULL "
+                               "AND reason IN (%s)" % marks, [day] + groups).fetchone()[0]
+
+    def _due(self, day, now, groups, limit):
+        """Кому пора писать: каждому — в его час (w.hour; старые выборы — в 17). Сначала те, чьё имя уже знаем;
+        без имени — когда после выбора прошло NAME_WAIT (имя не пришло)."""
+        if limit <= 0:
+            return []
+        marks = ",".join("?" * len(groups))
+        waited = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(_ts(now) - NAME_WAIT))
+        return self.db.execute(
+            "SELECT w.user_id, w.reason, w.variant, w.params, p.name, w.at FROM winback w "
+            "LEFT JOIN people p ON p.user_id=w.user_id WHERE w.day=? AND w.control=0 AND w.variant IS NOT NULL "
+            "AND w.sent IS NULL AND COALESCE(w.tries,0)<? AND COALESCE(w.skipped,0)=0 "
+            "AND CAST(COALESCE(w.hour, ?) AS INTEGER)<=? AND (p.name IS NOT NULL AND p.name<>'' OR w.at<=?) "
+            "AND w.reason IN (%s) ORDER BY (p.name IS NULL OR p.name=''), w.user_id LIMIT ?" % marks,
+            [day, MAX_TRIES, campaign.HOUR_DEFAULT, int(now[11:13]), waited] + groups + [limit]).fetchall()
 
     def _settle_control(self, now):
         """Контроль, чей час настал: купил после выбора и до своего часа — не считаем (skipped=1), как и тех, кому
