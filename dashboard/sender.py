@@ -45,7 +45,20 @@ RETRY_BAD = 600                    # Telegram отклонил само сооб
 SEND = "sendRichMessage"
 # Проба: имя — настоящее, из профиля получателя; Premium — на 12 месяцев; подарок — медведь (№1 каталога бота).
 TEST_EXAMPLE = {"звёзды": "500\u00a0звёзд", "дата": "20 декабря", "месяцев": 12, "подарок": 1,   # подарок — медведь
-                "gram": "25 Gram", "сервис": "Steam"}
+                "gram": "25 Gram", "сервис": "Steam", "что": "500\u00a0звёзд", "баланс": "12,50 USDT"}
+
+
+def example_for(variant):
+    """Пример для пробы варианта: у «Бросил оплату» — то, что выбирал (Premium — у текстов про Premium), и раздел;
+    значок сервиса: у «других карт» — Google Play, у игр бота звёзд — Steam (как в {сервис} примера)."""
+    example = dict(TEST_EXAMPLE, карта="gplay" if variant["product"] == "other" else "steam")
+    if variant["grp"] == campaign.CART:
+        premium = variant["product"] == "premium"
+        example.update(что="Premium на 3 месяца" if premium else TEST_EXAMPLE["что"], карта="premium" if premium else "stars",
+                       месяцев=3 if premium else TEST_EXAMPLE["месяцев"])
+    return example
+
+
 GONE = ("chat not found", "user is deactivated", "peer_id_invalid", "user not found", "bot was blocked")
 
 
@@ -354,8 +367,10 @@ class Sender:
         client = self.clients.get(bot)
         if client is None:                    # пробу шлёт тот же бот, что и рассылку этой группы
             return "нет токена: %s пока не может писать (install.sh bot-token %s)" % (campaign.BOT_TITLES[bot], bot), None
-        # Значок сервиса в пробе: у «других карт» — Google Play, у игр бота звёзд — Steam (как в {сервис} примера).
-        example = dict(TEST_EXAMPLE, карта="gplay" if variant["product"] == "other" else "steam")
+        example = example_for(variant)
+        missing = sorted(p for p in campaign.placeholders(variant["text"]) if p != "имя" and not example.get(p))
+        if missing:                           # иначе текст не собрать — и проба падала без объяснения
+            return "в пробе нечем заполнить %s" % ", ".join("{%s}" % p for p in missing), None
         try:
             name = self._name(client, int(chat_id))
             msg = message(variant, dict(example, имя=name) if name else example)

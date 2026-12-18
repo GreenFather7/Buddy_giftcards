@@ -600,14 +600,28 @@ def _cart_what(product, stars, months):
     return "подарок" if product == "gift" else None
 
 
-def _bear_sure(db, uid, product, stars):
-    """Получит ли человек медведя за эту покупку: первая оплаченная покупка в боте звёзд, не контрольная группа бота
-    и маржи заказа точно хватает (звёзд от BEAR_MIN_STARS или Premium)."""
+def _events_until(db):
+    """До какого времени дошёл наш журнал действий бота звёзд (по индексу времени, без обхода всего журнала)."""
+    # +bot: иначе SQLite идёт по первичному ключу (bot, id) и перебирает весь журнал бота звёзд
+    row = db.execute("SELECT ts FROM events WHERE +bot='stars' ORDER BY ts DESC LIMIT 1").fetchone()
+    return row[0] if row else ""
+
+
+def _bear_sure(db, uid, product, stars, seen_until=None):
+    """Получит ли человек медведя за эту покупку: бот ещё не дарил ему медведя (нет first_gift:sent; медведь — с 29.11,
+    журнал — с 29.10, а first_gift:sent не чистится), не контрольная группа бота и маржи заказа точно хватает
+    (звёзд от BEAR_MIN_STARS или Premium). Покупал в боте звёзд позже, чем дошёл наш журнал, — мог получить медведя,
+    которого мы ещё не видим: не обещаем."""
     if zlib.crc32(str(uid).encode()) % 100 < BEAR_HOLDOUT_PERCENT:
         return False
     if not (product == "premium" or (product == "stars" and (stars or 0) >= BEAR_MIN_STARS)):
         return False
-    return db.execute("SELECT 1 FROM orders WHERE user_id=? AND state=1 AND bot='stars' LIMIT 1", (uid,)).fetchone() is None
+    if db.execute("SELECT 1 FROM events WHERE user_id=? AND +bot='stars' AND kind='bonus' "
+                  "AND detail IN ('first_gift:sent','first_gift:holdout') LIMIT 1", (uid,)).fetchone():
+        return False
+    seen_until = _events_until(db) if seen_until is None else seen_until
+    return db.execute("SELECT 1 FROM orders WHERE user_id=? AND state=1 AND bot='stars' AND ts>? LIMIT 1",
+                      (uid, seen_until)).fetchone() is None
 
 
 def assign_carts(db, now, bots=None):
@@ -637,7 +651,7 @@ def assign_carts(db, now, bots=None):
         "AND NOT EXISTS(SELECT 1 FROM orders o WHERE o.user_id=p.user_id AND o.state=1 AND o.ts>p.ts) "
         "AND p.user_id NOT IN (SELECT user_id FROM users WHERE is_admin=1) ORDER BY p.ts DESC",
         (_fmt(t - timedelta(hours=CART_MAX_HOURS)), _fmt(t - timedelta(hours=CART_MIN_HOURS)), GUEST_ID_BASE)).fetchall()
-    rows, treated = [], done
+    rows, treated, seen_until = [], done, _events_until(db)
     for uid, ts, product, stars, months, gift_id, price_kind, reminded in screens:
         if treated >= CART_CAP:
             break
@@ -658,7 +672,7 @@ def assign_carts(db, now, bots=None):
         params = {"что": what, "товар": kind}
         if product == "gift" and gift_id:
             params["подарок"] = gift_id
-        if _bear_sure(db, uid, product, stars):          # первая покупка и медведь точно будет — говорим про него
+        if _bear_sure(db, uid, product, stars, seen_until):          # медведя ещё не дарили и он точно будет — говорим про него
             bear = dict(params, товар="bear", карта=product)
             if campaign.variant_for(uid, day, campaign.CART, bear, active, learned.get("variants")) is not None:
                 params = bear

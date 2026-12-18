@@ -47,7 +47,7 @@ LABELS = {
 DATA_PATHS = ("/api/overview", "/api/breakdown", "/api/buyers", "/api/payments", "/api/user", "/api/replay", "/api/missed",
               "/api/winback")
 
-TEST_PER_HOUR = 10       # пробных сообщений себе в час — не больше
+TEST_PER_HOUR = 60       # пробных сообщений себе в час — не больше (одобрение пачки текстов — десятки проб подряд)
 SESSION_COOKIE = "buddy_session"
 SESSION_DAYS = 90        # вход помнится столько дней с последнего открытия
 LOGIN_TRIES = 8          # неверных паролей с одного адреса…

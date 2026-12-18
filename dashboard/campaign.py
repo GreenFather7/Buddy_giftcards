@@ -52,9 +52,10 @@ REF_GROUPS = ("ref_invite", "ref_active")
 REF_PRODUCTS = {"loyal": "постоянные покупатели", "opened": "смотрели реферальную программу",
                 "gifter": "покупают подарки другим"}
 CART_PRODUCTS = {"stars_regular": "звёзды по обычной цене", "stars": "звёзды по цене подписчика",
-                 "premium": "Premium", "gift": "подарки", "bear": "первая покупка: медведь в подарок"}
-# Первая покупка и медведь точно будет (правила бота first_gift.py: не в его контрольной группе, маржа покрывает) —
-# говорим про подарок. Кнопка — раздел того, что выбирал (card): звёзды или Premium.
+                 "premium": "Premium", "gift": "подарки", "bear": "медведя ещё не дарили: медведь в подарок"}
+# Медведя бот ещё не дарил и он точно будет (правила бота first_gift.py: медведь — за первую покупку после запуска
+# подарка, кому ещё не дарили; не в его контрольной группе, маржа покрывает) — говорим про подарок.
+# Кнопка — раздел того, что выбирал (card): звёзды или Premium.
 BEAR_HEAD = ("5967800016331346187", "🧸")      # медведь — анимированный значок бота звёзд
 CART_ACTIONS = {"stars_regular": "MENU_BUY_SELF", "stars": "MENU_BUY_SELF", "premium": "MENU_BUY_PREMIUM",
                 "gift": "GIFTS"}
@@ -193,7 +194,7 @@ PRODUCT_TEXTS = {   # тем, кто брал подарки или Gram, — н
                                "прибыли с его покупок и шанс выиграть медведя.", "Пригласить друзей"),
     ("ref_invite", "gifter"): ("Привет, {имя}!\nВы покупаете подарки друзьям. Пригласите их в Buddy, и вы будете получать "
                                "40% прибыли с их покупок.", "Пригласить друзей"),
-    ("cart", "bear"): ("Привет, {имя}!\nВы выбирали **{что}**, но не оплатили. За первую покупку мы подарим вам медведя "
+    ("cart", "bear"): ("Привет, {имя}!\nВы выбирали **{что}**, но не оплатили. Оплатите — и мы подарим вам медведя "
                        "в Telegram.", "Купить и получить медведя"),
     # Steam-бот: «пора пополнить» — повторить то же; «вторая покупка» — что ещё можно пополнить в этом боте.
     ("steam_rhythm", "appstore"): ("Привет, {имя}!\nВ прошлый раз вы пополняли App Store. Повторим?", "Пополнить App Store"),
@@ -216,6 +217,9 @@ PRODUCT_EARLIER = {
     ("second", "gift"): ("Привет, {имя}!\nСпасибо за первый подарок через Buddy! Следующий можно выбрать за минуту.",),
     ("rhythm", "topup"): ("Привет, {имя}!\nВ прошлый раз вы пополняли Gram. Повторим?",),
     ("second", "topup"): ("Привет, {имя}!\nСпасибо, что пополнили Gram через Buddy! В следующий раз это займёт минуту.",),
+    # медведя обещаем и тем, кто уже покупал, но медведя не получал: «за первую покупку» им — неправда
+    ("cart", "bear"): ("Привет, {имя}!\nВы выбирали **{что}**, но не оплатили. За первую покупку мы подарим вам медведя "
+                       "в Telegram.",),
 }
 
 
@@ -681,16 +685,16 @@ def seed(db, groups, now):
     db.execute("UPDATE wb_variants SET product='other' WHERE source='base' AND product IS NULL AND grp IN (%s)"
                % ",".join("?" * len(STEAM_PRODUCT_GROUPS)), STEAM_PRODUCT_GROUPS)
     for (grp, product), (text, label) in PRODUCT_TEXTS.items():
+        why = (("бросил оплату: " + CART_PRODUCTS[product]) if grp == CART
+               else ("пригласить друзей: " + REF_PRODUCTS[product]) if grp == "ref_invite"
+               else "для тех, кто в последний раз брал " + PRODUCT_LABELS[product])
         for old in PRODUCT_EARLIER.get((grp, product), ()):
-            db.execute("UPDATE wb_variants SET text=?, button=? WHERE grp=? AND product=? AND source='base' AND text=? "
+            db.execute("UPDATE wb_variants SET text=?, button=?, why=? WHERE grp=? AND product=? AND source='base' AND text=? "
                        "AND id NOT IN (SELECT variant FROM winback WHERE variant IS NOT NULL AND sent IS NOT NULL)",
-                       (text, label, grp, product, old))
+                       (text, label, why, grp, product, old))
         if not db.execute("SELECT 1 FROM wb_variants WHERE grp=? AND product=? LIMIT 1", (grp, product)).fetchone():
             db.execute("INSERT INTO wb_variants(grp,text,button,status,source,why,created,product) "
-                       "VALUES(?,?,?,'pending','base',?,?,?)",
-                       (grp, text, label, ("бросил оплату: " + CART_PRODUCTS[product]) if grp == CART
-                        else ("пригласить друзей: " + REF_PRODUCTS[product]) if grp == "ref_invite"
-                        else "для тех, кто в последний раз брал " + PRODUCT_LABELS[product], now, product))
+                       "VALUES(?,?,?,'pending','base',?,?,?)", (grp, text, label, why, now, product))
 
 
 def variants(db, statuses=("active",)):

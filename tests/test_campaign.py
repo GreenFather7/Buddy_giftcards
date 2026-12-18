@@ -495,6 +495,28 @@ class SenderTest(Base):
         problem, _ = self.make(FakeBot({777: sender.TelegramError(403, "x")}, {777: "Дима"})).test(777, vid)
         self.assertIn("Старт", problem)
 
+    def test_example_fills_every_placeholder_the_texts_use(self):
+        """Проба текста «Бросил оплату» падала: в примере не было {что}. Теперь у примера есть всё из KNOWN."""
+        for name in campaign.KNOWN:
+            if name != "имя":
+                self.assertTrue(sender.example_for({"grp": "cart", "product": "premium"}).get(name), name)
+        cart = self.variant("cart", "{имя}, вы выбирали **{что}**, но не оплатили.", "Купить звёзды")
+        premium = self.variant("cart", "Вы выбирали {что}.", "Оформить Premium")
+        self.db.execute("UPDATE wb_variants SET product='premium' WHERE id=?", (premium,))
+        ref = self.variant("ref_active", "На балансе {баланс}.", "Мои рефералы")
+        self.db.commit()
+        bot = FakeBot(names={777: "Дима"})
+        for vid in (cart, premium, ref):
+            self.assertIsNone(self.make(bot).test(777, vid)[0])
+        self.assertIn("Дима, вы выбирали 500 звёзд", plain(bot.sent[0]))
+        self.assertIn("Premium на 3 месяца", plain(bot.sent[1]))
+        self.assertIn("12,50 USDT", plain(bot.sent[2]))
+        odd = self.db.execute("INSERT INTO wb_variants(grp,text,button,status,source,created) "   # мимо проверки propose
+                              "VALUES('rhythm','Осталось {чего-то}.','Купить','active','manual',?)", (ago(50),)).lastrowid
+        self.db.commit()
+        problem, _ = self.make(FakeBot()).test(777, odd)
+        self.assertIn("{чего-то}", problem)                             # понятная причина, а не сбой страницы
+
     def test_example_says_when_telegram_dropped_animated_emoji(self):
         self.assertIsNone(sender.emoji_note(0, {}))
         self.assertIn("оставил 0 из 2", sender.emoji_note(2, {"rich_message": {"blocks": [{"text": "⭐ 👑"}]}}))

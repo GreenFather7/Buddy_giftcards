@@ -144,7 +144,7 @@
     other: 'для других карт' };
   const FOR_REF = { loyal: 'для постоянных', opened: 'смотрели рефералку', gifter: 'дарят другим' };
   const FOR_CART = { stars_regular: 'для обычной цены звёзд', stars: 'для цены подписчика', premium: 'для Premium',
-    gift: 'для подарков', bear: 'для первой покупки: медведь' };
+    gift: 'для подарков', bear: 'медведя ещё не дарили' };
   const FOR = Object.assign({}, FOR_STARS, FOR_STEAM, { stars_regular: FOR_CART.stars_regular, premium: FOR_CART.premium,
     bear: FOR_CART.bear }, FOR_REF);
 

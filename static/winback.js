@@ -96,7 +96,7 @@
   function headIcon(grp, product) {
     if (grp.startsWith('steam_') || product === 'games') return '';   // у игр и карт — логотип сервиса (serviceLogo)
     if (grp.startsWith('gram_')) return '💎';
-    if (grp === 'cart' && product === 'bear') return '🧸';      // первая покупка: медведь в подарок
+    if (grp === 'cart' && product === 'bear') return '🧸';      // медведя ещё не дарили: медведь в подарок
     return PRODUCT_HEAD[product] || HEAD_EMOJI[grp] || '';
   }
 

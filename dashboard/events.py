@@ -210,7 +210,9 @@ class Events:
 
     def cleanup(self, now):
         cut = _fmt(_epoch(now) - KEEP_DAYS * 86400)
-        self.store.db.execute("DELETE FROM events WHERE ts < ?", (cut,))
+        # «медведя подарили» храним всегда: по нему решаем, обещать ли медведя (winback._bear_sure)
+        self.store.db.execute("DELETE FROM events WHERE ts < ? AND NOT (COALESCE(kind,'')='bonus' AND COALESCE(detail,'') IN "
+                              "('first_gift:sent','first_gift:holdout'))", (cut,))
         self.store.db.execute("DELETE FROM pay_screens WHERE ts < ?", (cut,))
         self.store.db.commit()
 

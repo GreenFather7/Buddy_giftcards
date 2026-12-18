@@ -54,6 +54,13 @@ class CartTest(unittest.TestCase):
         self.next_id += 1
         self.db.commit()
 
+    def bonus(self, user, detail, hours_ago=200):
+        """Отметка бота в журнале действий: first_gift:sent — медведя подарили, first_gift:holdout — его контрольная группа."""
+        self.db.execute("INSERT INTO events(bot,id,user_id,ts,kind,detail) VALUES('stars',?,?,?,'bonus',?)",
+                        ("b%d" % self.next_id, user, ago(hours_ago), detail))
+        self.next_id += 1
+        self.db.commit()
+
     def rows(self):
         return {uid: (reason, json.loads(params) if params else None) for uid, reason, params in
                 self.db.execute("SELECT user_id, reason, params FROM winback")}
@@ -67,7 +74,8 @@ class CartTest(unittest.TestCase):
         self.screen(6, 4); self.screen(6, 3, paid=1)                   # следом оплатил другой экран
         self.screen(7, 60)                                             # давно — не догоняем
         for uid in (1, 2, 3):
-            self.buy(uid, 500)                                         # уже покупали — медведь не за эту покупку
+            self.buy(uid, 500)
+            self.bonus(uid, "first_gift:sent", 499)                    # медведя уже подарили — обычное напоминание
         winback.assign_carts(self.db, NOW)
         got = self.rows()
         self.assertEqual(got[1], ("cart", {"что": "500 звёзд", "товар": "stars_regular"}))
@@ -97,25 +105,50 @@ class CartTest(unittest.TestCase):
         self.assertEqual(arm, "0.25")
         self.assertEqual(campaign.ARM_NAMES[("cart", "0.25")], "через 15 мин после брошенной оплаты")
 
-    def test_first_purchase_with_a_sure_bear_hears_about_the_bear(self):
+    def test_bear_is_promised_to_everyone_who_has_not_got_it_yet(self):
         import zlib
-        gets = [u for u in range(1, 400) if zlib.crc32(str(u).encode()) % 100 >= 50][:4]
+        gets = [u for u in range(1, 400) if zlib.crc32(str(u).encode()) % 100 >= 50][:8]
         holdout = next(u for u in range(1, 400) if zlib.crc32(str(u).encode()) % 100 < 50)
         self.screen(gets[0], 3, stars=500)                              # первая покупка, 500 звёзд — медведь будет
         self.screen(gets[1], 3, product="premium", stars=None, months=3)
         self.screen(gets[2], 3, stars=100)                              # маленький заказ — маржи может не хватить
-        self.screen(gets[3], 3, stars=500); self.buy(gets[3], 100)      # уже покупал — медведя не будет
+        self.screen(gets[3], 3, stars=500); self.buy(gets[3], 100)      # покупал, но медведя не получал — будет
+        self.screen(gets[4], 3, stars=500); self.buy(gets[4], 100)
+        self.bonus(gets[4], "first_gift:sent", 99)                      # медведя уже подарили — второго не будет
+        self.screen(gets[5], 3, stars=500); self.buy(gets[5], 4)        # купил позже, чем дошёл наш журнал, — не знаем
+        self.screen(gets[6], 3, stars=500)
+        self.bonus(gets[6], "first_gift:holdout")                       # бот сам отметил его контрольную группу
         self.screen(holdout, 3, stars=500)                              # контрольная группа бота — медведя нет
+        self.bonus(999, "first_gift:low_margin", 10)                    # журнал бота звёзд — по 10 часов назад
         winback.assign_carts(self.db, NOW)
         got = self.rows()
         self.assertEqual(got[gets[0]][1], {"что": "500\u00a0звёзд", "товар": "bear", "карта": "stars"})
         self.assertEqual(got[gets[1]][1]["товар"], "bear")
-        for uid in (gets[2], gets[3], holdout):
+        self.assertEqual(got[gets[3]][1]["товар"], "bear")
+        for uid in (gets[2], gets[4], gets[5], gets[6], holdout):
             self.assertEqual(got[uid][1]["товар"], "stars_regular")    # обычное напоминание, без обещания
-        msg = campaign.rich_message("Привет!\nЗа первую покупку — медведь.", "cart", "Купить и получить медведя",
+        msg = campaign.rich_message("Привет!\nОплатите — и медведь ваш.", "cart", "Купить и получить медведя",
                                     product="bear", card="premium")
         self.assertEqual(msg["blocks"][0]["text"][0], campaign._emoji(*campaign.BEAR_HEAD))
         self.assertEqual(msg["blocks"][-1]["buttons"][0]["callback_data"], "MENU_BUY_PREMIUM")
+
+    def test_bear_text_does_not_say_first_purchase(self):
+        old = campaign.PRODUCT_EARLIER[("cart", "bear")][0]
+        self.db.execute("UPDATE wb_variants SET text=?, status='pending' WHERE grp='cart' AND product='bear'", (old,))
+        campaign.seed(self.db, winback.GROUPS, NOW)                    # текст ещё не уходил — меняется сам
+        text, status, why = self.db.execute("SELECT text, status, why FROM wb_variants WHERE grp='cart' "
+                                            "AND product='bear'").fetchone()
+        self.assertNotIn("первую покупку", text)
+        self.assertEqual(status, "pending")                             # одобрять — всё равно вам
+        self.assertIn("ещё не дарили", why)
+
+    def test_bear_marks_outlive_the_event_cleanup(self):
+        self.bonus(1, "first_gift:sent", 24 * 200)
+        self.bonus(2, "first_gift:holdout", 24 * 200)
+        self.bonus(3, "raffle_tickets:2", 24 * 200)
+        events.Events.cleanup(type("E", (), {"store": self.store})(), NOW)
+        left = {u for (u,) in self.db.execute("SELECT user_id FROM events")}
+        self.assertEqual(left, {1, 2})
 
     def test_regular_price_message_offers_the_discount_channel_first(self):
         msg = campaign.rich_message("Привет!\nВы выбирали 500 звёзд, но не оплатили.", "cart", "Купить звёзды",
