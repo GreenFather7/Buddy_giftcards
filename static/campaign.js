@@ -142,15 +142,17 @@
   const FOR_STARS = { stars: 'для звёзд', gift: 'для подарков', topup: 'для Gram', games: 'для игр и карт' };
   const FOR_STEAM = { appstore: 'для App Store', steam: 'для Steam', playstation: 'для PlayStation', roblox: 'для Roblox',
     other: 'для других карт' };
+  const FOR_REF = { loyal: 'для постоянных', opened: 'смотрели рефералку', gifter: 'дарят другим' };
   const FOR_CART = { stars_regular: 'для обычной цены звёзд', stars: 'для цены подписчика', premium: 'для Premium',
     gift: 'для подарков', bear: 'для первой покупки: медведь' };
   const FOR = Object.assign({}, FOR_STARS, FOR_STEAM, { stars_regular: FOR_CART.stars_regular, premium: FOR_CART.premium,
-    bear: FOR_CART.bear });
+    bear: FOR_CART.bear }, FOR_REF);
 
   function forOptions(groupKey) {
     if (groupKey === 'rhythm' || groupKey === 'second') return FOR_STARS;
     if (groupKey === 'steam_rhythm' || groupKey === 'steam_second') return FOR_STEAM;
     if (groupKey === 'cart') return FOR_CART;
+    if (groupKey === 'ref_invite') return FOR_REF;
     return null;
   }
 

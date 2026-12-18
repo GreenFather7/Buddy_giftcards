@@ -49,12 +49,12 @@ class PickTest(Base):
             self.buy(1, ago(d))
         self.buy(2, ago(40)); self.buy(2, ago(30)); self.buy(2, ago(12))   # обычно 10–18 дней, прошло 12
         self.assertEqual(self.picked().get(1), ("rhythm", 100))
-        self.assertNotIn(2, self.picked())
+        self.assertNotEqual(self.picked().get(2, (None,))[0], "rhythm")   # рано (рефералке — можно)
 
     def test_short_rhythm_still_waits_a_week(self):
         for d in (9, 8, 7, 5):                  # покупает почти каждый день, молчит 5 дней
             self.buy(1, ago(d))
-        self.assertNotIn(1, self.picked())
+        self.assertNotEqual(self.picked().get(1, (None,))[0], "rhythm")   # пауза меньше недели (рефералке — можно)
         self.buy(2, ago(9)); self.buy(2, ago(8)); self.buy(2, ago(7, 1))
         self.assertEqual(self.picked().get(2), ("rhythm", 100))
 

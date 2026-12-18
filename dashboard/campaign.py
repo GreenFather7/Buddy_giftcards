@@ -39,12 +39,18 @@ BOLD = re.compile(r"\*\*(.+?)\*\*", re.S)
 # Кнопка — та же, что в меню бота звёзд (telegram_bot/callback_data.py и constans.py бота): сообщение уходит
 # от имени бота, поэтому нажатие обрабатывает сам бот и сразу открывает раздел.
 ACTIONS = {"premium": "premium", "premium_gift": "premium_gift", "rhythm": "stars", "second": "stars",
-           "lapsing": "shop", "dormant": "shop", "first": "stars"}
+           "lapsing": "shop", "dormant": "shop", "first": "stars", "ref_invite": "ref", "ref_active": "ref_mine"}
 # Новички: запустили бота и ничего не купили ни в одном из ботов — один раз, через 1 или 3 дня после запуска.
 FIRST_GROUPS = ("first", "steam_first", "gram_first")
 # Бросил оплату: открыл экран оплаты в боте звёзд и не оплатил (pay_screens) — через 2 или 24 часа, ровно про то,
 # что выбирал. Видел обычную цену (не подписан на канал) — «с подпиской дешевле» и кнопка подписки на канал скидки.
 CART = "cart"
+# Реферальная программа бота звёзд: 40% прибыли (после эквайринга) с покупок приглашённых — в USDT на баланс, вывод
+# в CryptoBot; за приглашённого — ещё и попытка в игре с медведями. Успех этих групп — новый приглашённый за неделю
+# после сообщения (а не покупка самого человека).
+REF_GROUPS = ("ref_invite", "ref_active")
+REF_PRODUCTS = {"loyal": "постоянные покупатели", "opened": "смотрели реферальную программу",
+                "gifter": "покупают подарки другим"}
 CART_PRODUCTS = {"stars_regular": "звёзды по обычной цене", "stars": "звёзды по цене подписчика",
                  "premium": "Premium", "gift": "подарки", "bear": "первая покупка: медведь в подарок"}
 # Первая покупка и медведь точно будет (правила бота first_gift.py: не в его контрольной группе, маржа покрывает) —
@@ -57,6 +63,8 @@ CHANNEL_BUTTON = "Подписаться на канал"
 BUTTONS = {"premium": "MENU_BUY_PREMIUM",   # выбор срока Premium
            "premium_gift": "PREMIUM_GIFT",  # «Подарить» в разделе Premium: бот спросит ник друга, потом срок
            "stars": "MENU_BUY_SELF",        # сколько звёзд купить (с подсказкой прошлого заказа)
+           "ref": "MENU_REFERRAL",          # «Реферальная программа»: личная ссылка, 40% прибыли с покупок друзей
+           "ref_mine": "MY_REFERRALS",      # «Мои рефералы»: приглашённые и баланс
            "shop": "BACK"}                  # главное меню бота
 # Рассылки трёх ботов. У групп ботов Steam и Gram ключ с приставкой бота (steam_rhythm, gram_second…): сообщение
 # уходит от имени того бота, где человек покупал, и кнопка — из меню этого бота.
@@ -129,6 +137,8 @@ def products_for(group):
     """Товары, для которых у группы бывают свои тексты: {} — тексты группы для всех."""
     if group == CART:
         return CART_PRODUCTS
+    if group == "ref_invite":
+        return REF_PRODUCTS
     return PRODUCTS if group in PRODUCT_GROUPS else STEAM_PRODUCTS if group in STEAM_PRODUCT_GROUPS else {}
 PRODUCT_ACTIONS = {"gift": ("GIFTS", ("6032937473162614352", "🎁")),          # кнопка «Подарки» в меню бота
                    "topup": (GRAM_BOT_URL, ("5771755323572359189", "💎")),     # Gram — теперь отдельный бот (ссылка)
@@ -179,6 +189,10 @@ PRODUCT_TEXTS = {   # тем, кто брал подарки или Gram, — н
                           "Оформить Premium"),
     ("cart", "gift"): ("Привет, {имя}!\nВы выбирали подарок, но не оплатили. Выбрать и оплатить можно за минуту.",
                        "Выбрать подарок"),
+    ("ref_invite", "opened"): ("Привет, {имя}!\nВы смотрели реферальную программу. За каждого друга вы получаете 40% "
+                               "прибыли с его покупок и шанс выиграть медведя.", "Пригласить друзей"),
+    ("ref_invite", "gifter"): ("Привет, {имя}!\nВы покупаете подарки друзьям. Пригласите их в Buddy, и вы будете получать "
+                               "40% прибыли с их покупок.", "Пригласить друзей"),
     ("cart", "bear"): ("Привет, {имя}!\nВы выбирали **{что}**, но не оплатили. За первую покупку мы подарим вам медведя "
                        "в Telegram.", "Купить и получить медведя"),
     # Steam-бот: «пора пополнить» — повторить то же; «вторая покупка» — что ещё можно пополнить в этом боте.
@@ -221,18 +235,18 @@ def last_product(product, bot="stars"):
 BUY_STAR = ("6005661956931850799", "⭐")
 PREMIUM_STAR = ("6136464120779638846", "⭐")
 HEAD_EMOJI = {"premium": PREMIUM_STAR, "premium_gift": PREMIUM_STAR, "rhythm": BUY_STAR, "second": BUY_STAR,
-              "first": BUY_STAR}
+              "first": BUY_STAR, "ref_invite": (TEXT_EMOJI["🎁"], "🎁"), "ref_active": (TEXT_EMOJI["🎁"], "🎁")}
 HEAD_ONLY = {"rhythm": "⭐", "second": "⭐"}
 NAME_MAX = 24
 NAME_OK = re.compile(r"[^\W\d_]", re.U)  # в имени должна быть хоть одна буква
 NAME_SAFE = re.compile(r"[^\w\s'’-]", re.U)
-KNOWN = ("звёзды", "дата", "имя", "gram", "сервис", "что")
+KNOWN = ("звёзды", "дата", "имя", "gram", "сервис", "что", "баланс")
 OWN_PLACEHOLDER = {"дата": ("premium",), "звёзды": ("rhythm", "second"),   # чья подстановка: у других групп её нет
                    "сервис": ("rhythm", "second"), "gram": ("gram_rhythm", "gram_second", "gram_away"),
-                   "что": ("cart",)}
+                   "что": ("cart",), "баланс": ("ref_active",)}
 OWN_WHERE = {"дата": "у группы «Кончается Premium»", "звёзды": "у групп «Пора пополнить» и «Вторая покупка» бота звёзд",
              "сервис": "у групп «Пора пополнить» и «Вторая покупка» бота звёзд (для игр и карт)",
-             "gram": "у групп Gram-бота", "что": "у группы «Бросил оплату»"}
+             "gram": "у групп Gram-бота", "что": "у группы «Бросил оплату»", "баланс": "у группы «Уже приглашает»"}
 
 # Сроки по группам: (метка, значение). premium — за сколько дней до конца Premium; premium_gift — дней после
 # покупки своего Premium; rhythm — во сколько раз пауза длиннее обычной; second — дней после единственной
@@ -262,7 +276,13 @@ for _bot in ("steam", "gram"):
 ARMS[CART] = (("0.25", 0.25), ("2", 2), ("24", 24))
 CLASSIC[CART] = "2"
 ARM_TITLES[CART] = "через {} ч после брошенной оплаты"
-ARM_NAMES = {(CART, "0.25"): "через 15 мин после брошенной оплаты"}   # где «0,25 ч» читается хуже
+ARM_NAMES = {(CART, "0.25"): "через 15 мин после брошенной оплаты"}
+ARMS["ref_invite"] = (("1", 1), ("3", 3))     # дней после удачной покупки — пока человек доволен
+CLASSIC["ref_invite"] = "1"
+ARM_TITLES["ref_invite"] = "через {} дн. после покупки"
+ARMS["ref_active"] = (("30", 30), ("60", 60))  # раз в сколько дней тем, кто уже приглашает
+CLASSIC["ref_active"] = "30"
+ARM_TITLES["ref_active"] = "раз в {} дней"   # где «0,25 ч» читается хуже
 # Новички: через сколько дней после первого запуска бота написать (покупают почти только в первые сутки).
 for _key in FIRST_GROUPS:
     ARMS[_key] = (("1", 1), ("3", 3))
@@ -338,6 +358,9 @@ _NOW = {
     "steam_first": "Привет, {имя}!\nВы заглядывали в Buddy. Пополнить Steam, App Store, PlayStation или Roblox можно "
                    "прямо здесь.",
     "gram_first": "Привет, {имя}!\nВы заглядывали в Buddy. Gram можно купить прямо здесь, от 1 до 100 за раз.",
+    # Реферальная программа: пригласить друзей (первый текст — постоянным покупателям) и тем, кто уже приглашает.
+    "ref_invite": "Привет, {имя}!\nПриглашайте друзей в Buddy: вы будете получать 40% нашей прибыли с их покупок.",
+    "ref_active": "Привет, {имя}!\nВаши друзья покупают в Buddy, на вашем балансе **{баланс}**. Пригласите ещё, и он будет расти.",
     # Бросил оплату, видел обычную цену: с подпиской на канал дешевле (кнопка подписки — сама, см. rich_message).
     "cart": "Привет, {имя}!\nВы выбирали **{что}**, но не оплатили. Подпишитесь на наш канал, и звёзды будут дешевле.",
 }
@@ -653,6 +676,7 @@ def seed(db, groups, now):
     db.execute("UPDATE wb_variants SET product='stars' WHERE source='base' AND product IS NULL AND grp IN (%s)"
                % ",".join("?" * len(PRODUCT_GROUPS)), PRODUCT_GROUPS)
     db.execute("UPDATE wb_variants SET product='stars_regular' WHERE source='base' AND product IS NULL AND grp=?", (CART,))
+    db.execute("UPDATE wb_variants SET product='loyal' WHERE source='base' AND product IS NULL AND grp='ref_invite'")
     # У Steam-бота первый текст групп «пора пополнить» и «вторая покупка» — для «других карт».
     db.execute("UPDATE wb_variants SET product='other' WHERE source='base' AND product IS NULL AND grp IN (%s)"
                % ",".join("?" * len(STEAM_PRODUCT_GROUPS)), STEAM_PRODUCT_GROUPS)
@@ -665,6 +689,7 @@ def seed(db, groups, now):
             db.execute("INSERT INTO wb_variants(grp,text,button,status,source,why,created,product) "
                        "VALUES(?,?,?,'pending','base',?,?,?)",
                        (grp, text, label, ("бросил оплату: " + CART_PRODUCTS[product]) if grp == CART
+                        else ("пригласить друзей: " + REF_PRODUCTS[product]) if grp == "ref_invite"
                         else "для тех, кто в последний раз брал " + PRODUCT_LABELS[product], now, product))
 
 
@@ -732,14 +757,25 @@ def outcomes(db, now, days=LEARN_DAYS):
     [(группа, контроль, срок, вариант, отправлено, купил, ₽, свежий, когда выбран)]."""
     t = datetime.strptime(now[:19], FMT)
     since, closed = (t - timedelta(days=days)).strftime(FMT), (t - timedelta(days=WINDOW_DAYS)).strftime(FMT)
+    win = "+%d days" % WINDOW_DAYS
     rows = db.execute(
-        "SELECT w.day, w.reason, w.control, w.arm, w.variant, w.sent IS NOT NULL, COUNT(o.ts), COALESCE(SUM(o.rub),0), "
-        "w.fresh, w.at FROM winback w LEFT JOIN orders o ON o.user_id=w.user_id AND o.state=1 AND o.ts>w.at "
-        "AND o.ts<=datetime(w.at, ?) WHERE w.at>=? AND w.at<? AND COALESCE(w.skipped,0)=0 GROUP BY w.day, w.user_id",
-        ("+%d days" % WINDOW_DAYS, since, closed)).fetchall()
+        "SELECT w.day, w.reason, w.control, w.arm, w.variant, w.sent IS NOT NULL, " + SUCCESS_SQL + ", " + RUB_SQL + ", "
+        "w.fresh, w.at FROM winback w WHERE w.at>=? AND w.at<? AND COALESCE(w.skipped,0)=0",
+        (win, win, win, since, closed)).fetchall()
     sending = {r[0] for r in rows if r[5]}
     return [(reason, control, arm, variant, sent, 1 if bought else 0, rub, fresh, at)
             for day, reason, control, arm, variant, sent, bought, rub, fresh, at in rows if day in sending]
+
+
+_REF_IN = "(%s)" % ",".join("'%s'" % g for g in REF_GROUPS)
+# Успех выбора за неделю: у реферальных групп — сколько новых приглашённых (запустили бота по его ссылке),
+# у остальных — сколько покупок; рубли — только у покупок. Параметры: окно (дважды для успеха, раз для рублей).
+SUCCESS_SQL = ("CASE WHEN w.reason IN " + _REF_IN + " THEN (SELECT COUNT(*) FROM ref_pairs rp JOIN users u "
+               "ON u.user_id=rp.ref WHERE rp.owner=w.user_id AND u.reg>w.at AND u.reg<=datetime(w.at, ?)) "
+               "ELSE (SELECT COUNT(*) FROM orders o WHERE o.user_id=w.user_id AND o.state=1 AND o.ts>w.at "
+               "AND o.ts<=datetime(w.at, ?)) END")
+RUB_SQL = ("CASE WHEN w.reason IN " + _REF_IN + " THEN 0 ELSE (SELECT COALESCE(SUM(o.rub),0) FROM orders o "
+           "WHERE o.user_id=w.user_id AND o.state=1 AND o.ts>w.at AND o.ts<=datetime(w.at, ?)) END")
 
 
 def hour_outcomes(db, now, days=LEARN_DAYS):
@@ -750,7 +786,8 @@ def hour_outcomes(db, now, days=LEARN_DAYS):
     rows = db.execute(
         "SELECT w.day, w.hour_arm, w.control, w.sent IS NOT NULL, COUNT(o.ts) FROM winback w LEFT JOIN orders o "
         "ON o.user_id=w.user_id AND o.state=1 AND o.ts>w.at AND o.ts<=datetime(w.at, ?) "
-        "WHERE w.at>=? AND w.at<? AND w.hour_arm IS NOT NULL AND COALESCE(w.skipped,0)=0 GROUP BY w.day, w.user_id",
+        "WHERE w.at>=? AND w.at<? AND w.hour_arm IS NOT NULL AND COALESCE(w.skipped,0)=0 AND w.reason NOT IN "
+        + _REF_IN + " GROUP BY w.day, w.user_id",
         ("+%d days" % WINDOW_DAYS, since, closed)).fetchall()
     sending = {r[0] for r in rows if r[3]}
     stats = {label: [0, 0, 0, 0] for label, _ in HOURS}
@@ -935,7 +972,9 @@ def progress(db, now):
     кто купил бы и так (против контроля той же недели), и рублей сверх на одно сообщение.
     «Сейчас» и «начало» — последние и первые недели вместе; change — на сколько процентов стало лучше."""
     weeks = {}
-    for _, control, _, _, sent, bought, rub, _, at in outcomes(db, now, days=PROGRESS_WEEKS * 7 + WINDOW_DAYS):
+    for reason, control, _, _, sent, bought, rub, _, at in outcomes(db, now, days=PROGRESS_WEEKS * 7 + WINDOW_DAYS):
+        if reason in REF_GROUPS:                 # у рефералки успех — приглашённый, не покупка: отдельно
+            continue
         day = datetime.strptime(at[:10], "%Y-%m-%d")
         w = weeks.setdefault((day - timedelta(days=day.weekday())).strftime("%Y-%m-%d"), [0, 0, 0, 0, 0.0, 0.0])
         if control:
@@ -977,7 +1016,9 @@ def overall(db, now):
     тех, кому не писали (контроль), сколько людей и рублей рассылка вернула сверх них и уровень работы."""
     n = b = cn = cb = 0
     r = cr = 0.0
-    for _, control, _, _, sent, bought, rub, _, _ in outcomes(db, now, days=3650):
+    for reason, control, _, _, sent, bought, rub, _, _ in outcomes(db, now, days=3650):
+        if reason in REF_GROUPS:
+            continue
         if control:
             cn, cb, cr = cn + 1, cb + bought, cr + rub
         elif sent:

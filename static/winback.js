@@ -11,7 +11,7 @@
   const share = (part, all) => (all > 0 ? Math.round(part / all * 100) + '%' : '—');
   // Что бот подставит каждому своё: подписи для плашек в тексте
   const SLOTS = { 'звёзды': 'сколько брал', 'дата': 'дата конца', 'имя': 'имя', gram: 'сколько Gram брал',
-    'сервис': 'что пополнял', 'что': 'что выбирал' };
+    'сервис': 'что пополнял', 'что': 'что выбирал', 'баланс': 'баланс в USDT' };
 
   function plural(n, one, few, many) {
     const t = Math.abs(n) % 100, u = t % 10;
@@ -87,7 +87,8 @@
     return box;
   }
 
-  const HEAD_EMOJI = { premium: '⭐', premium_gift: '⭐', rhythm: '⭐', second: '⭐', first: '⭐', cart: '⭐' };   // как campaign.HEAD_EMOJI
+  const HEAD_EMOJI = { premium: '⭐', premium_gift: '⭐', rhythm: '⭐', second: '⭐', first: '⭐', cart: '⭐',
+    ref_invite: '🎁', ref_active: '🎁' };   // как campaign.HEAD_EMOJI
   const PRODUCT_HEAD = { gift: '🎁', topup: '💰' };   // у подарков в Telegram — значок того подарка, что человек дарил
   // Steam-бот — значок раздела товара (campaign.STEAM_HEAD), Gram-бот — значок Gram (campaign.GRAM_HEAD).
   const STEAM_HEAD = { appstore: '🍏', steam: '🎮', playstation: '🎮', roblox: '🎮' };

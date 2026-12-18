@@ -63,6 +63,10 @@ GIVE_UP = 90              # с 90 дней — «давно ушли» (dormant)
 USER_TABLES = {"stars": "users", "steam": "steam_users", "gram": "gram_users"}   # где у бота отмечены админы
 FIRST_MAX_DAYS = 10       # новичок — запустил бота не раньше стольких дней назад (дальше почти не покупают)
 NEWBIE_CAP = 600          # новичкам — свой лимит в день у каждого бота: им пишем сразу, а не в очереди за покупателями
+REF_CAP = 300             # рефералке — свой лимит в день: она не про возврат, не отнимает места у покупателей
+REF_EVERY_DAYS = 30       # про рефералку одному человеку — не чаще
+REF_RECENT_DAYS = 14      # «пригласи друзей» — пока покупка свежая: не позже стольких дней после неё
+REF_MIN_BALANCE = 1.0     # «уже приглашает» — когда на балансе есть что показать, USDT
 CART_CAP = 400            # «бросил оплату» — свой лимит в день: писать надо в течение часов, а не в очереди
 CART_MAX_HOURS = 48       # экран оплаты старше — уже не догоняем
 CART_MIN_HOURS = 0.25     # раньше 15 минут после экрана — не трогаем (человек ещё может платить)
@@ -80,6 +84,9 @@ CREATE TABLE IF NOT EXISTS winback(
   at TEXT NOT NULL, qty INTEGER, sent TEXT, ok INTEGER,
   PRIMARY KEY(day, user_id)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS winback_user ON winback(user_id, at);
+CREATE TABLE IF NOT EXISTS ref_pairs(owner INTEGER NOT NULL, ref INTEGER NOT NULL, PRIMARY KEY(owner, ref)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ref_pairs_ref ON ref_pairs(ref);
+CREATE TABLE IF NOT EXISTS ref_balance(user_id INTEGER PRIMARY KEY, balance REAL, total REAL, status TEXT);
 """ + campaign.SCHEMA
 DEFAULT_CAP = 800         # человек в день, кому пишем, когда рассылка включена (вкладка «Возвраты» меняет)
 MONTHS_GEN = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
@@ -143,6 +150,15 @@ GROUPS = (
             "цену — что с подпиской на канал дешевле",
      "text": campaign._NOW["cart"],
      "button": "Купить звёзды", "new": True},
+    {"key": "ref_invite", "bot": "stars", "tier": 7, "title": "Рефералка: пригласи друзей",
+     "who": "Купил 2 раза и больше или дарит подарки другим, а друзей ещё не приглашал: через 1–3 дня после покупки, "
+            "не чаще раза в месяц",
+     "text": campaign._NOW["ref_invite"],
+     "button": "Пригласить друзей", "new": True},
+    {"key": "ref_active", "bot": "stars", "tier": 7, "title": "Рефералка: уже приглашает",
+     "who": "Уже пригласил друзей и на реферальном балансе от 1 USDT: раз в месяц-два — сколько накопилось",
+     "text": campaign._NOW["ref_active"],
+     "button": "Мои рефералы", "new": True},
     {"key": "first", "bot": "stars", "tier": 6, "title": "Новички: первая покупка",
      "who": "Запустил бота звёзд и ничего не купил ни в одном из ботов: один раз, через 1–3 дня после запуска",
      "text": campaign._NOW["first"],
@@ -386,7 +402,54 @@ def pick(con, now, arm_weights=None, sending_on=False, allow=None):
                 best[uid] = (uid, reason, qty, arm, params, fresh)
     for item in _newcomers(con, t, last_any, past, blocked, arm_weights, allow):
         best.setdefault(item[0], item)            # кто хоть раз покупал — уже выше, новичок — только без покупок
+    for item in _referrals(con, t, histories["stars"], past, blocked, arm_weights, allow):
+        best.setdefault(item[0], item)            # рефералка — только кому сегодня не пишем про покупки
     return list(best.values())
+
+
+def _referrals(con, t, history, past, blocked, arm_weights, allow):
+    """Рефералка бота звёзд. «Пригласи друзей» — кто купил 2 раза и больше или дарит подарки другим, а друзей ещё не
+    приглашал: через 1 или 3 дня после покупки (не позже REF_RECENT_DAYS); текст — для смотревших реферальный раздел,
+    для дарящих или постоянных. «Уже приглашает» — есть приглашённые и на балансе от REF_MIN_BALANCE USDT: раз в 30
+    или 60 дней. Про рефералку одному человеку — не чаще раза в REF_EVERY_DAYS."""
+    visits, last = history[0], history[1]
+    owners = {u for (u,) in con.execute("SELECT DISTINCT owner FROM ref_pairs")}
+    balance = dict(con.execute("SELECT user_id, balance FROM ref_balance WHERE balance IS NOT NULL"))
+    gifters = {u for (u,) in con.execute("SELECT DISTINCT user_id FROM orders WHERE bot='stars' AND state=1 AND self=0")}
+    try:
+        opened = {u for (u,) in con.execute("SELECT DISTINCT user_id FROM events WHERE bot='stars' AND kind='click' "
+                                            "AND detail IN ('MENU_REFERRAL','MY_REFERRALS')")}
+    except Exception:  # журнала действий нет — без этого признака
+        opened = set()
+    out = []
+    for uid in visits:
+        if (uid, "stars") in blocked:
+            continue
+        mine = past.get(uid, ())
+        if any((t.date() - at.date()).days < REST_DAYS for _, at in mine) or \
+                any(r in campaign.REF_GROUPS and (t - at).days < REF_EVERY_DAYS for r, at in mine):
+            continue
+        if uid in owners:
+            money = balance.get(uid) or 0
+            if money < REF_MIN_BALANCE:
+                continue
+            label, every = campaign.arm_for(uid, "ref_active", arm_weights)
+            if any(r == "ref_active" and (t - at).days < every for r, at in mine):
+                continue
+            item = (uid, "ref_active", None, label, {"баланс": "%s USDT" % ("{:.2f}".format(money)).replace(".", ",")}, True)
+        else:
+            if len(visits[uid]) < 2 and uid not in gifters:
+                continue
+            label, after = campaign.arm_for(uid, "ref_invite", arm_weights)
+            age = (t - last[uid]).total_seconds() / 86400
+            if age < after or age > REF_RECENT_DAYS:
+                continue
+            kind = "opened" if uid in opened else "gifter" if uid in gifters else "loyal"
+            item = (uid, "ref_invite", None, label, {"товар": kind}, age - after < FRESH_DAYS)
+        if allow is not None and not allow(item[0], item[1], item[4]):
+            continue
+        out.append(item)
+    return out
 
 
 def _newcomers(con, t, last_any, past, blocked, arm_weights, allow):
@@ -506,9 +569,9 @@ def assign(db, now, bots=None):
     for uid, reason, qty, arm, params, fresh in picks:
         bot = campaign.bot_of(reason)
         control = int(in_control(day, uid))
-        newbie = reason in campaign.FIRST_GROUPS        # у новичков — свой лимит, не в очереди за покупателями
-        if on and treated[(bot, newbie)] >= (NEWBIE_CAP if newbie else cap):
-            continue
+        newbie = "first" if reason in campaign.FIRST_GROUPS else "ref" if reason in campaign.REF_GROUPS else ""
+        if on and treated[(bot, newbie)] >= {"first": NEWBIE_CAP, "ref": REF_CAP}.get(newbie, cap):
+            continue                                    # у новичков и рефералки — свои лимиты, не в очереди за покупателями
         # Пока рассылка выключена — только замер: вариант не нужен. Включена — человеку нужен текст, который
         # к нему подходит (хватает подстановок); нет такого — не выбираем ни его, ни его «контрольного двойника».
         # Текст, который ему уже уходил, — только если другого подходящего нет.
@@ -631,11 +694,11 @@ def report(con, now):
     t = _dt(now)
     since, closed = _fmt(t - timedelta(days=RESULT_DAYS + WINDOW_DAYS)), _fmt(t - timedelta(days=WINDOW_DAYS))
     last_day = (con.execute("SELECT MAX(day) FROM winback").fetchone() or (None,))[0]
+    win = "+%d days" % WINDOW_DAYS
     rows = con.execute(
-        "SELECT w.day, w.reason, w.control, w.sent IS NOT NULL, w.ok, w.at, COUNT(o.ts), COALESCE(SUM(o.rub),0) "
-        "FROM winback w LEFT JOIN orders o ON o.user_id=w.user_id AND o.state=1 AND o.ts>w.at "
-        "AND o.ts<=datetime(w.at, ?) WHERE (w.at>=? OR w.day=?) AND COALESCE(w.skipped,0)=0 GROUP BY w.day, w.user_id",
-        ("+%d days" % WINDOW_DAYS, since, last_day or "")).fetchall()
+        "SELECT w.day, w.reason, w.control, w.sent IS NOT NULL, w.ok, w.at, " + campaign.SUCCESS_SQL + ", "
+        + campaign.RUB_SQL + " FROM winback w WHERE (w.at>=? OR w.day=?) AND COALESCE(w.skipped,0)=0",
+        (win, win, win, since, last_day or "")).fetchall()
     sent_days = {r[0] for r in rows if r[3]}
     acc = {k: {"last": [0, 0], "waiting": 0, "res": [0, 0, 0.0, 0, 0, 0.0], "base": [0, 0], "delivered": 0}
            for k in KEYS}

@@ -23,6 +23,7 @@ KEEP_DAYS = 180
 PAGES = 4
 PAGE = 20000
 LABELS_EVERY = 6 * 3600
+REF_EVERY = 6 * 3600       # рефералы и их балансы (бот звёзд) — целиком, раз в 6 часов: таблицы небольшие
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events(
   bot TEXT NOT NULL, id TEXT NOT NULL, user_id INTEGER, ts TEXT, kind TEXT, detail TEXT, product TEXT,
@@ -55,6 +56,7 @@ class Events:
         self.store.db.executescript(SCHEMA)
         self.store.db.commit()
         self._labels_at = 0
+        self._ref_at = 0
 
     # ---- чтение API ----
 
@@ -110,7 +112,45 @@ class Events:
                     break
         self._pay_screens(now)
         self._labels(now)
+        self._referrals()
         return saved
+
+    def _all(self, table):
+        """Вся таблица бота звёзд постранично (у таблиц без даты — только после ключа)."""
+        cols, rows, after = [], [], None
+        for _ in range(50):
+            params = {"limit": PAGE}
+            if after is not None:
+                params["after"] = after
+            data = self.client.get("/data/" + table, params, guard=True)
+            cols = data.get("columns") or cols
+            rows += data.get("rows") or []
+            after = data.get("next_after")
+            if after is None:
+                break
+        return cols, rows
+
+    def _referrals(self):
+        """Кто кого пригласил (referrals) и реферальные балансы (referral_balance) — заменяем целиком."""
+        if time.time() - self._ref_at < REF_EVERY:
+            return
+        db = self.store.db
+        cols, rows = self._all("referrals")
+        i = {c: n for n, c in enumerate(cols)}
+        pairs = [(r[i["owner_user_id"]], r[i["referral_user_id"]]) for r in rows
+                 if "owner_user_id" in i and isinstance(r[i["owner_user_id"]], int) and isinstance(r[i["referral_user_id"]], int)]
+        bcols, brows = self._all("referral_balance")
+        j = {c: n for n, c in enumerate(bcols)}
+        balances = [(r[j["user_id"]], r[j.get("balance")] if "balance" in j else None, r[j["total"]] if "total" in j else None,
+                     r[j["status"]] if "status" in j else None) for r in brows if "user_id" in j and r[j["user_id"]]]
+        if pairs:                                  # пустой ответ — не стираем то, что было
+            db.execute("DELETE FROM ref_pairs")
+            db.executemany("INSERT OR IGNORE INTO ref_pairs(owner, ref) VALUES(?,?)", pairs)
+        if balances:
+            db.execute("DELETE FROM ref_balance")
+            db.executemany("INSERT OR REPLACE INTO ref_balance(user_id, balance, total, status) VALUES(?,?,?,?)", balances)
+        db.commit()
+        self._ref_at = time.time()
 
     def _save(self, bot, cols, rows, kind_col, admins):
         if not rows:
