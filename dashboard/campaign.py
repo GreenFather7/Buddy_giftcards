@@ -46,7 +46,10 @@ FIRST_GROUPS = ("first", "steam_first", "gram_first")
 # что выбирал. Видел обычную цену (не подписан на канал) — «с подпиской дешевле» и кнопка подписки на канал скидки.
 CART = "cart"
 CART_PRODUCTS = {"stars_regular": "звёзды по обычной цене", "stars": "звёзды по цене подписчика",
-                 "premium": "Premium", "gift": "подарки"}
+                 "premium": "Premium", "gift": "подарки", "bear": "первая покупка: медведь в подарок"}
+# Первая покупка и медведь точно будет (правила бота first_gift.py: не в его контрольной группе, маржа покрывает) —
+# говорим про подарок. Кнопка — раздел того, что выбирал (card): звёзды или Premium.
+BEAR_HEAD = ("5967800016331346187", "🧸")      # медведь — анимированный значок бота звёзд
 CART_ACTIONS = {"stars_regular": "MENU_BUY_SELF", "stars": "MENU_BUY_SELF", "premium": "MENU_BUY_PREMIUM",
                 "gift": "GIFTS"}
 CHANNEL_URL = "https://t.me/stars_buddy"    # канал «Звёзды • Buddy»: подписчикам звёзды дешевле (цена подписчика)
@@ -176,6 +179,8 @@ PRODUCT_TEXTS = {   # тем, кто брал подарки или Gram, — н
                           "Оформить Premium"),
     ("cart", "gift"): ("Привет, {имя}!\nВы выбирали подарок, но не оплатили. Выбрать и оплатить можно за минуту.",
                        "Выбрать подарок"),
+    ("cart", "bear"): ("Привет, {имя}!\nВы выбирали **{что}**, но не оплатили. За первую покупку мы подарим вам медведя "
+                       "в Telegram.", "Купить и получить медведя"),
     # Steam-бот: «пора пополнить» — повторить то же; «вторая покупка» — что ещё можно пополнить в этом боте.
     ("steam_rhythm", "appstore"): ("Привет, {имя}!\nВ прошлый раз вы пополняли App Store. Повторим?", "Пополнить App Store"),
     ("steam_rhythm", "steam"): ("Привет, {имя}!\nВ прошлый раз вы пополняли Steam. Повторим?", "Пополнить Steam"),
@@ -572,8 +577,9 @@ def rich_message(text, group, label, months=None, product=None, gift=None, card=
     bot = bot_of(group)
     if bot == "steam" or product == "games":   # значок сервиса: App Store, Steam, PlayStation, Roblox, Google Play…
         head = service_icon(product, card)
-    elif group == CART:                         # бросил оплату: звезда, звезда Premium или значок того подарка
-        head = head_icon("gift", gift) if product == "gift" else _emoji(*(PREMIUM_STAR if product == "premium" else BUY_STAR))
+    elif group == CART:                         # бросил оплату: медведь, звезда, звезда Premium или значок подарка
+        head = _emoji(*BEAR_HEAD) if product == "bear" else head_icon("gift", gift) if product == "gift" else \
+            _emoji(*(PREMIUM_STAR if product == "premium" else BUY_STAR))
     elif bot == "gram":
         head = _emoji(*GRAM_HEAD)
     else:
@@ -588,6 +594,8 @@ def rich_message(text, group, label, months=None, product=None, gift=None, card=
     if head and blocks:
         blocks[0] = dict(blocks[0], text=[head, " "] + blocks[0]["text"])
     buttons = [button(group, label, premium, bare=bool(head or emoji_ids(blocks)), product=product)]
+    if group == CART and product == "bear" and label.strip() != "Открыть Buddy":   # раздел того, что выбирал
+        buttons[0] = dict(buttons[0], callback_data=CART_ACTIONS.get(card, "MENU_BUY_SELF"))
     if group == CART and product == "stars_regular":     # сначала подписаться (звёзды дешевле), потом купить заново
         buttons.insert(0, {"text": CHANNEL_BUTTON, "style": "primary", "url": CHANNEL_URL})
     blocks.append({"type": "buttons", "buttons": buttons})

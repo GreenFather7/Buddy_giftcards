@@ -66,6 +66,8 @@ class CartTest(unittest.TestCase):
         self.screen(5, 3); self.buy(5, 2)                              # потом купил — не пишем
         self.screen(6, 4); self.screen(6, 3, paid=1)                   # следом оплатил другой экран
         self.screen(7, 60)                                             # давно — не догоняем
+        for uid in (1, 2, 3):
+            self.buy(uid, 500)                                         # уже покупали — медведь не за эту покупку
         winback.assign_carts(self.db, NOW)
         got = self.rows()
         self.assertEqual(got[1], ("cart", {"что": "500 звёзд", "товар": "stars_regular"}))
@@ -94,6 +96,26 @@ class CartTest(unittest.TestCase):
         arm = self.db.execute("SELECT arm FROM winback WHERE user_id=1").fetchone()[0]
         self.assertEqual(arm, "0.25")
         self.assertEqual(campaign.ARM_NAMES[("cart", "0.25")], "через 15 мин после брошенной оплаты")
+
+    def test_first_purchase_with_a_sure_bear_hears_about_the_bear(self):
+        import zlib
+        gets = [u for u in range(1, 400) if zlib.crc32(str(u).encode()) % 100 >= 50][:4]
+        holdout = next(u for u in range(1, 400) if zlib.crc32(str(u).encode()) % 100 < 50)
+        self.screen(gets[0], 3, stars=500)                              # первая покупка, 500 звёзд — медведь будет
+        self.screen(gets[1], 3, product="premium", stars=None, months=3)
+        self.screen(gets[2], 3, stars=100)                              # маленький заказ — маржи может не хватить
+        self.screen(gets[3], 3, stars=500); self.buy(gets[3], 100)      # уже покупал — медведя не будет
+        self.screen(holdout, 3, stars=500)                              # контрольная группа бота — медведя нет
+        winback.assign_carts(self.db, NOW)
+        got = self.rows()
+        self.assertEqual(got[gets[0]][1], {"что": "500\u00a0звёзд", "товар": "bear", "карта": "stars"})
+        self.assertEqual(got[gets[1]][1]["товар"], "bear")
+        for uid in (gets[2], gets[3], holdout):
+            self.assertEqual(got[uid][1]["товар"], "stars_regular")    # обычное напоминание, без обещания
+        msg = campaign.rich_message("Привет!\nЗа первую покупку — медведь.", "cart", "Купить и получить медведя",
+                                    product="bear", card="premium")
+        self.assertEqual(msg["blocks"][0]["text"][0], campaign._emoji(*campaign.BEAR_HEAD))
+        self.assertEqual(msg["blocks"][-1]["buttons"][0]["callback_data"], "MENU_BUY_PREMIUM")
 
     def test_regular_price_message_offers_the_discount_channel_first(self):
         msg = campaign.rich_message("Привет!\nВы выбирали 500 звёзд, но не оплатили.", "cart", "Купить звёзды",

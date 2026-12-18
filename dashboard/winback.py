@@ -42,6 +42,7 @@ Steam и карты бот звёзд продаёт и сам (товар games
 import hashlib
 import json
 import statistics
+import zlib
 from collections import defaultdict
 from datetime import datetime, timedelta
 
@@ -65,6 +66,10 @@ NEWBIE_CAP = 600          # новичкам — свой лимит в день
 CART_CAP = 400            # «бросил оплату» — свой лимит в день: писать надо в течение часов, а не в очереди
 CART_MAX_HOURS = 48       # экран оплаты старше — уже не догоняем
 CART_MIN_HOURS = 0.25     # раньше 15 минут после экрана — не трогаем (человек ещё может платить)
+# Медведь за первую покупку — правила бота звёзд (first_gift.py, /api/agent/guide): контрольная группа бота —
+# crc32(str(user_id)) % 100 < 50, медведя нет никогда; маржа: звёзд от 200 (меньше бывает low_margin) и Premium.
+BEAR_HOLDOUT_PERCENT = 50
+BEAR_MIN_STARS = 200
 CART_HOURS = (10, 22)     # догоняем в течение дня: ночью не пишем, поздние — утром
 DORMANT_MAX = 3 * 365     # старше — уже не пробуем
 FEW = 30                  # меньше стольких в контроле — сравнение неточное
@@ -532,6 +537,16 @@ def _cart_what(product, stars, months):
     return "подарок" if product == "gift" else None
 
 
+def _bear_sure(db, uid, product, stars):
+    """Получит ли человек медведя за эту покупку: первая оплаченная покупка в боте звёзд, не контрольная группа бота
+    и маржи заказа точно хватает (звёзд от BEAR_MIN_STARS или Premium)."""
+    if zlib.crc32(str(uid).encode()) % 100 < BEAR_HOLDOUT_PERCENT:
+        return False
+    if not (product == "premium" or (product == "stars" and (stars or 0) >= BEAR_MIN_STARS)):
+        return False
+    return db.execute("SELECT 1 FROM orders WHERE user_id=? AND state=1 AND bot='stars' LIMIT 1", (uid,)).fetchone() is None
+
+
 def assign_carts(db, now, bots=None):
     """В течение дня (CART_HOURS): кто бросил оплату в боте звёзд — через свой срок (2 или 24 часа после экрана)
     один раз на экран, если с тех пор ничего не купил ни в одном из ботов. Пишем сразу (час — сейчас), контроль — 15%,
@@ -580,6 +595,10 @@ def assign_carts(db, now, bots=None):
         params = {"что": what, "товар": kind}
         if product == "gift" and gift_id:
             params["подарок"] = gift_id
+        if _bear_sure(db, uid, product, stars):          # первая покупка и медведь точно будет — говорим про него
+            bear = dict(params, товар="bear", карта=product)
+            if campaign.variant_for(uid, day, campaign.CART, bear, active, learned.get("variants")) is not None:
+                params = bear
         control = int(in_control(day, uid))
         variant = None if control else campaign.variant_for(uid, day, campaign.CART, params, active,
                                                             learned.get("variants"))
