@@ -65,6 +65,8 @@ def export(con):
                       "любая кнопка открывает покупку Gram",
             "limits": {"text_max": campaign.TEXT_MAX, "button_max": campaign.BUTTON_MAX, "per_group": PER_GROUP},
             "sending": lab["sending"], "total_30d": rep["total"], "progress": lab["progress"], "groups": groups,
+            "safety": lab["safety"],     # повторы одному человеку (должно быть 0), тот же текст, без ответа Telegram
+            "send_time": lab["hours"],   # своё время каждого против «всем в 17:00», прирост к контролю
             "journal": lab["journal"]}
 
 

@@ -129,7 +129,7 @@ class AssignTest(Base):
     def test_picks_once_a_day_after_pick_hour(self):
         for u in range(1, 201):
             self.buy(u, ago(25))
-        self.assertEqual(winback.assign(self.db, "2026-12-16 16:59:00"), 0)
+        self.assertEqual(winback.assign(self.db, "2026-12-16 09:59:00"), 0)
         self.assertEqual(winback.assign(self.db, NOW), 200)
         self.assertEqual(winback.assign(self.db, "2026-12-16 23:00:00"), 0)
         control = self.db.execute("SELECT SUM(control) FROM winback").fetchone()[0]

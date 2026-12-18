@@ -18,6 +18,11 @@
 Steam и карты бот звёзд продаёт и сам (товар games, {сервис}); раздел Gram в нём выключен — кнопка ведёт в Gram-бот.
 Пока рассылка включена и людей больше лимита, первыми идут «тёплые» группы, «давно ушли» — на остаток.
 Лимит в день — у каждого бота свой.
+
+Когда писать: выбор — в 10:00, а пишет бот каждому в его час — когда этот человек обычно платит (по всем его
+покупкам во всех ботах; campaign.send_hour), часть людей для сравнения — в 17:00. Купил после выбора и до своего
+часа — не пишем. Перед каждой отправкой — последняя проверка: писали ли ему на этой неделе (sender._hold).
+Тот же текст человеку второй раз не уходит, пока есть другой подходящий.
 Срок у каждого человека свой и подбирается по итогам (campaign.py).
 После 90 дней — своя группа и редкие попытки: сами почти не возвращаются, а частые сообщения ведут к блокировке.
 Покупки в течение суток — одна покупка (человек оплатил два экрана подряд).
@@ -43,7 +48,7 @@ from datetime import datetime, timedelta
 from . import campaign
 
 FMT = "%Y-%m-%d %H:%M:%S"
-PICK_HOUR = 17            # выбор раз в день после 17:00 по часам бота — к вечерней рассылке
+PICK_HOUR = 10            # выбор раз в день после 10:00 по часам бота; пишем каждому в его час (campaign.HOURS)
 CONTROL_PCT = 15
 WINDOW_DAYS = 7           # покупка за столько дней после выбора — «вернулся»
 REST_DAYS = 7             # одного человека выбираем не чаще
@@ -354,6 +359,34 @@ def pick(con, now, arm_weights=None, sending_on=False, allow=None):
     return list(best.values())
 
 
+def _chunks(ids, size=500):
+    ids = list(ids)
+    for start in range(0, len(ids), size):
+        yield ids[start:start + size]
+
+
+def usual_hours(con, uids):
+    """Свой час каждого: когда он обычно платит — по всем его покупкам во всех ботах (campaign.send_hour)."""
+    counts, last = defaultdict(lambda: defaultdict(int)), {}
+    for chunk in _chunks(uids):
+        for uid, ts in con.execute("SELECT user_id, ts FROM orders WHERE state=1 AND user_id IN (%s) ORDER BY ts"
+                                   % ",".join("?" * len(chunk)), chunk):
+            hour = int(ts[11:13])
+            counts[uid][hour] += 1
+            last[uid] = hour
+    return {uid: campaign.send_hour(dict(c), last.get(uid)) for uid, c in counts.items()}
+
+
+def seen_variants(con, uids):
+    """Какие тексты кому уже уходили: {человек: {номер варианта}}."""
+    out = defaultdict(set)
+    for chunk in _chunks(uids):
+        for uid, vid in con.execute("SELECT user_id, variant FROM winback WHERE sent IS NOT NULL AND variant IS NOT NULL "
+                                    "AND user_id IN (%s)" % ",".join("?" * len(chunk)), chunk):
+            out[uid].add(vid)
+    return out
+
+
 def sending(db):
     """Включена ли рассылка и сколько человек в день: (вкл, лимит)."""
     meta = dict(db.execute("SELECT key, value FROM meta WHERE key IN ('wb_send','wb_cap')").fetchall())
@@ -389,6 +422,8 @@ def assign(db, now, bots=None):
     picks = pick(db, now, learned["arms"], on, usable)
     if on:   # сначала «тёплые» группы, внутри — случайный порядок дня: лимит отрезает без перекоса, контроль — вместе
         picks.sort(key=lambda p: (TIER[p[1]], KEYS.index(p[1]), campaign.unit(p[0], "order:" + day)))
+    uids = [p[0] for p in picks]
+    hours, seen = usual_hours(db, uids), seen_variants(db, uids)
     rows, treated = [], defaultdict(int)
     for uid, reason, qty, arm, params, fresh in picks:
         bot = campaign.bot_of(reason)
@@ -397,14 +432,17 @@ def assign(db, now, bots=None):
             continue
         # Пока рассылка выключена — только замер: вариант не нужен. Включена — человеку нужен текст, который
         # к нему подходит (хватает подстановок); нет такого — не выбираем ни его, ни его «контрольного двойника».
-        variant = campaign.variant_for(uid, day, reason, params, active, learned["variants"]) if on else None
+        # Текст, который ему уже уходил, — только если другого подходящего нет.
+        variant = campaign.variant_for(uid, day, reason, params, active, learned["variants"],
+                                       seen.get(uid, ())) if on else None
         if on and variant is None:
             continue
+        hour_arm, hour = campaign.hour_for(uid, day, learned.get("hours"), hours.get(uid))
         treated[bot] += 0 if control else 1
         rows.append((day, uid, reason, control, now, qty, arm, None if control else variant,
-                     json.dumps(params, ensure_ascii=False) if params else None, int(bool(fresh))))
-    db.executemany("INSERT OR IGNORE INTO winback(day,user_id,reason,control,at,qty,arm,variant,params,fresh) "
-                   "VALUES(?,?,?,?,?,?,?,?,?,?)", rows)
+                     json.dumps(params, ensure_ascii=False) if params else None, int(bool(fresh)), str(hour), hour_arm))
+    db.executemany("INSERT OR IGNORE INTO winback(day,user_id,reason,control,at,qty,arm,variant,params,fresh,hour,hour_arm) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", rows)
     db.execute("INSERT INTO meta(key,value) VALUES('winback_day',?) "
                "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (day,))
     db.commit()
@@ -431,7 +469,7 @@ def report(con, now):
     rows = con.execute(
         "SELECT w.day, w.reason, w.control, w.sent IS NOT NULL, w.ok, w.at, COUNT(o.ts), COALESCE(SUM(o.rub),0) "
         "FROM winback w LEFT JOIN orders o ON o.user_id=w.user_id AND o.state=1 AND o.ts>w.at "
-        "AND o.ts<=datetime(w.at, ?) WHERE w.at>=? OR w.day=? GROUP BY w.day, w.user_id",
+        "AND o.ts<=datetime(w.at, ?) WHERE (w.at>=? OR w.day=?) AND COALESCE(w.skipped,0)=0 GROUP BY w.day, w.user_id",
         ("+%d days" % WINDOW_DAYS, since, last_day or "")).fetchall()
     sent_days = {r[0] for r in rows if r[3]}
     acc = {k: {"last": [0, 0], "waiting": 0, "res": [0, 0, 0.0, 0, 0, 0.0], "base": [0, 0], "delivered": 0}

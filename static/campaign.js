@@ -106,7 +106,7 @@
     const title = el('div');
     title.append(el('h3', null, s.on ? 'Рассылка включена' : 'Рассылка выключена'),
       el('p', 'wb-line', s.token
-        ? 'Пишет с ' + s.hours[0] + ':00 до ' + s.hours[1] + ':00, не больше ' + int(s.cap) + ' ' + plural(s.cap, 'человека', 'человек', 'человек')
+        ? 'Пишет каждому в его время, с ' + s.hours[0] + ':00 до ' + s.hours[1] + ':00, не больше ' + int(s.cap) + ' ' + plural(s.cap, 'человека', 'человек', 'человек')
           + ' в день от каждого бота' + (s.state && s.state.state ? ' · сейчас ' + (STATE[s.state.state] || s.state.state) : '')
         : 'Нужен токен бота звёзд: на сервере один раз выполните install.sh bot-token'));
     const titles = s.titles || {};
@@ -299,9 +299,41 @@
     return box;
   }
 
+  /** Проверка, что рассылка не делает глупостей: повторов одному человеку быть не должно. */
+  function safetyLine(lab) {
+    const s = lab && lab.safety;
+    if (!s) return null;
+    const notes = [];
+    if (s.same_text) notes.push('тот же текст второй раз: ' + int(s.same_text));
+    if (s.unknown) notes.push('Telegram не ответил (повтор не шлём): ' + int(s.unknown));
+    if (s.skipped) notes.push('купили сами до своего часа — не писали: ' + int(s.skipped));
+    const head = s.ok ? '✓ Повторов нет: каждому не больше одного сообщения в неделю от всех ботов'
+      : '⚠ Есть повторы: за день ' + int(s.repeats_day) + ', за неделю ' + int(s.repeats_week) + ' — разберусь';
+    return el('p', 'wb-line' + (s.ok ? '' : ' wb-few'), head + (notes.length ? ' · ' + notes.join(' · ') : ''));
+  }
+
+  /** Когда писать: своё время каждого против «всем в 17:00» — по приросту к контролю. */
+  function hoursBlock(lab) {
+    const list = lab && lab.hours;
+    if (!list || !list.length) return null;
+    const box = el('div', 'wb-hours');
+    box.append(el('h3', null, 'Когда писать'),
+      el('p', 'wb-line', 'Каждому — в тот час, когда он обычно платит (по всем его покупкам во всех ботах). Часть людей '
+        + 'для сравнения получает сообщение в 17:00; что работает лучше, тому система отдаёт больше людей.'));
+    for (const h of list) {
+      const share = h.share == null ? '' : ' · доля ' + Math.round(h.share * 100) + '%';
+      box.append(el('p', 'wb-line', h.title + share + ' — ' + armLine(h)));
+    }
+    return box;
+  }
+
   function progressBlock(lab) {
     const p = lab && lab.progress, box = el('div', 'wb-progress');
-    box.append(overallBlock(lab), el('h3', null, 'Прогресс рассылки'));
+    box.append(overallBlock(lab));
+    const safe = safetyLine(lab), hours = hoursBlock(lab);
+    if (safe) box.append(safe);
+    if (hours) box.append(hours);
+    box.append(el('h3', null, 'Прогресс рассылки'));
     if (!p || p.now == null) {
       box.append(el('p', 'wb-line', 'Появится через неделю после первых отправок: смотрим, сколько людей рассылка '
         + 'вернула сверх тех, кто купил бы и так.'));

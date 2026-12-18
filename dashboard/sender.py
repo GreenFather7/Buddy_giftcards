@@ -28,12 +28,13 @@ import urllib.error
 import urllib.request
 
 from . import campaign
-from .winback import sending
+from .winback import REST_DAYS, sending
 
 log = logging.getLogger("sender")
 
 API = "https://api.telegram.org"
-SEND_FROM, SEND_UNTIL = 17, 21     # часы бота (Москва): выбор в 17:00, пишем вечером, до девяти
+SEND_FROM, SEND_UNTIL = 10, 23     # часы бота (Москва): выбор в 10:00, каждому — в его час (campaign.send_hour), ночью не пишем
+TIMEOUT = -1                       # код «Telegram не ответил вовремя»: сообщение могло дойти — повторно не шлём
 BATCH = 20
 PAUSE = 1.5                        # секунд между пачками: ~13 сообщений в секунду — ниже лимита Telegram
 IDLE = 20
@@ -95,7 +96,10 @@ class BotClient:
                 body = {}
             raise TelegramError(exc.code, str(body.get("description") or "ошибка Telegram")[:200],
                                 (body.get("parameters") or {}).get("retry_after")) from None
-        except (urllib.error.URLError, OSError, ValueError):
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            reason = getattr(exc, "reason", exc)
+            if isinstance(exc, TimeoutError) or isinstance(reason, TimeoutError) or "timed out" in str(reason):
+                raise TelegramError(TIMEOUT, "Telegram не ответил вовремя") from None
             raise TelegramError(0, "нет связи с Telegram") from None
         if not body.get("ok"):
             raise TelegramError(int(body.get("error_code") or 0), str(body.get("description") or "")[:200])
@@ -179,6 +183,8 @@ class Sender:
             on = self.db.execute("SELECT value FROM meta WHERE key='wb_send'").fetchone() == ("on",)
             hours = SEND_FROM <= int(now[11:13]) < SEND_UNTIL
             sent = 0
+            if on and hours:
+                self._settle_control(now)
             for bot, client in self.clients.items():
                 if time.time() < self._paused_until.get(bot, 0):
                     continue
@@ -202,14 +208,17 @@ class Sender:
         if done >= cap:                       # лимит дня — даже если включили после выбора или снизили лимит
             self._set(bot, state="cap", error=None)
             return 0
-        # Сначала те, чьё имя уже знаем; без имени — когда после выбора прошло NAME_WAIT (имя не пришло).
+        # Каждому — в его час (w.hour; старые выборы — в 17). Сначала те, чьё имя уже знаем; без имени — когда после
+        # выбора прошло NAME_WAIT (имя не пришло).
         waited = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(_ts(now) - NAME_WAIT))
         rows = self.db.execute(
-            "SELECT w.user_id, w.reason, w.variant, w.params, p.name FROM winback w "
+            "SELECT w.user_id, w.reason, w.variant, w.params, p.name, w.at FROM winback w "
             "LEFT JOIN people p ON p.user_id=w.user_id WHERE w.day=? AND w.control=0 AND w.variant IS NOT NULL "
-            "AND w.sent IS NULL AND COALESCE(w.tries,0)<? AND (p.name IS NOT NULL AND p.name<>'' OR w.at<=?) "
+            "AND w.sent IS NULL AND COALESCE(w.tries,0)<? AND COALESCE(w.skipped,0)=0 "
+            "AND CAST(COALESCE(w.hour, ?) AS INTEGER)<=? AND (p.name IS NOT NULL AND p.name<>'' OR w.at<=?) "
             "AND w.reason IN (%s) ORDER BY (p.name IS NULL OR p.name=''), w.user_id LIMIT ?" % marks,
-            [day, MAX_TRIES, waited] + groups + [min(BATCH, cap - done)]).fetchall()
+            [day, MAX_TRIES, campaign.HOUR_DEFAULT, int(now[11:13]), waited] + groups
+            + [min(BATCH, cap - done)]).fetchall()
         if not rows:
             self._set(bot, state="idle", error=None)
             return 0
@@ -218,9 +227,40 @@ class Sender:
         learned = campaign.weights(self.db) or {}
         return self._send_rows(bot, client, rows, day, now, by_id, active, learned)
 
+    def _settle_control(self, now):
+        """Контроль, чей час настал: купил после выбора и до своего часа — не считаем (skipped=1), как и тех, кому
+        не стали писать по той же причине; иначе — считаем (skipped=0). Так сравнение с контролем остаётся честным."""
+        self.db.execute(
+            "UPDATE winback SET skipped=CASE WHEN EXISTS(SELECT 1 FROM orders o WHERE o.user_id=winback.user_id "
+            "AND o.state=1 AND o.ts>winback.at AND o.ts<=?) THEN 1 ELSE 0 END "
+            "WHERE day=? AND control=1 AND skipped IS NULL AND CAST(COALESCE(hour, ?) AS INTEGER)<=?",
+            (now[:19], now[:10], campaign.HOUR_DEFAULT, int(now[11:13])))
+        self.db.commit()
+
+    def _hold(self, uid, at, now):
+        """Почему этому человеку сейчас писать нельзя (последняя проверка перед отправкой) или None:
+        уже купил после выбора — сам вернулся; уже писали ему на этой неделе от любого бота — защита от повторов."""
+        if self.db.execute("SELECT 1 FROM orders WHERE user_id=? AND state=1 AND ts>? AND ts<=? LIMIT 1",
+                           (uid, at, now[:19])).fetchone():
+            return "bought"
+        week = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(_ts(now) - REST_DAYS * 86400))
+        if self.db.execute("SELECT 1 FROM winback WHERE user_id=? AND sent IS NOT NULL AND sent>? LIMIT 1",
+                           (uid, week)).fetchone():
+            return "repeat"
+        return None
+
     def _send_rows(self, bot, client, rows, day, now, by_id, active, learned):
         sent = 0
-        for uid, reason, vid, params_json, name in rows:
+        for uid, reason, vid, params_json, name, at in rows:
+            hold = self._hold(uid, at, now)
+            if hold == "bought":                  # купил до своего часа — не пишем и не считаем
+                self.db.execute("UPDATE winback SET skipped=1 WHERE day=? AND user_id=?", (day, uid))
+                self.db.commit()
+                continue
+            if hold == "repeat":                  # такого быть не должно — но лучше не написать, чем написать дважды
+                self._fail(day, uid, "уже писали на этой неделе — не повторяем", MAX_TRIES)
+                log.warning("рассылка: человеку уже писали на этой неделе — пропускаю (%s)", reason)
+                continue
             params = json.loads(params_json) if params_json else {}
             if campaign.clean_name(name):
                 params = dict(params, имя=campaign.clean_name(name))
@@ -249,10 +289,15 @@ class Sender:
                     self._mark(day, uid, now, 0, gone)
                     sent += 1
                     continue
+                if exc.code == TIMEOUT:            # могло дойти: считаем отправленным, чтобы не прислать второй раз
+                    self._mark(day, uid, now, None, exc.text)
+                    sent += 1
+                    self._set(bot, state="error", error=exc.text)
+                    break
                 if exc.code == 0:
                     self._fail(day, uid, exc.text, 1)
                     self._set(bot, state="error", error=exc.text)
-                    break             # нет связи — попробуем следующей пачкой
+                    break             # нет связи (до Telegram не дошли) — попробуем следующей пачкой
                 # Отказ из-за самого сообщения: человеку не пишем снова этим днём, этому боту — пауза.
                 self._fail(day, uid, exc.text, MAX_TRIES)
                 self._paused_until[bot] = time.time() + RETRY_BAD
@@ -268,7 +313,8 @@ class Sender:
 
     def _mark(self, day, uid, now, ok, error):
         """Отметка «отправлено» — сразу на диск: перезапуск посреди пачки не пошлёт этому человеку второй раз."""
-        self.db.execute("UPDATE winback SET sent=?, ok=?, error=? WHERE day=? AND user_id=?", (now, ok, error, day, uid))
+        self.db.execute("UPDATE winback SET sent=?, ok=?, error=?, skipped=0 WHERE day=? AND user_id=?",
+                        (now, ok, error, day, uid))
         self.db.commit()
 
     def _fail(self, day, uid, text, tries):

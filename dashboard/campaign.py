@@ -241,7 +241,31 @@ CREATE INDEX IF NOT EXISTS wb_journal_at ON wb_journal(at);
 """
 VARIANT_COLUMNS = {"product": "TEXT"}   # для старых баз: у варианта — товар (NULL — для всех)
 WINBACK_COLUMNS = {"arm": "TEXT", "variant": "INTEGER", "params": "TEXT", "error": "TEXT", "tries": "INTEGER",
-                   "fresh": "INTEGER"}
+                   "fresh": "INTEGER", "hour": "TEXT", "hour_arm": "TEXT", "skipped": "INTEGER"}
+# Время отправки — у каждого своё: в тот час, когда он обычно платит (по всем его покупкам во всех ботах), — значит,
+# в это время он, скорее всего, свободен. Чтобы видеть, что это работает, часть людей (не меньше ARM_FLOOR) получает
+# сообщение «как раньше», в 17:00; доли «своё время» / «в 17:00» система пересчитывает сама по приросту к контролю
+# (у контроля тоже есть свой час). Купил после выбора и до своего часа — не пишем и не считаем ни там, ни там
+# (skipped=1): он и так вернулся. Старые выборы без часа — как раньше, 17.
+HOURS = (("own", "в своё время: когда обычно платит"), ("17", "всем в 17:00, как раньше"))
+HOUR_DEFAULT = "17"
+HOUR_START = {"own": 0.85, "17": 0.15}     # пока итогов нет: почти всем — своё время, остальным — для сравнения
+HOUR_MIN_SENT = 300                        # меньше стольких закрытых отправок — доли не трогаем
+QUIET_FROM, QUIET_UNTIL = 23, 10           # ночью не пишем: позднюю «свою» покупку ловим в 22:00, раннюю — в 10:00
+
+
+def send_hour(hours, last_hour=None):
+    """Свой час человека: в какой час он чаще всего платил (соседние часы помогают: 20 и 21 — одна привычка),
+    при равенстве — час последней покупки; ночью не пишем (QUIET_FROM…QUIET_UNTIL). hours — {час: покупок}."""
+    if not hours:
+        return int(HOUR_DEFAULT)
+    score = {h: hours.get(h, 0) + 0.5 * (hours.get((h - 1) % 24, 0) + hours.get((h + 1) % 24, 0)) for h in range(24)}
+    best = max(score.values())
+    tops = [h for h in range(24) if score[h] == best and hours.get(h)]
+    h = last_hour if last_hour in tops else (tops[0] if tops else max(hours, key=hours.get))
+    if h >= QUIET_FROM or h < 2:
+        return QUIET_FROM - 1
+    return max(h, QUIET_UNTIL)
 OFF_MIN_GAP = 0.005        # и только если он хуже лучшего хотя бы на полпроцента — мелкую разницу не трогаем
 # Тексты без {звёзды} — для тех, у кого прошлая покупка была не звёздами (иначе им нечего подставить).
 # Появляются «на проверке».
@@ -654,11 +678,44 @@ def outcomes(db, now, days=LEARN_DAYS):
     rows = db.execute(
         "SELECT w.day, w.reason, w.control, w.arm, w.variant, w.sent IS NOT NULL, COUNT(o.ts), COALESCE(SUM(o.rub),0), "
         "w.fresh, w.at FROM winback w LEFT JOIN orders o ON o.user_id=w.user_id AND o.state=1 AND o.ts>w.at "
-        "AND o.ts<=datetime(w.at, ?) WHERE w.at>=? AND w.at<? GROUP BY w.day, w.user_id",
+        "AND o.ts<=datetime(w.at, ?) WHERE w.at>=? AND w.at<? AND COALESCE(w.skipped,0)=0 GROUP BY w.day, w.user_id",
         ("+%d days" % WINDOW_DAYS, since, closed)).fetchall()
     sending = {r[0] for r in rows if r[5]}
     return [(reason, control, arm, variant, sent, 1 if bought else 0, rub, fresh, at)
             for day, reason, control, arm, variant, sent, bought, rub, fresh, at in rows if day in sending]
+
+
+def hour_outcomes(db, now, days=LEARN_DAYS):
+    """Закрытые выборы по способу выбрать время: {"own" | "17": [отправлено, купили, контроль, купили в контроле]}.
+    Только дни, когда рассылка шла, без пропущенных (купил до своего часа)."""
+    t = datetime.strptime(now[:19], FMT)
+    since, closed = (t - timedelta(days=days)).strftime(FMT), (t - timedelta(days=WINDOW_DAYS)).strftime(FMT)
+    rows = db.execute(
+        "SELECT w.day, w.hour_arm, w.control, w.sent IS NOT NULL, COUNT(o.ts) FROM winback w LEFT JOIN orders o "
+        "ON o.user_id=w.user_id AND o.state=1 AND o.ts>w.at AND o.ts<=datetime(w.at, ?) "
+        "WHERE w.at>=? AND w.at<? AND w.hour_arm IS NOT NULL AND COALESCE(w.skipped,0)=0 GROUP BY w.day, w.user_id",
+        ("+%d days" % WINDOW_DAYS, since, closed)).fetchall()
+    sending = {r[0] for r in rows if r[3]}
+    stats = {label: [0, 0, 0, 0] for label, _ in HOURS}
+    for day, arm, control, sent, bought in rows:
+        s = stats.get(arm)
+        if s is None or day not in sending:
+            continue
+        if control:
+            s[2], s[3] = s[2] + 1, s[3] + (1 if bought else 0)
+        elif sent:
+            s[0], s[1] = s[0] + 1, s[1] + (1 if bought else 0)
+    return stats
+
+
+def hour_for(uid, day, hour_weights, own_hour):
+    """Когда писать человеку в этот день: (способ, час). «own» — его свой час (send_hour), «17» — как раньше.
+    Доли способов — по итогам (learn), пока итогов нет — HOUR_START."""
+    weights = {k: v for k, v in (hour_weights or {}).items() if k in dict(HOURS)} or dict(HOUR_START)
+    label = by_weight(unit(uid, "hour:" + day), weights) or HOUR_DEFAULT
+    if label == "own" and own_hour is not None:
+        return label, int(own_hour)
+    return HOUR_DEFAULT, int(HOUR_DEFAULT)
 
 
 PRIOR = 20                 # «вес» общего среднего группы: у новичка без данных — как у среднего, а не что угодно
@@ -761,6 +818,12 @@ def learn(db, now, groups):
         pa = p_best({k: tuple(v) for k, v in arm_stats.items()}, rnd, lift=True)
         out["arms"][key] = shares(pa, ARM_FLOOR)
         out["p_arm"][key] = {k: round(v, 3) for k, v in pa.items()}
+    # Час отправки — общий для всех групп и ботов (так данных больше): прирост к контролю того же часа.
+    hour_stats = hour_outcomes(db, now)
+    ph = p_best({k: tuple(v) for k, v in hour_stats.items()}, rnd, lift=True)
+    enough = sum(v[0] for v in hour_stats.values()) >= HOUR_MIN_SENT   # мало итогов — стартовые доли, не 50 на 50
+    out["hours"] = shares(ph, ARM_FLOOR) if enough else dict(HOUR_START)
+    out["p_hour"] = {k: round(v, 3) for k, v in ph.items()} if enough else {}
     db.execute("INSERT INTO meta(key,value) VALUES('wb_weights',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                (json.dumps(out),))
     return out
@@ -783,13 +846,16 @@ def arm_for(uid, group, arm_weights):
     return (label, table[label]) if label else (CLASSIC[group], table[CLASSIC[group]])
 
 
-def variant_for(uid, day, group, params, candidates, variant_weights):
-    """Вариант текста человеку на этот день: только те, где хватает подстановок; по долям вариантов."""
+def variant_for(uid, day, group, params, candidates, variant_weights, seen=()):
+    """Вариант текста человеку на этот день: только те, где хватает подстановок; по долям вариантов.
+    seen — варианты, которые этому человеку уже уходили: есть другой подходящий — отдаём другой, а не тот же текст."""
     bought = (params or {}).get("товар") or "stars"     # выборы до учёта товара — как раньше, про звёзды
     fit = [v for v in candidates if v["grp"] == group and v.get("product") in (None, bought)
            and fill(v["text"], params) is not None]
     if not fit:
         return None
+    fresh_texts = [v for v in fit if v["id"] not in seen]
+    fit = fresh_texts or fit
     w = (variant_weights or {}).get(group) or {}
     pool = {v["id"]: w.get(str(v["id"]), 1.0 / len(fit)) or 0.0001 for v in fit}
     return by_weight(unit(uid, "var:" + day), pool)
@@ -879,6 +945,48 @@ def _rate(bought, n):
     return round(100 * bought / n, 2) if n else None
 
 
+SAFETY_DAYS = 7           # «повтор» — два сообщения одному человеку за столько дней (от любых ботов)
+SAME_TEXT_DAYS = 60
+
+
+def safety(db, now):
+    """Проверка, что рассылка не делает глупостей (смотрит каждый день разбор и вкладка): повторы одному человеку
+    за день и за неделю (должно быть 0), тот же текст тому же человеку за 60 дней, сообщения без ответа Telegram
+    (могли дойти — повторно не шлём), кого не стали писать, потому что купил до своего часа."""
+    t = datetime.strptime(now[:19], FMT)
+    week = (t - timedelta(days=SAFETY_DAYS)).strftime(FMT)
+    long_ago = (t - timedelta(days=SAME_TEXT_DAYS)).strftime(FMT)
+    one = lambda sql, *args: db.execute(sql, args).fetchone()[0] or 0   # noqa: E731
+    out = {
+        "repeats_day": one("SELECT COUNT(*) FROM (SELECT user_id FROM winback WHERE sent IS NOT NULL AND sent>=? "
+                           "GROUP BY user_id, substr(sent,1,10) HAVING COUNT(*)>1)", long_ago),
+        "repeats_week": one("SELECT COUNT(DISTINCT a.user_id) FROM winback a JOIN winback b ON b.user_id=a.user_id "
+                            "AND b.day>a.day AND b.sent IS NOT NULL AND julianday(b.sent)-julianday(a.sent)<? "
+                            "WHERE a.sent IS NOT NULL AND a.sent>=?", SAFETY_DAYS, long_ago),
+        "same_text": one("SELECT COUNT(*) FROM (SELECT user_id FROM winback WHERE sent IS NOT NULL AND ok=1 AND sent>=? "
+                         "AND variant IS NOT NULL GROUP BY user_id, variant HAVING COUNT(*)>1)", long_ago),
+        "unknown": one("SELECT COUNT(*) FROM winback WHERE sent IS NOT NULL AND ok IS NULL AND sent>=?", week),
+        "skipped": one("SELECT COUNT(*) FROM winback WHERE skipped=1 AND at>=?", week),
+    }
+    out["ok"] = out["repeats_day"] == 0 and out["repeats_week"] == 0
+    return out
+
+
+def hours_report(db, now, learned):
+    """Когда отправлять: по каждому часу — сколько писали и купили против контроля того же часа, доля на сегодня."""
+    stats = hour_outcomes(db, now)
+    share = (learned or {}).get("hours") or {}
+    chance = (learned or {}).get("p_hour") or {}
+    out = []
+    for label, title in HOURS:
+        n, b, cn, cb = stats[label]
+        out.append({"label": label, "title": title, "share": share.get(label, HOUR_START.get(label)),
+                    "p_best": chance.get(label),
+                    "sent": n, "bought": b, "rate": _rate(b, n), "control": cn, "control_rate": _rate(cb, cn),
+                    "lift": round(_rate(b, n) - _rate(cb, cn), 2) if n and cn else None})
+    return out
+
+
 def lab(db, now, groups, sending_state, last_day):
     """Варианты и сроки по группам с итогами, доли на сегодня, как идёт рассылка сегодня и журнал."""
     rows = outcomes(db, now)
@@ -892,7 +1000,7 @@ def lab(db, now, groups, sending_state, last_day):
         "SELECT variant, COUNT(*), SUM(ok=0) FROM winback WHERE sent IS NOT NULL AND variant IS NOT NULL AND at>=? "
         "GROUP BY variant", (since,))}
     out = {"groups": {}, "journal": journal(db), "learned_at": learned.get("at"), "progress": progress(db, now),
-           "overall": overall(db, now)}
+           "overall": overall(db, now), "safety": safety(db, now), "hours": hours_report(db, now, learned)}
     for g in groups:
         key = g["key"]
         vstats, astats = {}, {label: [0, 0, 0, 0, 0.0] for label, _ in ARMS[key]}

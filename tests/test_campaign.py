@@ -377,7 +377,7 @@ class SenderTest(Base):
         self.assertEqual(s.tick(), 0)                                    # выключена
         self.db.execute("INSERT INTO meta(key,value) VALUES('wb_send','on')")
         self.db.commit()
-        self.assertEqual(s.tick("2026-12-16 22:00:00"), 0)                # не те часы
+        self.assertEqual(s.tick("2026-12-16 23:00:00"), 0)                # ночью не пишем
         self.assertEqual(s.tick(), 2)
         self.assertEqual(s.tick(), 0)                                    # второй раз не шлём
         msg = bot.sent[0]
