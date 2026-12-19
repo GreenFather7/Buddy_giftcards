@@ -289,12 +289,13 @@
       t.append(el('dt', null, label), el('dd', null, value == null ? '—' : int(value)), el('dd', 'proj-sub', sub));
       tiles.append(t);
     }
-    node.append(hero, tiles, chart(s.bars, 'XTR'), el('h3', null, 'За 30 дней'), rows('proj-base wide', s.base));
-    if (s.trend) {
+    node.append(hero, tiles);
+    if (s.trend) {                       // динамика ботов — сразу под плитками, чтобы не искать её внизу страницы
       node.append(el('h3', null, 'Боты людей: сколько не удалено, по дням'),
         lineChart(s.trend.line, 'Не удалённых ботов людей по дням, за ' + s.trend.line.length + ' дн.'), rows('proj-base wide', s.trend.rows),
         el('p', 'muted proj-note', 'Неделя — 7 полных дней до вчера, «было» — 7 дней перед ними. Не удалено — работают, ждут установки или чинятся.'));
     }
+    node.append(el('h3', null, 'Звёзды за PRO по дням'), chart(s.bars, 'XTR'), el('h3', null, 'За 30 дней'), rows('proj-base wide', s.base));
     if (s.bots) {
       node.append(el('h3', null, 'Боты людей: создано и удалено за 30 дней'), pairChart(s.bots.days),
         rows('proj-base wide', s.bots.totals));
