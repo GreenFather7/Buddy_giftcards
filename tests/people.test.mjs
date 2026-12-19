@@ -31,9 +31,31 @@ test('буква в кружке: первая буква имени или ни
   assert.equal(P.initial(null), '#');
 });
 
+test('чат открывается сразу в приложении Telegram, а не в браузере', () => {
+  const P = load();
+  assert.equal(P.chatUrl({ username: 'masha_star' }), 'tg://resolve?domain=masha_star');
+});
+
+test('ссылка на чат у имени — без новой вкладки, иначе телефон сначала открывает браузер', () => {
+  const made = [];
+  const fakeNode = (tag) => {
+    const node = { tag, attrs: {}, children: [], dataset: {}, setAttribute(k, v) { this.attrs[k] = v; }, append(...c) { this.children.push(...c); } };
+    made.push(node);
+    return node;
+  };
+  const context = vm.createContext({ window: {}, document: { createElement: fakeNode }, Array, String, Number, Set });
+  vm.runInContext(readFileSync(join(STATIC, 'people.js'), 'utf8'), context, { filename: 'people.js' });
+  const link = context.window.BuddyPeople.whoLink({ name: 'Маша', username: 'masha_star' }, 5, false);
+  assert.equal(link.tag, 'a');
+  assert.equal(link.href, 'tg://resolve?domain=masha_star');
+  assert.equal(link.target, undefined);
+  const noNick = context.window.BuddyPeople.whoLink({ name: 'Маша', username: '' }, 5, false);
+  assert.equal(noNick.tag, 'span');
+  assert.equal(noNick.href, undefined);
+});
+
 test('чат — только по настоящему нику', () => {
   const P = load();
-  assert.equal(P.chatUrl({ username: 'masha_star' }), 'https://t.me/masha_star');
   for (const bad of ['', 'ab', 'evil.com/x', 'a b c d', 'javascript:alert(1)', 'x'.repeat(40)]) {
     assert.equal(P.chatUrl({ username: bad }), null, bad);
   }

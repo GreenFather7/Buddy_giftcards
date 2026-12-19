@@ -21,9 +21,10 @@
     return first ? first.toUpperCase() : '#';
   }
 
-  /** Ссылка на чат в Telegram — только по нику (по одному ID Telegram чат обычно не открывает). */
+  /** Ссылка на чат — сразу в приложении Telegram (tg://), а не через браузер, как было с t.me.
+      Только по нику: по одному ID Telegram чат обычно не открывает. */
   function chatUrl(who) {
-    return who && NICK_RE.test(who.username || '') ? 'https://t.me/' + who.username : null;
+    return who && NICK_RE.test(who.username || '') ? 'tg://resolve?domain=' + who.username : null;
   }
 
   function tone(id) {
@@ -59,9 +60,7 @@
     const node = document.createElement(url ? 'a' : 'span');
     node.className = 'who';
     if (url) {
-      node.href = url;
-      node.target = '_blank';
-      node.rel = 'noopener noreferrer';
+      node.href = url;                 // без новой вкладки: иначе телефон сначала открывает браузер
       node.setAttribute('aria-label', 'Написать ' + name + ' в Telegram');
     }
     const text = document.createElement('span');

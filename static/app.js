@@ -1138,7 +1138,7 @@
       h('div', { class: 'who-card-text' },
         h('strong', { text: People.displayName(who, id) }),
         h('span', { class: 'muted', text: nick + 'ID ' + id })),
-      url ? h('a', { class: 'btn primary', href: url, target: '_blank', rel: 'noopener noreferrer', text: 'Написать в Telegram' }) : null);
+      url ? h('a', { class: 'btn primary', href: url, text: 'Написать в Telegram' }) : null);   // tg:// — сразу в приложение
   }
 
   // ---------- карточка покупателя: он же в GPT и VPN (тот же Telegram ID) ----------
