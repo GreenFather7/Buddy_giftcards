@@ -17,6 +17,7 @@ import sqlite3
 import time
 
 from .client import ApiError
+from .eventtext import PRODUCT_NAMES, describe, rub_text  # noqa: F401  (describe — для страницы и тестов)
 
 log = logging.getLogger("events")
 
@@ -221,16 +222,7 @@ class Events:
 # ---- для страницы ----
 
 BOT_NAMES = {"stars": "бот звёзд", "steam": "Steam-бот", "gram": "Gram-бот"}
-STEAM_STEPS = {"visit": "зашёл", "new": "впервые запустил бота", "start": "запустил бота", "section": "открыл раздел",
-               "region": "выбрал регион", "item": "выбрал товар", "invoice": "создал счёт", "login_ok": "ввёл логин Steam",
-               "login_bad": "ошибся в логине Steam", "amount_bad": "ввёл неверную сумму", "region_empty": "пустой регион",
-               "stock_sub": "подписался на поступление", "out_of_stock": "нет в наличии", "invoice_error": "ошибка счёта",
-               "back": "нажал «Назад»", "af_phone": "попросили номер", "af_phone_ok": "подтвердил номер",
-               "af_phone_back": "отказался от номера"}
-PRODUCT_NAMES = {"stars": "звёзды", "premium": "Premium", "gift": "подарок", "topup": "Gram", "steam": "Steam",
-                 "playstation": "PlayStation", "appstore": "App Store", "roblox": "Roblox", "xbox": "Xbox",
-                 "gplay": "Google Play", "nintendo": "Nintendo", "netflix": "Netflix", "spotify": "Spotify",
-                 "gta": "GTA VI", "sales": "скидки", "wallet": "кошелёк"}
+_rub = rub_text
 
 
 def labels(con):
@@ -239,40 +231,6 @@ def labels(con):
         return json.loads(row[0]) if row else {}
     except (TypeError, ValueError):
         return {}
-
-
-def describe(row, lab):
-    """Что сделал человек — словами: «нажал «Premium»», «Steam: выбрал товар, Турция, 1 500 ₽»."""
-    bot, kind, detail, product, region, amount = row
-    pname = PRODUCT_NAMES.get(product or "", product or "")
-    if bot == "steam":
-        text = STEAM_STEPS.get(kind, kind or "")
-        extra = [p for p in (pname, region, ("%s ₽" % "{:,.0f}".format(amount).replace(",", " ")) if amount else None) if p]
-        return text + (": " + ", ".join(extra) if extra else "")
-    sub = lab.get(kind) if isinstance(lab.get(kind), dict) else {}
-    if kind == "start":
-        return (lab.get("start") or {}).get(detail or "", "запустил бота")
-    if kind == "click":
-        return "нажал " + sub.get(detail or "", "кнопку")
-    if kind == "pay_shown":
-        return "открыл экран оплаты" + (": " + str(detail) if detail else "")
-    if kind == "notice":
-        return "бот отказал: " + sub.get(detail or "", detail or "")
-    if kind == "input":
-        return sub.get(detail or "", "ввёл текст")
-    if kind == "app":
-        return "мини-приложение: " + sub.get(detail or "", detail or "")
-    if kind in (lab.get("game_steps") or {}):
-        return "игры: " + lab["game_steps"][kind] + (": " + pname if pname else "")
-    if kind == "bonus":
-        if (detail or "").startswith("raffle_tickets:"):
-            return "билетов в розыгрыше: " + detail.split(":", 1)[1]
-        return (lab.get("bonus") or {}).get(detail or "", "бонус")
-    return (kind or "") + (" " + str(detail) if detail else "")
-
-
-def _rub(value):
-    return "{:,.0f}".format(value or 0).replace(",", " ") + " ₽"
 
 
 def _plural(n, one, few, many):
@@ -288,7 +246,7 @@ def order_text(bot, product, qty, title, self_):
     if title:
         return title
     if product == "stars" and qty:
-        return "{:,}".format(int(qty)).replace(",", " ") + " " + _plural(qty, "звезда", "звезды", "звёзд") + friend
+        return "{:,}".format(int(qty)).replace(",", "\u00a0") + " " + _plural(qty, "звезда", "звезды", "звёзд") + friend
     if product == "premium" and qty:
         return "Premium на %s мес.%s" % (qty, friend)
     if product == "topup":

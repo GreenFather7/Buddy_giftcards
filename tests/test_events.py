@@ -116,8 +116,8 @@ class EventsTest(unittest.TestCase):
         self.assertEqual(pays, [
             ("2026-12-17 20:50:00", "GPT-бот", "оплатил в GPT: Plus · 30 дней · 299 ₽", True),
             ("2026-12-17 20:41:00", "бот звёзд", "оплатил, но деньги вернули или заказ не выдан: "
-                                                 "Premium на 3 мес. · другу · 1 200 ₽", False),
-            ("2026-12-17 20:31:10", "Steam-бот", "оплатил: App Store (TR) · 1 500 ₽", True),   # время оплаты, не счёта
+                                                 "Premium на 3 мес. · другу · 1 200 ₽", False),
+            ("2026-12-17 20:31:10", "Steam-бот", "оплатил: App Store (TR) · 1 500 ₽", True),   # время оплаты, не счёта
             ("2026-12-17 20:21:00", "бот звёзд", "оплатил: 500 звёзд · 650 ₽", True)])          # когда заметили оплату
         self.assertEqual(acts[4]["text"], "получил нашу рассылку «Бросил оплату»")      # а перед оплатами — наше сообщение
 
@@ -128,6 +128,50 @@ class EventsTest(unittest.TestCase):
         self.assertEqual(events.order_text("stars", "topup", 3, None, None), "Gram · 3 TON")
         self.assertEqual(events.order_text("stars", "gift", 5, None, 1), "подарок")
         self.assertEqual(events.order_text("steam", "xbox", None, None, None), "Xbox")
+
+    def test_mini_app_codes_in_words_even_without_bot_labels(self):
+        say = lambda kind, detail, product=None: events.describe(("stars", kind, detail, product, None, None), LABELS)  # noqa: E731
+        cases = {
+            ("ui", "section:stars"): "открыл раздел «звёзды»",
+            ("ui", "open:main"): "открыл главную",
+            ("ui", "choice:gifts"): "выбрал покупку: подарки",
+            ("ui", "service:ps"): "выбрал карты PlayStation",
+            ("ui", "method:premium:ton"): "выбрал способ оплаты: TON (Premium)",
+            ("ui", "pay:stars:sbp"): "нажал «Оплатить»: СБП (звёзды)",
+            ("ui", "status:stars:wait"): "статус заказа: ждёт оплату (звёзды)",
+            ("ui", "status:stars:paid"): "статус заказа: оплачен (звёзды)",
+            ("ui", "status:cards:done"): "статус заказа: выдан (гифт-карты)",
+            ("ui", "refusal:stars:no_amount"): "отказ: не указана сумма (звёзды)",
+            ("ui", "refusal:premium:http_409"): "отказ: ошибка сервера 409 (Premium)",
+            ("ui", "refusal:cards:list_network"): "отказ: список не загрузился, нет сети (гифт-карты)",
+            ("ui", "raffle:rules"): "розыгрыш: открыл правила",
+            ("ui", "nav:new_order"): "нажал «Новая покупка»",
+            ("ui", "nav:copy_code"): "скопировал код карты",
+            ("ui", "zoom:stars:x1"): "zoom: звёзды, x1",
+            ("pay_shown", "stars:SBP+CARD+USDT"): "открыл экран оплаты: звёзды (СБП, карта, USDT)",
+            ("pay_shown", "gift:SBP+USDT"): "открыл экран оплаты: подарок (СБП, USDT)",
+            ("msg", "ContentType.PHOTO"): "прислал фото",
+            ("msg", "ContentType.VOICE"): "прислал голосовое",
+            ("msg", "ContentType.LOCATION"): "прислал сообщение",
+            ("contact", None): "поделился номером",
+            ("cmd", "/ticket"): "команда /ticket",
+            ("cmd", None): "команда",
+            ("section", "appstore"): "игры: открыл раздел: App Store",
+            ("region", "roblox:RU"): "игры: выбрал регион: Roblox, RU",
+            ("item", "steam:500"): "игры: выбрал товар: Steam, 500 ₽",
+            ("invoice", "steam:535.0"): "игры: счёт создан: Steam, 535 ₽",
+            ("item", "roblox:RU:97"): "игры: выбрал товар: Roblox, RU",
+            ("back", "SteamForm:AppWaitingRegion"): "игры: «← Назад» в игре",
+            ("item_empty", None): "игры: товаров нет",
+            ("notice", "payments_off"): "бот отказал: оплата выключена",
+            ("click", "BUY"): "нажал кнопку",
+        }
+        for (kind, detail), text in cases.items():
+            self.assertEqual(say(kind, detail), text, (kind, detail))
+        bot_says = dict(LABELS, ui_parts={"stars": "Звёзды Telegram"}, click={"BUY": "сумма звёзд"})
+        self.assertEqual(events.describe(("stars", "ui", "section:stars", None, None, None), bot_says),
+                         "открыл раздел «Звёзды Telegram»")                       # подписи бота важнее своих
+        self.assertEqual(events.describe(("stars", "click", "BUY", None, None, None), bot_says), "нажал: сумма звёзд")
 
     def test_old_actions_are_dropped(self):
         self.ev.pull(NOW)
