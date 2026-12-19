@@ -91,9 +91,27 @@ test('Buddy Pay: сегодня по его часам, звёзды из под
   assert.deepEqual(JSON.parse(JSON.stringify(s.bots.days)), [{ day: '2026-12-15', made: 137, gone: 99 },
     { day: '2026-12-16', made: 47, gone: 31 }]);
   assert.equal(plain(s.base[2][1]), '300 на 44 400 ⭐');
-  assert.deepEqual(JSON.parse(JSON.stringify(s.projects)), [['GPT', '162 · удалено 3']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(s.projects)), [['GPT', '162 · удалено 3 (2%)']]);
   assert.equal(s.clock, '12:35');
   assert.equal(s.bars[1].value, 900);
+});
+
+test('Buddy Pay: общая динамика ботов — живых по дням и неделя к прошлой (сегодняшний неполный день не в счёт)', () => {
+  const day = (d, created, deleted, alive) => ({ day: '2026-12-' + String(d).padStart(2, '0'), created, deleted, alive });
+  const history = [];
+  for (let d = 1; d <= 16; d += 1) history.push(day(d, d <= 8 ? 10 : 20, 5, 100 + d));
+  history[15] = day(16, 3, 1, 120);                                                 // сегодня, 16-е, — неполный
+  const t = load().botsTrend({ server_time: '2026-12-16 12:35:04' }, history);
+  assert.equal(t.alive, 120);
+  assert.equal(t.line.length, 16);
+  assert.deepEqual(JSON.parse(JSON.stringify(t.line[0])), { day: '2026-12-01', value: 101 });
+  const rows = Object.fromEntries(t.rows.map(([k, v]) => [k, plain(v)]));
+  assert.equal(rows['Не удалено сейчас'], '120 · за неделю +11');                   // 120 против 109 на конец 9-го
+  assert.equal(rows['Создано за неделю'], '140 · было 70 · ▲ +100%');                // 9–15-е против 2–8-го
+  assert.equal(rows['Удалено за неделю'], '35 · было 35 · ≈ так же');
+  assert.equal(load().botsTrend({}, []), null);                                     // истории ещё нет — блока нет
+  const short = load().botsTrend({ server_time: '2026-12-02 10:00:00' }, [day(1, 4, 1, 3), day(2, 1, 0, 4)]);
+  assert.equal(plain(Object.fromEntries(short.rows)['Создано за неделю']), '4');      // сравнить пока не с чем
 });
 
 test('кометы проектов: при открытии — без комет, потом только новые, от ранней к поздней', () => {

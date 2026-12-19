@@ -388,6 +388,11 @@ button { cursor: pointer; }
 .proj-bars.pair rect.made { fill: var(--good); opacity: .75; }
 .proj-bars.pair rect.gone { fill: var(--bad); opacity: .75; }
 .proj-bars.pair rect:hover { opacity: 1; }
+.proj-line { display: block; width: 100%; height: 70px; }
+.proj-line .area { fill: var(--good); opacity: .16; }
+.proj-line .stroke { fill: none; stroke: var(--good); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.proj-line .hit { fill: transparent; cursor: pointer; }
+.proj-line .hit:hover { fill: var(--good); opacity: .12; }
 .proj-legend { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; font-size: 12px; }
 .proj-key { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-left: 8px; }
 .proj-key:first-child { margin-left: 0; }

@@ -41,7 +41,12 @@ CREATE TABLE IF NOT EXISTS live_meta(key TEXT PRIMARY KEY, value TEXT) WITHOUT R
 CREATE TABLE IF NOT EXISTS pay_days(day TEXT PRIMARY KEY, payments INTEGER NOT NULL, stars REAL NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS pay_live(id INTEGER PRIMARY KEY, seen TEXT NOT NULL, day TEXT NOT NULL, amount INTEGER NOT NULL,
   pro_days INTEGER, payer TEXT, gift INTEGER NOT NULL, backfill INTEGER NOT NULL, username TEXT, name TEXT);
+CREATE TABLE IF NOT EXISTS bot_days(day TEXT PRIMARY KEY, created INTEGER NOT NULL, deleted INTEGER NOT NULL,
+  pro_granted INTEGER NOT NULL, pro_revoked INTEGER NOT NULL, clicks INTEGER NOT NULL, alive INTEGER) WITHOUT ROWID;
 """
+BOT_DAY_FIELDS = (("created", "bots_created"), ("deleted", "bots_deleted"), ("pro_granted", "bot_pro_granted"),
+                  ("pro_revoked", "bot_pro_revoked"), ("clicks", "start_clicks"))
+BOT_HISTORY_DAYS = 400
 CURSOR = "pay_live_after"
 PAGE_LIVE = 200
 SAVED = "paybot"
@@ -129,6 +134,54 @@ def save_days(db, by_day):
                    "payments=excluded.payments, stars=excluded.stars",
                    [(day, int(v.get("payments") or 0), float(v.get("stars") or 0)) for day, v in (by_day or {}).items()
                     if isinstance(day, str) and len(day) == 10 and isinstance(v, dict)])
+
+
+def _count(value):
+    """Неотрицательное целое из сводки; всё прочее (строки, True, NaN, минус) — 0."""
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+    return int(value) if ok else 0
+
+
+def _is_day(value):
+    try:
+        return isinstance(value, str) and len(value) == 10 and dt.date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
+def alive_now(stats):
+    """Сколько ботов людей живо сейчас: все статусы, кроме «удалён» (вход считает их за всё время)."""
+    by_status = stats.get("bots_by_status_all_time")
+    if not isinstance(by_status, dict):
+        return None
+    return sum(_count(v) for k, v in by_status.items() if k != "deleted")
+
+
+def save_bot_days(db, stats):
+    """Боты людей по дням — копим у себя: вход отдаёт 30 дней, а динамику хочется видеть дольше.
+    Живых на конец дня считаем назад от «сейчас»: вчера = сегодня − (создано сегодня − удалено сегодня).
+    Первый день окна входа неполный (окно начинается посреди суток) — его не пишем, чтобы не испортить
+    сохранённый полный. Транзакцию закрывает вызывающий."""
+    days = sorted((d for d in (stats.get("by_day") or []) if isinstance(d, dict) and _is_day(d.get("day"))),
+                  key=lambda d: d["day"])
+    partial = str(stats.get("since") or "")[:10]
+    alive, rows = alive_now(stats), []
+    for d in reversed(days):
+        counts = [_count(d.get(src)) for _, src in BOT_DAY_FIELDS]
+        if d["day"] != partial:
+            rows.append((d["day"], *counts, alive))
+        if alive is not None:
+            alive = max(0, alive - counts[0] + counts[1])
+    cols = [name for name, _ in BOT_DAY_FIELDS] + ["alive"]
+    db.executemany("INSERT INTO bot_days(day,%s) VALUES(?,%s) ON CONFLICT(day) DO UPDATE SET %s" % (
+        ",".join(cols), ",".join("?" * len(cols)), ", ".join("%s=excluded.%s" % (c, c) for c in cols)), rows)
+
+
+def bot_history(con, limit=BOT_HISTORY_DAYS):
+    """История ботов людей для страницы: последние limit дней, от ранних к поздним."""
+    cols = ["day"] + [name for name, _ in BOT_DAY_FIELDS] + ["alive"]
+    rows = con.execute("SELECT %s FROM bot_days ORDER BY day DESC LIMIT ?" % ",".join(cols), (limit,)).fetchall()
+    return [dict(zip(cols, r)) for r in reversed(rows)]
 
 
 MOSCOW = dt.timezone(dt.timedelta(hours=3))
@@ -340,10 +393,12 @@ class PayBot:
             since = (dt.date.fromisoformat(today) - dt.timedelta(days=DAYS)).isoformat()
         except ValueError:
             raise ApiError(0, "Buddy Pay: непонятное время сервера")
-        self.saved = {"stats": stats, "stars_by_day": self._stars(since), "fetched": time.time()}
+        stars_by_day = self._stars(since)
+        save_days(self.db, stars_by_day)
+        save_bot_days(self.db, stats)
+        self.saved = {"stats": stats, "stars_by_day": stars_by_day, "bot_days": bot_history(self.db), "fetched": time.time()}
         self.db.execute("INSERT INTO live_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                         (SAVED, json.dumps(self.saved, ensure_ascii=False)))
-        save_days(self.db, self.saved["stars_by_day"])
         self.db.commit()
         self.version += 1
 
@@ -352,4 +407,4 @@ class PayBot:
         saved = self.saved or {}
         fetched = saved.get("fetched")
         return dict(self.status, name="Buddy Pay", stats=saved.get("stats"), stars_by_day=saved.get("stars_by_day") or {},
-                    age=None if not fetched else round(time.time() - fetched))
+                    bot_days=saved.get("bot_days") or [], age=None if not fetched else round(time.time() - fetched))

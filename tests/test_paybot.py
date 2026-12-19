@@ -22,16 +22,16 @@ def star(i, day, amount=100, admin=False, refunded=False):
 
 
 class FakeClient:
-    def __init__(self, fail=None):
-        self.calls, self.fail = [], fail
+    def __init__(self, fail=None, stats=None):
+        self.calls, self.fail, self.stats = [], fail, stats
 
     def get(self, path, **params):
         self.calls.append((path, params))
         if self.fail:
             raise self.fail
         if path == "/stats":
-            return {"days": 30, "server_time": "2026-12-16 12:35:04", "admins_excluded": [1, 2],
-                    "people_with_active_bot_pro_now": 462, "by_day": [{"day": "2026-12-16", "bots_created": 47}]}
+            return self.stats or {"days": 30, "server_time": "2026-12-16 12:35:04", "admins_excluded": [1, 2],
+                                  "people_with_active_bot_pro_now": 462, "by_day": [{"day": "2026-12-16", "bots_created": 47}]}
         if params.get("after") is None:
             return {"columns": COLS, "rows": [star(1, "2026-12-16"), star(2, "2026-12-16", 500)], "next_after": 2}
         return {"columns": COLS, "rows": [star(3, "2026-12-15", admin=True), star(4, "2026-12-15", refunded=True),
@@ -116,6 +116,57 @@ class ProPulseTest(unittest.TestCase):
         self.bot.db.commit()
         days = dict(self.con.execute("SELECT day, stars FROM pay_days").fetchall())
         self.assertEqual(days, {"2026-12-15": 900, "2026-12-16": 700})      # 15-е не пропало, 16-е обновилось
+
+
+def bot_stats(server_time, by_day, alive_active, alive_waiting, deleted):
+    return {"days": 30, "server_time": server_time, "since": "2026-11-16 12:35:04", "by_day": by_day,
+            "bots_by_status_all_time": {"deleted": deleted, "active": alive_active, "waiting": alive_waiting}}
+
+
+def bot_day(day, made, gone, granted=0, revoked=0, clicks=0):
+    return {"day": day, "bots_created": made, "bots_deleted": gone, "bot_pro_granted": granted,
+            "bot_pro_revoked": revoked, "start_clicks": clicks}
+
+
+class BotDaysTest(unittest.TestCase):
+    """Боты людей по дням: живых на конец дня — назад от «сейчас»; история не теряется, когда день уходит из окна входа."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "t.db")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_alive_counted_back_from_now_and_history_outlives_the_window(self):
+        first = bot_stats("2026-12-16 12:35:04", [bot_day("2026-11-16", 1, 0),          # неполный первый день окна
+                                                  bot_day("2026-12-15", 4, 1, 3, 1, 50),
+                                                  bot_day("2026-12-16", 3, 2, 2, 2, 20)], 8, 2, 5)
+        bot = paybot.PayBot(self.path, FakeClient(stats=first))
+        bot.refresh()
+        days = bot.state()["bot_days"]
+        self.assertEqual(days, [
+            {"day": "2026-12-15", "created": 4, "deleted": 1, "pro_granted": 3, "pro_revoked": 1, "clicks": 50, "alive": 9},
+            {"day": "2026-12-16", "created": 3, "deleted": 2, "pro_granted": 2, "pro_revoked": 2, "clicks": 20, "alive": 10},
+        ])                                                    # сейчас живы 8 + 2 = 10; вчера: 10 − 3 + 2 = 9
+        later = bot_stats("2026-12-17 09:00:00", [bot_day("2026-12-16", 3, 2, 2, 2, 20), bot_day("2026-12-17", 5, 0)], 13, 2, 5)
+        bot.client.stats = later
+        bot.refresh()
+        days = {d["day"]: d for d in bot.state()["bot_days"]}
+        self.assertEqual(sorted(days), ["2026-12-15", "2026-12-16", "2026-12-17"])   # 15-е ушло из окна, но осталось у нас
+        self.assertEqual((days["2026-12-17"]["alive"], days["2026-12-16"]["alive"]), (15, 10))
+        again = paybot.PayBot(self.path, FakeClient(stats=later))                     # переживает перезапуск
+        self.assertEqual(len(again.state()["bot_days"]), 3)
+        bot.db.close()
+        again.db.close()
+
+    def test_bad_numbers_and_days_are_skipped(self):
+        stats = bot_stats("2026-12-16 12:35:04", [bot_day("x", 1, 1), bot_day("2026-12-16", -3, "9", True, None)], 1, 0, 0)
+        bot = paybot.PayBot(self.path, FakeClient(stats=stats))
+        bot.refresh()
+        self.assertEqual(bot.state()["bot_days"], [{"day": "2026-12-16", "created": 0, "deleted": 0, "pro_granted": 0,
+                                                     "pro_revoked": 0, "clicks": 0, "alive": 1}])
+        bot.db.close()
 
 
 class LiveClient:

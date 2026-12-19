@@ -21,6 +21,7 @@ sys.path.insert(0, ROOT)
 
 from dashboard import campaign, events, gptstats, green, web, winback  # noqa: E402
 from dashboard.live import Live  # noqa: E402
+from dashboard import paybot  # noqa: E402
 from dashboard.paybot import PayBot  # noqa: E402
 from dashboard.people import People  # noqa: E402
 from dashboard.queries import ORDER_PREFIX  # noqa: E402
@@ -549,7 +550,11 @@ def seed_pay(syncer, store, rnd, days=30):
                               "by_hours_after_create": [{"hours": "0–1", "bots": 16}, {"hours": "1–6", "bots": 3},
                                                         {"hours": "24–72", "bots": 401}]},
              "start_clicks": {"clicks": 18563, "people_created_bot_within_24h": 682}, "by_day": by_day}
-    syncer.pay.saved = {"stats": stats, "stars_by_day": stars, "fetched": time.time()}
+    stats["bots_by_status_all_time"] = {"active": 343, "waiting": 147, "deleted": 408, "failed": 4}
+    paybot.save_bot_days(syncer.pay.db, stats)
+    syncer.pay.db.commit()
+    syncer.pay.saved = {"stats": stats, "stars_by_day": stars, "bot_days": paybot.bot_history(syncer.pay.db),
+                        "fetched": time.time()}
     syncer.pay.status = {"state": "live", "error": None}
 
 

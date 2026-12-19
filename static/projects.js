@@ -131,6 +131,68 @@
     };
   }
 
+  const WEEK = 7;
+  /** «▲ +100%», «▼ −20%», «≈ так же» — неделя к прошлой. */
+  function weekChange(now, before) {
+    if (!before) return null;
+    const r = Math.round((now - before) / before * 100);
+    return r === 0 ? '≈ так же' : (r > 0 ? '▲ +' : '▼ −') + Math.abs(r) + '%';
+  }
+  const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '±') + int(Math.abs(n));
+
+  /** Общая динамика ботов людей — из нашей истории по дням (она длиннее 30 дней входа):
+   *  живых на конец каждого дня, живых сейчас и за неделю, создано и удалено за 7 полных дней против прошлых 7.
+   *  Сегодняшний день неполный — в сравнение недель не берём. Истории нет — null. */
+  function botsTrend(st, history) {
+    const list = (Array.isArray(history) ? history : []).filter((d) => d && typeof d.day === 'string' && d.alive != null);
+    if (!list.length) return null;
+    const today = typeof st.server_time === 'string' ? st.server_time.slice(0, 10) : '';
+    const done = list[list.length - 1].day === today ? list.slice(0, -1) : list;
+    const sum = (part, key) => part.reduce((a, d) => a + (d[key] || 0), 0);
+    const week = done.slice(-WEEK), prev = done.length >= 2 * WEEK ? done.slice(-2 * WEEK, -WEEK) : null;
+    const alive = list[list.length - 1].alive;
+    const ago = list.length > WEEK ? list[list.length - 1 - WEEK].alive : null;
+    const vs = (key) => {
+      const now = sum(week, key);
+      if (!prev) return int(now);
+      const before = sum(prev, key), ch = weekChange(now, before);
+      return int(now) + ' · было ' + int(before) + (ch ? ' · ' + ch : '');
+    };
+    return {
+      alive,
+      line: list.map((d) => ({ day: d.day, value: d.alive })),
+      rows: [
+        ['Не удалено сейчас', int(alive) + (ago != null ? ' · за неделю ' + signed(alive - ago) : '')],
+        ['Создано за неделю', vs('created')],
+        ['Удалено за неделю', vs('deleted')],
+      ],
+    };
+  }
+
+  /** Живых ботов на конец дня — линия с заливкой; последняя точка — сейчас. */
+  function lineChart(points, label) {
+    const box = el('div', 'proj-chart');
+    if (points.length < 2) return box;
+    const W = 300, H = 70, PAD = 3;
+    const max = Math.max(1, ...points.map((p) => p.value));
+    const x = (i) => (i / (points.length - 1)) * W;
+    const y = (v) => H - PAD - (v / max) * (H - 2 * PAD);
+    const line = points.map((p, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p.value).toFixed(1)).join(' ');
+    const pic = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, preserveAspectRatio: 'none', class: 'proj-line', role: 'img', 'aria-label': label });
+    pic.append(svg('path', { d: line + ' L' + W + ' ' + H + ' L0 ' + H + ' Z', class: 'area' }), svg('path', { d: line, class: 'stroke' }));
+    points.forEach((p, i) => {
+      const hit = svg('rect', { x: x(i) - W / points.length / 2, y: 0, width: W / points.length, height: H, class: 'hit' });
+      const title = svg('title');
+      title.textContent = dayShort(p.day) + ': не удалено ' + int(p.value);
+      hit.append(title);
+      pic.append(hit);
+    });
+    const axis = el('div', 'proj-axis');
+    axis.append(el('span', null, dayShort(points[0].day)), el('span', null, 'сейчас ' + int(points[points.length - 1].value)));
+    box.append(pic, axis);
+    return box;
+  }
+
   /** Создано и удалено по дням: два столбика на день — создано (цвет проекта) и удалено (красный). */
   function pairChart(list) {
     const box = el('div', 'proj-chart');
@@ -188,9 +250,10 @@
       ],
       base,
       bots: botsSummary(st, days),
+      trend: botsTrend(st, pb.bot_days),
       bars: days.slice(-BARS).map((d) => ({ day: d.day, value: (stars[d.day] || {}).stars || 0, payments: (stars[d.day] || {}).payments || 0 })),
       projects: (Array.isArray(made.by_project) ? made.by_project : []).map((r) => [PROJECT_NAMES[r.project] || 'Без проекта',
-        int(r.bots) + (r.deleted_by_now ? ' · удалено ' + int(r.deleted_by_now) : '')]),
+        int(r.bots) + (r.deleted_by_now ? ' · удалено ' + int(r.deleted_by_now) + ' (' + pct(r.deleted_by_now, r.bots) + ')' : '')]),
       sources: (Array.isArray(made.by_source) ? made.by_source : []).slice(0, 5).map((r) => [r.source || 'без метки', int(r.bots)]),
       clock: typeof st.server_time === 'string' ? st.server_time.slice(11, 16) : '',
     };
@@ -227,6 +290,11 @@
       tiles.append(t);
     }
     node.append(hero, tiles, chart(s.bars, 'XTR'), el('h3', null, 'За 30 дней'), rows('proj-base wide', s.base));
+    if (s.trend) {
+      node.append(el('h3', null, 'Боты людей: сколько не удалено, по дням'),
+        lineChart(s.trend.line, 'Не удалённых ботов людей по дням, за ' + s.trend.line.length + ' дн.'), rows('proj-base wide', s.trend.rows),
+        el('p', 'muted proj-note', 'Неделя — 7 полных дней до вчера, «было» — 7 дней перед ними. Не удалено — работают, ждут установки или чинятся.'));
+    }
     if (s.bots) {
       node.append(el('h3', null, 'Боты людей: создано и удалено за 30 дней'), pairChart(s.bots.days),
         rows('proj-base wide', s.bots.totals));
@@ -424,6 +492,6 @@
     return true;
   }
 
-  window.BuddyProjects = { mount, show, open, refresh, showLegend, summary, paySummary, amountsText, change, arrivals, legend,
-    cometText, inRub };
+  window.BuddyProjects = { mount, show, open, refresh, showLegend, summary, paySummary, botsTrend, amountsText, change, arrivals,
+    legend, cometText, inRub };
 })();
