@@ -187,6 +187,36 @@ class MailingTest(Base):
         self.assertEqual(row, (1, "GPT-бот сам писал ему на этой неделе", None))
         s.db.close()
 
+    def test_unchecked_people_do_not_hold_the_batch(self):
+        for uid in (1, 2, 3):
+            self.pick(uid)
+        self.db.commit()
+        s = sender.Sender(self.store.db_path, {"gpt": object()}, lambda: NOW)
+        self.assertEqual(s._due(NOW[:10], NOW, ["gpt_quiet"], 1), [])          # никого не проверили — некого
+        gptjourney.save_letters(self.db, 3, [], NOW)
+        self.db.commit()
+        self.assertEqual([r[0] for r in s._due(NOW[:10], NOW, ["gpt_quiet"], 1)], [3])   # 1 и 2 не мешают
+        s.db.close()
+
+    def test_one_failing_person_does_not_stop_letter_checks(self):
+        from dashboard import live
+
+        def letters(params):
+            if params.get("user") == 1:
+                raise ApiError(500, "вход проектов ответил 500")
+            return []
+        self.db.commit()
+        lv = live.Live(self.store.db_path, FakeApi({"reminders": letters}))
+        lv.stop_event = threading.Event()
+        today = lv._bot_now().strftime("%Y-%m-%d")
+        for uid in (1, 2):
+            self.db.execute("INSERT INTO winback(day,user_id,reason,control,at,variant,hour) VALUES(?,?,?,0,?,1,'10')",
+                            (today, uid, "gpt_quiet", today + " 08:00:00"))
+        self.db.commit()
+        self.assertEqual(lv.letters_tick(), 1)
+        self.assertEqual(gptjourney.unchecked(self.db, today), [1])             # он подождёт, остальные — нет
+        lv.db.close()
+
     def test_control_waits_for_letters_then_drops_if_bot_wrote(self):
         self.pick(1, control=1)
         self.pick(2, control=1)

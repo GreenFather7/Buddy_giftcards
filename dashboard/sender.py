@@ -244,17 +244,19 @@ class Sender:
 
     def _due(self, day, now, groups, limit):
         """Кому пора писать: каждому — в его час (w.hour; старые выборы — в 17). Сначала те, чьё имя уже знаем;
-        без имени — когда после выбора прошло NAME_WAIT (имя не пришло)."""
+        без имени — когда после выбора прошло NAME_WAIT (имя не пришло). У групп GPT — только когда письма GPT-бота
+        этому человеку уже прочитаны (иначе непроверенные занимали бы пачку и держали остальных)."""
         if limit <= 0:
             return []
         marks = ",".join("?" * len(groups))
         waited = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(_ts(now) - NAME_WAIT))
+        letters_read = "(w.reason NOT LIKE 'gpt\\_%%' ESCAPE '\\' OR %s)" % gptjourney.CHECKED_SQL.replace("winback.", "w.")
         return self.db.execute(
-            "SELECT w.user_id, w.reason, w.variant, w.params, p.name, w.at FROM winback w "
-            "LEFT JOIN people p ON p.user_id=w.user_id WHERE w.day=? AND w.control=0 AND w.variant IS NOT NULL "
-            "AND w.sent IS NULL AND COALESCE(w.tries,0)<? AND COALESCE(w.skipped,0)=0 "
-            "AND CAST(COALESCE(w.hour, ?) AS INTEGER)<=? AND (p.name IS NOT NULL AND p.name<>'' OR w.at<=?) "
-            "AND w.reason IN (%s) ORDER BY (p.name IS NULL OR p.name=''), w.user_id LIMIT ?" % marks,
+            ("SELECT w.user_id, w.reason, w.variant, w.params, p.name, w.at FROM winback w "
+             "LEFT JOIN people p ON p.user_id=w.user_id WHERE w.day=? AND w.control=0 AND w.variant IS NOT NULL "
+             "AND w.sent IS NULL AND COALESCE(w.tries,0)<? AND COALESCE(w.skipped,0)=0 "
+             "AND CAST(COALESCE(w.hour, ?) AS INTEGER)<=? AND (p.name IS NOT NULL AND p.name<>'' OR w.at<=?) "
+             "AND %s AND w.reason IN (%s) ORDER BY (p.name IS NULL OR p.name=''), w.user_id LIMIT ?") % (letters_read, marks),
             [day, MAX_TRIES, campaign.HOUR_DEFAULT, int(now[11:13]), waited] + groups + [limit]).fetchall()
 
     def _settle_control(self, now):

@@ -223,27 +223,42 @@ class Live:
     PEOPLE_RETRY = 15 * 60     # сбой входа — следующая попытка
 
     def _people_run(self):
-        from . import gptjourney, gptpeople
-        orders_at = 0.0
+        """Шаги — каждый сам по себе: сбой долгого чтения (профили, путь людей) не задерживает проверку писем бота
+        перед отправкой — у сбойного шага своя пауза PEOPLE_RETRY. Ключ не принят — пауза на час для всех."""
+        retry = {}
         while not self.stop_event.is_set():
             wait = self.PEOPLE_CHECK
-            try:
-                if self._people_due(gptpeople.EVERY):
-                    self.people_tick()
-                if self._people_due(gptjourney.EVERY, "gpt_journey"):
-                    self.journey_tick()
-                    orders_at = time.time() + gptjourney.ORDERS_EVERY
-                elif time.time() >= orders_at:
-                    self.orders_tick()
-                    orders_at = time.time() + gptjourney.ORDERS_EVERY
-                self.letters_tick()
-            except AuthError:
-                log.error("ai: люди GPT: ключ не принят, пауза на час")
-                wait = RETRY_AUTH
-            except Exception as exc:  # фоновый поток не должен умирать
-                log.warning("ai: люди GPT: %s", exc)
-                wait = self.PEOPLE_RETRY
+            for name, step in (("письма бота", self.letters_tick), ("профили", self._people_step),
+                               ("путь людей", self._journey_step)):
+                if time.time() < retry.get(name, 0):
+                    continue
+                try:
+                    step()
+                except AuthError:
+                    log.error("ai: люди GPT: ключ не принят, пауза на час")
+                    wait = RETRY_AUTH
+                    break
+                except Exception as exc:  # фоновый поток не должен умирать
+                    log.warning("ai: люди GPT (%s): %s", name, exc)
+                    retry[name] = time.time() + self.PEOPLE_RETRY
             self.stop_event.wait(wait)
+
+    def _people_step(self):
+        from . import gptpeople
+        if self._people_due(gptpeople.EVERY):
+            self.people_tick()
+
+    _orders_at = 0.0
+
+    def _journey_step(self):
+        from . import gptjourney
+        if self._people_due(gptjourney.EVERY, "gpt_journey"):
+            self.journey_tick()
+        elif time.time() >= self._orders_at:
+            self.orders_tick()
+        else:
+            return
+        self._orders_at = time.time() + gptjourney.ORDERS_EVERY
 
     def _people_due(self, every, key="gpt_people"):
         from . import gptjourney
@@ -366,10 +381,17 @@ class Live:
         for uid in uids:
             if self.stop_event.is_set():
                 break
-            rows = gj.fetch_letters(self.client, uid, today)
+            try:
+                rows = gj.fetch_letters(self.client, uid, today)
+            except AuthError:
+                raise
+            except ApiError as exc:            # один человек не мешает остальным; он сам так и останется без письма
+                log.warning("ai: письма бота одному из выбранных: %s", exc)
+                continue
+            finally:
+                time.sleep(gj.PAUSE)
             self._save(lambda db, uid=uid, rows=rows: gj.save_letters(db, uid, rows, now))
             done += 1
-            time.sleep(gj.PAUSE)
         return done
 
     def _run(self, product):
