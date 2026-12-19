@@ -95,6 +95,40 @@ class EventsTest(unittest.TestCase):
         self.assertEqual(ours[0]["text"], "получил нашу рассылку «Бросил оплату»")
         self.assertEqual(acts[0]["ts"], "2026-12-17 20:10:30")             # по времени — вместе с действиями
 
+    def test_payments_are_in_the_timeline_at_the_moment_of_payment(self):
+        self.ev.pull(NOW)
+        db = self.store.db
+        db.execute("INSERT INTO winback(day,user_id,reason,control,at,sent,ok) VALUES(?,?,?,?,?,?,?)",
+                   ("2026-12-17", 7, "cart", 0, "2026-12-17 20:10:00", "2026-12-17 20:10:30", 1))
+        order = ("INSERT INTO orders(kind,id,user_id,ts,seen,product,rub,qty,title,state,self,bot) "
+                 "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+        db.execute(order, (0, 5, 7, "2026-12-17 20:20:00", "2026-12-17 20:21:00", "stars", 650, 500, None, 1, 1, "stars"))
+        db.execute(order, (3, 12, 7, "2026-12-17 20:30:00", "2026-12-17 20:32:00", "appstore", 1500, None,
+                           "App Store (TR)", 1, None, "steam"))
+        db.execute("INSERT INTO steam_games(id,user_id,created,paid_at,status,product,rub,paid) VALUES(?,?,?,?,?,?,?,?)",
+                   (12, 7, "2026-12-17 20:30:00", "2026-12-17 20:31:10", "Success", "appstore", 1500, 1))
+        db.execute(order, (0, 6, 7, "2026-12-17 20:40:00", "2026-12-17 20:41:00", "premium", 1200, 3, None, 2, 0, "stars"))
+        db.execute(order, (0, 8, 8, "2026-12-17 20:45:00", "2026-12-17 20:46:00", "stars", 65, 50, None, 1, 1, "stars"))
+        db.execute("INSERT INTO gpt_pays(id,user_id,ts,rub,title) VALUES(?,?,?,?,?)",
+                   ("p1", 7, "2026-12-17 20:50:00", 299, "Plus · 30 дней"))
+        acts = events.person(db, 7)["actions"]
+        pays = [(a["ts"], a["bot"], a["text"], a.get("paid")) for a in acts if "оплатил" in a["text"]]
+        self.assertEqual(pays, [
+            ("2026-12-17 20:50:00", "GPT-бот", "оплатил в GPT: Plus · 30 дней · 299 ₽", True),
+            ("2026-12-17 20:40:00", "бот звёзд", "оплатил, но деньги вернули или заказ не выдан: "
+                                                 "Premium на 3 мес. · другу · 1 200 ₽", False),
+            ("2026-12-17 20:31:10", "Steam-бот", "оплатил: App Store (TR) · 1 500 ₽", True),   # время оплаты, не счёта
+            ("2026-12-17 20:20:00", "бот звёзд", "оплатил: 500 звёзд · 650 ₽", True)])
+        self.assertEqual(acts[4]["text"], "получил нашу рассылку «Бросил оплату»")      # а перед оплатами — наше сообщение
+
+    def test_payment_text_in_words(self):
+        self.assertEqual(events.order_text("stars", "stars", 1, None, 0), "1 звезда · другу")
+        self.assertEqual(events.order_text("stars", "stars", 22, None, 1), "22 звезды")
+        self.assertEqual(events.order_text("gram", "topup", 40, None, None), "40 Gram")
+        self.assertEqual(events.order_text("stars", "topup", 3, None, None), "Gram · 3 TON")
+        self.assertEqual(events.order_text("stars", "gift", 5, None, 1), "подарок")
+        self.assertEqual(events.order_text("steam", "xbox", None, None, None), "Xbox")
+
     def test_old_actions_are_dropped(self):
         self.ev.pull(NOW)
         self.ev.cleanup("2027-07-01 00:00:00")

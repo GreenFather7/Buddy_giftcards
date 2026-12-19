@@ -1197,3 +1197,5 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wb-hyp li { line-height: 1.45; }
 /* наша рассылка в ленте действий человека — выделена: видно, что он сделал после неё */
 .person-acts li.ours .person-act-what { color: var(--amber-hi); font-weight: 650; }
+/* его оплата в той же ленте — зелёным, как «купил после» в рассылках */
+.person-acts li.paid .person-act-what { color: var(--good-text); font-weight: 650; }

@@ -13,6 +13,7 @@
 import calendar
 import json
 import logging
+import sqlite3
 import time
 
 from .client import ApiError
@@ -270,9 +271,61 @@ def describe(row, lab):
     return (kind or "") + (" " + str(detail) if detail else "")
 
 
+def _rub(value):
+    return "{:,.0f}".format(value or 0).replace(",", " ") + " ₽"
+
+
+def _plural(n, one, few, many):
+    n = abs(int(n)) % 100
+    if 10 < n < 20:
+        return many
+    return one if n % 10 == 1 else few if 2 <= n % 10 <= 4 else many
+
+
+def order_text(bot, product, qty, title, self_):
+    """Что купили — словами, как в списке оплат на странице: «500 звёзд», «Premium на 3 мес. · другу», «40 Gram»."""
+    friend = " · другу" if self_ == 0 else ""
+    if title:
+        return title
+    if product == "stars" and qty:
+        return "{:,}".format(int(qty)).replace(",", " ") + " " + _plural(qty, "звезда", "звезды", "звёзд") + friend
+    if product == "premium" and qty:
+        return "Premium на %s мес.%s" % (qty, friend)
+    if product == "topup":
+        return "%s Gram" % qty if bot == "gram" else "Gram · %s TON" % qty
+    if product == "gift":
+        return "подарок"
+    return PRODUCT_NAMES.get(product or "", product or "покупка")
+
+
+PAID_TEXT = {1: "оплатил", 2: "оплатил, но деньги вернули или заказ не выдан"}
+
+
+def payments(con, user_id, names, limit=20):
+    """Оплаты человека во всех ботах и в GPT — для журнала. Время — момент оплаты, где бот его отдаёт (игры бота
+    звёзд и Steam-бот), иначе время заказа; всё в часах бота звёзд."""
+    out = [{"ts": ts, "bot": names.get(bot, bot), "paid": state == 1,
+            "text": "%s: %s · %s" % (PAID_TEXT[state], order_text(bot, product, qty, title, self_), _rub(rub))}
+           for bot, ts, product, qty, title, rub, state, self_ in con.execute(
+               "SELECT o.bot, COALESCE(CASE o.kind WHEN 1 THEN g.paid_at WHEN 3 THEN s.paid_at END, o.ts), o.product, "
+               "o.qty, o.title, o.rub, o.state, o.self FROM orders o "
+               "LEFT JOIN games g ON o.kind=1 AND g.id=o.id LEFT JOIN steam_games s ON o.kind=3 AND s.id=o.id "
+               "WHERE o.user_id=? AND o.state IN (1,2) ORDER BY o.ts DESC LIMIT ?", (int(user_id), limit))]
+    try:
+        gpt = con.execute("SELECT ts, rub, title FROM gpt_pays WHERE user_id=? ORDER BY ts DESC LIMIT ?",
+                          (int(user_id), limit)).fetchall()
+    except sqlite3.OperationalError:                 # оплат GPT ещё нет (входа GPT нет)
+        gpt = []
+    for ts, rub, title in gpt:
+        what = " · ".join(p for p in (title, _rub(rub) if rub is not None else None) if p)
+        out.append({"ts": ts, "bot": names.get("gpt", "GPT-бот"), "paid": True,
+                    "text": "оплатил в GPT" + (": " + what if what else "")})
+    return out
+
+
 def person(con, user_id, limit=40):
-    """Последние действия человека во всех ботах (сначала новые) — вместе с нашими рассылками ему (ours) — и его экраны
-    оплаты в боте звёзд."""
+    """Последние действия человека во всех ботах (сначала новые) — вместе с нашими рассылками ему (ours) и его
+    оплатами (paid) — и его экраны оплаты в боте звёзд."""
     from . import campaign, winback   # здесь, а не наверху: winback сам не зависит от журнала действий
     lab = labels(con)
     acts = [{"ts": ts, "bot": BOT_NAMES.get(bot, bot), "text": describe((bot, kind, detail, product, region, amount), lab)}
@@ -282,9 +335,10 @@ def person(con, user_id, limit=40):
     titles = {g["key"]: g["title"] for g in winback.GROUPS}
     for sent, reason, ok in con.execute("SELECT sent, reason, ok FROM winback WHERE user_id=? AND control=0 "
                                         "AND sent IS NOT NULL ORDER BY sent DESC LIMIT 20", (int(user_id),)):
-        acts.append({"ts": sent, "bot": BOT_NAMES.get(campaign.bot_of(reason), ""), "ours": True,
+        acts.append({"ts": sent, "bot": campaign.BOT_TITLES.get(campaign.bot_of(reason), ""), "ours": True,
                      "text": "получил нашу рассылку «%s»" % titles.get(reason, reason) if ok != 0
                      else "наша рассылка «%s» не дошла: бот заблокирован" % titles.get(reason, reason)})
+    acts += payments(con, user_id, campaign.BOT_TITLES)
     acts = sorted(acts, key=lambda a: a["ts"] or "", reverse=True)[:limit]
     screens = [{"ts": ts, "what": _screen_text(product, stars, months), "price": price_kind,
                 "paid": paid} for ts, product, stars, months, price_kind, paid in con.execute(

@@ -1194,7 +1194,8 @@
 
   const PRICE_KIND = { sub: 'цена подписчика', regular: 'обычная цена (без подписки на канал)' };
 
-  /** Что человек делал в ботах: экраны оплаты (что выбирал, по какой цене, оплатил ли) и последние действия. */
+  /** Что человек делал в ботах: экраны оплаты (что выбирал, по какой цене, оплатил ли) и последние действия
+   *  вместе с нашими рассылками и его оплатами. */
   function personActivity(a) {
     const box = h('div', { class: 'card' }, h('h3', { text: 'Что делал в ботах' }));
     if (a.screens && a.screens.length) {
@@ -1210,7 +1211,8 @@
     if (a.actions && a.actions.length) {
       const ul = h('ul', { class: 'person-acts' });
       for (const x of a.actions) {
-        ul.append(h('li', { class: x.ours ? 'ours' : null }, h('span', { class: 'person-act-when', text: whenText(x.ts) }),
+        // наши рассылки и его оплаты выделены: видно, что он делал между сообщением и покупкой
+        ul.append(h('li', { class: x.ours ? 'ours' : x.paid ? 'paid' : null }, h('span', { class: 'person-act-when', text: whenText(x.ts) }),
           h('span', { class: 'person-act-what', text: x.text }), h('span', { class: 'person-act-bot', text: x.bot })));
       }
       box.append(ul);
