@@ -10,7 +10,7 @@ STEAM_STEPS = {"visit": "зашёл", "new": "впервые запустил б
                "region": "выбрал регион", "item": "выбрал товар", "invoice": "создал счёт", "login_ok": "ввёл логин Steam",
                "login_bad": "ошибся в логине Steam", "amount_bad": "ввёл неверную сумму", "region_empty": "пустой регион",
                "stock_sub": "подписался на поступление", "out_of_stock": "нет в наличии", "invoice_error": "ошибка счёта",
-               "back": "нажал «Назад»", "af_phone": "попросили номер", "af_phone_ok": "подтвердил номер",
+               "item_empty": "номинала нет в наличии", "back": "нажал «Назад»", "af_phone": "попросили номер", "af_phone_ok": "подтвердил номер",
                "af_phone_back": "отказался от номера"}
 PRODUCT_NAMES = {"stars": "звёзды", "premium": "Premium", "gift": "подарок", "topup": "Gram", "steam": "Steam",
                  "playstation": "PlayStation", "appstore": "App Store", "roblox": "Roblox", "xbox": "Xbox",

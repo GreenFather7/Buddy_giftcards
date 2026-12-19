@@ -168,6 +168,8 @@ class EventsTest(unittest.TestCase):
         }
         for (kind, detail), text in cases.items():
             self.assertEqual(say(kind, detail), text, (kind, detail))
+        self.assertEqual(events.describe(("steam", "item_empty", None, "appstore", "US", 428), LABELS),
+                         "номинала нет в наличии: App Store, US, 428 ₽")
         bot_says = dict(LABELS, ui_parts={"stars": "Звёзды Telegram"}, click={"BUY": "сумма звёзд"})
         self.assertEqual(events.describe(("stars", "ui", "section:stars", None, None, None), bot_says),
                          "открыл раздел «Звёзды Telegram»")                       # подписи бота важнее своих
