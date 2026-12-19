@@ -2,6 +2,7 @@
 
 Сама страница (оболочка приложения) открыта всем — в ней нет данных.
 Данные (/api/…) отдаются только после входа: владельцу — по паролю, партнёрам — по личной ссылке."""
+import datetime as dt
 import gzip
 import hashlib
 import hmac
@@ -19,7 +20,7 @@ import typing
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import campaign, events, gptpeople, gptstats, green, insights, live as live_data, paybot, queries, winback
+from . import campaign, events, gptjourney, gptpeople, gptstats, green, insights, live as live_data, paybot, queries, winback
 from .sender import SEND_FROM, SEND_UNTIL
 from .partners import INVITE_DAYS, Partners
 
@@ -339,6 +340,10 @@ def make_handler(config, store, syncer):
                 return day
             if path == "/api/winback":
                 out = winback.report(con, now)
+                try:                                           # что GPT-бот рассылает сам и его своя система возврата
+                    out["gpt_bot"] = gptjourney.bot_mail(con, dt.date.fromisoformat(now[:10]))
+                except sqlite3.Error:
+                    out["gpt_bot"] = None
                 try:                                           # что работает: почему платят и как возвращаются
                     out["lab"]["insights"] = insights.report(con, now)
                 except sqlite3.OperationalError:                 # журнала экранов оплаты ещё нет
@@ -385,8 +390,9 @@ def make_handler(config, store, syncer):
                     who = who or projects["who"]                    # в ботах звёзд не знаем — имя из оплат проекта
                 if isinstance(out, dict) and str(q["id"]).isdigit():    # в GPT-боте: заходы, лимиты, токены, тариф
                     profile = gptpeople.profile(con, q["id"])
-                    if profile:
-                        out = dict(out, gpt=profile)
+                    journey = gptjourney.profile(con, q["id"])      # путь, заказы, генерации, письма бота
+                    if profile or journey:
+                        out = dict(out, gpt=dict(profile or {}, journey=journey))
                 return dict(out, who=who) if who and isinstance(out, dict) else out
         finally:
             con.close()

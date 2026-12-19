@@ -11,14 +11,16 @@
   gpt_quiet   — не платил, пользовался ботом (упирался в лимит или заходил дольше суток) и пропал на 7 или 14 дней;
   gpt_first   — запустил бота 1 или 3 дня назад и ничего в нём не купил (свой текст тем, кто зашёл и ничего не спросил).
 Общие правила — как у остальных ботов (winback.pick): одному человеку одно сообщение в неделю на все боты, купил
-где угодно за последние 3 дня — не пишем (кроме тарифа), заблокировал GPT-бот — GPT-бот ему больше не пишет;
-админам ботов (отметка is_admin в ботах звёзд, Steam и Gram) не пишем.
+где угодно за последние 3 дня — не пишем (кроме тарифа), заблокировал GPT-бот — GPT-бот ему больше не пишет (и по
+нашим отправкам, и по входу GPT: gptjourney.blocked); админам ботов (отметка is_admin в ботах звёзд, Steam и Gram) не
+пишем. Если GPT-бот сам писал человеку на этой неделе (его письма d1-all, d4-photo…), сообщение не уходит — это решает
+последняя проверка перед отправкой (sender._hold), когда письма бота этому человеку прочитаны со входа.
 """
 import statistics
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from . import campaign, gptgroups
+from . import campaign, gptgroups, gptjourney
 
 FMT = "%Y-%m-%d %H:%M:%S"
 REST_DAYS = 7             # как winback.REST_DAYS
@@ -264,7 +266,7 @@ def picks(con, t, past, blocked, arm_weights=None, last_any=None):
     people = _people(con)
     visits, last, title = _pays(con)
     last_any = _orders_last(con) if last_any is None else last_any
-    skip = admins(con)
+    skip = admins(con) | gptjourney.blocked(con)          # админы и кто заблокировал GPT-бот
     out = []
     for uid in set(people) | set(visits):
         if (uid, gptgroups.BOT) in blocked or uid in skip:

@@ -483,6 +483,14 @@ button { cursor: pointer; }
 .wb-group { display: grid; align-content: start; gap: 10px; min-width: 0; padding: 16px; border-radius: var(--r-tile); background: rgba(255, 255, 255, .025); border: 1px solid var(--border); }
 .wb-group-head { display: grid; gap: 3px; }
 .wb .wb-group-head h3 { margin: 0; font-size: 17px; }
+.wb-botmail { grid-column: 1 / -1; }
+.wb-botmail h4 { margin: 6px 0 0; font-size: 15px; }
+.wb-botmail-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.wb-botmail-table th, .wb-botmail-table td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.wb-botmail-table .l { text-align: left; white-space: normal; }
+.wb-botmail-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 14px; }
+.gpt-journey { display: grid; gap: 10px; margin-top: 10px; }
+.gpt-journey caption { text-align: left; padding: 4px 0; }
 .wb-today { margin: 0; color: var(--text-2); font-size: 13px; }
 .wb-today b { color: var(--text); font-variant-numeric: tabular-nums; }
 .wb-who { margin: 0; color: var(--text-2); font-size: 13px; }

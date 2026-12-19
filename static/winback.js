@@ -227,6 +227,49 @@
     return box;
   }
 
+  // Что GPT-бот рассылает сам (его письма) и его своя система возврата — с входа GPT (gptjourney.bot_mail)
+  const LETTERS = { 'd1-all': '1-й день', 'd4-photo': '4-й день, фото', 'd10-alive': '10-й день',
+    't-3days': 'за 3 дня до конца тарифа', 't-last': 'последний день тарифа' };
+
+  function botMailCard(b) {
+    if (!b || (!(b.letters || []).length && !b.retention)) return null;
+    const card = el('article', 'wb-group wb-botmail');
+    const head = el('div', 'wb-group-head');
+    head.append(el('h3', null, 'Что GPT-бот пишет сам'),
+      el('p', 'wb-today', 'За ' + b.days + ' дней. Кому бот сам писал на этой неделе, наше сообщение не уходит.'));
+    card.append(head);
+    if ((b.letters || []).length) {
+      const table = el('table', 'wb-botmail-table');
+      const tr = (cells, tag) => { const row = el('tr'); cells.forEach((c, i) => row.append(el(tag, i ? null : 'l', c))); return row; };
+      const thead = el('thead');
+      thead.append(tr(['Письмо', 'Отправил', 'Нажали', 'Запрос за сутки', 'Купили за сутки'], 'th'));
+      const body = el('tbody');
+      b.letters.forEach((l) => body.append(tr([(LETTERS[l.letter] || l.letter) + ' · ' + l.letter + (l.free ? ' · дарит бесплатное' : ''),
+        int(l.sent), int(l.pressed) + ' · ' + share(l.pressed, l.sent), int(l.succeeded) + ' · ' + share(l.succeeded, l.mature),
+        int(l.purchased)], 'td')));
+      table.append(thead, body);
+      const wrap = el('div', 'table-wrap');
+      wrap.append(table);
+      card.append(wrap);
+    }
+    const r = b.retention;
+    if (r) {
+      card.append(el('h4', null, 'Своя система возврата у бота'),
+        el('p', 'wb-who', (r.mode === 'shadow' ? 'В тени: считает, кому написала бы, но не пишет.' : 'Режим: ' + r.mode + '.')
+          + (r.share != null ? ' Доля, кому пишет: ' + Math.round(r.share * 100) + '%.' : '')
+          + (r.eligible != null ? ' Подходят ' + dayLabel(r.day) + ': ' + people(r.eligible) + '.' : '')));
+      const list = el('ul', 'wb-botmail-list');
+      (r.segments || []).forEach((s) => {
+        const item = el('li');
+        item.append(el('b', null, s.segment + ' · ' + s.variant + ' · ' + people(s.people)), document.createTextNode(': '),
+          el('span', null, s.example || '—'));
+        list.append(item);
+      });
+      card.append(list);
+    }
+    return card;
+  }
+
   // ---------- раздел на странице ----------
   let ui = null, shown = '';
 
@@ -237,7 +280,7 @@
   /** Ответ api/winback. Ошибку (данные ещё грузятся) не показываем — раздел останется как был. */
   function show(data) {
     if (!ui || !data || !Array.isArray(data.groups)) return;
-    const key = JSON.stringify([data.groups, data.total, data.sending, data.last_day, data.lab]);
+    const key = JSON.stringify([data.groups, data.total, data.sending, data.last_day, data.lab, data.gpt_bot]);
     if (key === shown) return;                                 // те же цифры — ничего не перерисовываем
     ui.asOf.textContent = 'Выбор каждый день в ' + data.pick_hour + ':00'
       + (data.last_day ? ' · последний ' + dayLabel(data.last_day) : '');
@@ -248,7 +291,8 @@
     if (ui.send) ui.send.replaceChildren(...(lab && C ? [C.panel(lab)] : []));
     if (ui.progress) ui.progress.replaceChildren(...(lab && C ? [C.progressBlock(lab)] : []));
     ui.total.replaceChildren(totalBlock(data));
-    ui.groups.replaceChildren(...data.groups.map((g) => groupCard(g, data.sending, data.last_day, data.pick_hour, lab)));
+    ui.groups.replaceChildren(...data.groups.map((g) => groupCard(g, data.sending, data.last_day, data.pick_hour, lab)),
+      ...[botMailCard(data.gpt_bot)].filter(Boolean));
     if (ui.journal) ui.journal.replaceChildren(...(lab && C ? [C.journalBlock(lab)] : []));
     shown = key;                                               // только после удачной отрисовки
   }

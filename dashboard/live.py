@@ -5,7 +5,9 @@
 Вход помнит 90 дней — у нас история копится дольше; раз в час перечитываем всё (возвраты старых покупок).
 Сводки — по дням, база пользователей и подписки VPN — раз в 2 минуты (вход пересчитывает их так же).
 У GPT тогда же — лимиты (кто упёрся) и модели (gptstats); раз в 3 часа, своим потоком, — профиль каждого человека
-GPT для рассылок (gptpeople: все страницы раздела limits) и сколько людей подходит в каждую группу GPT.
+GPT для рассылок (gptpeople: все страницы раздела limits) и сколько людей подходит в каждую группу GPT, а за ним —
+путь людей, заказы, генерации и сводки (gptjourney). Тем же потоком: свежие заказы — раз в 10 минут, письма бота —
+тем, кого рассылка GPT выбрала сегодня (до отправки).
 Ключ — только в заголовке Authorization и только на сервере; перенаправления не выполняем.
 Имена и ники покупателей храним для страницы, в журнал не пишем.
 """
@@ -26,7 +28,10 @@ from .client import ApiError, AuthError
 log = logging.getLogger("live")
 
 PRODUCTS = {"ai": "GPT", "vpn": "BuddyVPN"}            # названия на странице (smartAIbot показываем как GPT)
-SECTIONS = ("payments", "daily", "overview", "subscriptions", "limits", "models")
+SECTIONS = ("payments", "daily", "overview", "subscriptions", "limits", "models",
+            # GPT, с декабря 2026 (gptjourney): путь людей, заказы, генерации, письма бота и сводки
+            "people", "orders", "generations", "reminders", "events", "actions", "failures", "checkout", "gifts",
+            "cohorts", "funnel", "retention", "sources")
 WAIT = 25                 # сколько вход держит запрос оплат без изменений
 PAGE = 200
 AGG_EVERY = 120
@@ -197,8 +202,9 @@ class Live:
         self.db = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        from .gptjourney import SCHEMA as JOURNEY_SCHEMA
         from .gptpeople import SCHEMA as PEOPLE_SCHEMA     # люди GPT для рассылок (создаёт и Store — на всякий случай)
-        self.db.executescript(PEOPLE_SCHEMA)
+        self.db.executescript(PEOPLE_SCHEMA + JOURNEY_SCHEMA)
         self.db.commit()
         self.client = client
         self.version = 0
@@ -217,12 +223,20 @@ class Live:
     PEOPLE_RETRY = 15 * 60     # сбой входа — следующая попытка
 
     def _people_run(self):
-        from . import gptpeople
+        from . import gptjourney, gptpeople
+        orders_at = 0.0
         while not self.stop_event.is_set():
             wait = self.PEOPLE_CHECK
             try:
                 if self._people_due(gptpeople.EVERY):
                     self.people_tick()
+                if self._people_due(gptjourney.EVERY, "gpt_journey"):
+                    self.journey_tick()
+                    orders_at = time.time() + gptjourney.ORDERS_EVERY
+                elif time.time() >= orders_at:
+                    self.orders_tick()
+                    orders_at = time.time() + gptjourney.ORDERS_EVERY
+                self.letters_tick()
             except AuthError:
                 log.error("ai: люди GPT: ключ не принят, пауза на час")
                 wait = RETRY_AUTH
@@ -231,10 +245,10 @@ class Live:
                 wait = self.PEOPLE_RETRY
             self.stop_event.wait(wait)
 
-    def _people_due(self, every):
-        from . import gptpeople
+    def _people_due(self, every, key="gpt_people"):
+        from . import gptjourney
         with self._lock:
-            last = gptpeople.status(self.db)
+            last = gptjourney.meta(self.db, key)
         try:
             at = dt.datetime.strptime((last or {}).get("at") or "", FMT).replace(tzinfo=dt.timezone.utc)
         except ValueError:
@@ -274,6 +288,89 @@ class Live:
         log.info("ai: люди GPT: %d из %s", len(rows), total if total is not None else "?")
         self.version += 1
         return len(rows)
+
+    def _save(self, write):
+        """write(db) под замком и одной транзакцией: сбой — откат и ошибка дальше."""
+        with self._lock:
+            try:
+                write(self.db)
+                self.db.commit()
+            except Exception:
+                self.db.rollback()
+                raise
+
+    def journey_tick(self):
+        """Путь людей GPT, все заказы, сводки и генерации (gptjourney) — раз в gptjourney.EVERY."""
+        from . import gptjourney as gj, gptpeople
+        with self._lock:
+            shift = gptpeople.shift_of(self.db)
+            until = (gj.meta(self.db, "gpt_gens") or {}).get("until")
+        today = dt.datetime.now(MOSCOW).date()
+        people, total = gj.fetch_people(self.client, today, shift, stop=self.stop_event)
+        orders = gj.fetch_orders(self.client, gj.first_day(today), today, shift, stop=self.stop_event)
+        stats = gj.fetch_stats(self.client, today, stop=self.stop_event)
+        now = self._bot_now().strftime(FMT)
+
+        def write(db):
+            gj.save_people(db, people, now, total)
+            gj.save_orders(db, orders)
+            for section, rows in stats.items():
+                gj.save_stats(db, section, rows)
+        self._save(write)
+        gens = self._gens(today, shift, until)
+        log.info("ai: путь людей GPT: %d из %s, заказов %d, генераций %d, сводок %d",
+                 len(people), total if total is not None else "?", len(orders), gens, len(stats))
+        self.version += 1
+        return len(people)
+
+    def _gens(self, today, shift, until):
+        """Генерации день за днём: в первый раз — всё, что помнит вход, потом — со вчерашнего дня."""
+        from . import gptjourney as gj
+        first = gj.first_day(today)
+        try:
+            day = max(first, dt.date.fromisoformat(until) - dt.timedelta(days=1)) if until else first
+        except ValueError:
+            day = first
+        count = 0
+        while day <= today and not self.stop_event.is_set():
+            rows = gj.fetch_gens_day(self.client, day, shift, stop=self.stop_event)
+            mark = {"until": day.isoformat(), "at": self._bot_now().strftime(FMT)}
+            self._save(lambda db, rows=rows, mark=mark: (gj.save_gens(db, rows, first), gj.save_meta(db, "gpt_gens", mark)))
+            count += len(rows)
+            day += dt.timedelta(days=1)
+        return count
+
+    def orders_tick(self):
+        """Свежие заказы GPT (брошенные оплаты видно сразу, а не через 3 часа)."""
+        from . import gptjourney as gj, gptpeople
+        with self._lock:
+            shift = gptpeople.shift_of(self.db)
+        today = dt.datetime.now(MOSCOW).date()
+        rows = gj.fetch_orders(self.client, today - dt.timedelta(days=gj.ORDERS_FRESH_DAYS - 1), today, shift,
+                               stop=self.stop_event)
+        self._save(lambda db: gj.save_orders(db, rows))
+        return len(rows)
+
+    def letters_tick(self):
+        """Письма, которые GPT-бот сам отправил тем, кого рассылка GPT выбрала сегодня: до отправки нашего сообщения
+        (sender._hold ждёт этой проверки). → сколько человек проверили."""
+        from . import gptjourney as gj
+        with self._lock:
+            now = self._bot_now_locked().strftime(FMT)
+            try:
+                uids = gj.unchecked(self.db, now[:10])
+            except sqlite3.Error:                 # таблицы рассылки ещё нет
+                return 0
+        today = dt.datetime.now(MOSCOW).date()
+        done = 0
+        for uid in uids:
+            if self.stop_event.is_set():
+                break
+            rows = gj.fetch_letters(self.client, uid, today)
+            self._save(lambda db, uid=uid, rows=rows: gj.save_letters(db, uid, rows, now))
+            done += 1
+            time.sleep(gj.PAUSE)
+        return done
 
     def _run(self, product):
         revision, agg_at, full_at, backoff = None, 0.0, 0.0, 5

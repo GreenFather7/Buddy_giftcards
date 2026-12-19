@@ -49,6 +49,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 
 from . import campaign, gptgroups, gptwinback
+from .gptjourney import SCHEMA as JOURNEY_SCHEMA
 from .gptpeople import SCHEMA as GPT_SCHEMA
 
 FMT = "%Y-%m-%d %H:%M:%S"
@@ -90,7 +91,7 @@ CREATE INDEX IF NOT EXISTS winback_user ON winback(user_id, at);
 CREATE TABLE IF NOT EXISTS ref_pairs(owner INTEGER NOT NULL, ref INTEGER NOT NULL, PRIMARY KEY(owner, ref)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ref_pairs_ref ON ref_pairs(ref);
 CREATE TABLE IF NOT EXISTS ref_balance(user_id INTEGER PRIMARY KEY, balance REAL, total REAL, status TEXT);
-""" + campaign.SCHEMA + GPT_SCHEMA
+""" + campaign.SCHEMA + GPT_SCHEMA + JOURNEY_SCHEMA
 DEFAULT_CAP = 800         # человек в день, кому пишем, когда рассылка включена (вкладка «Возвраты» меняет)
 MONTHS_GEN = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
               "ноября", "декабря")

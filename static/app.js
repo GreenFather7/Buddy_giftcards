@@ -1244,7 +1244,53 @@
       fact('Тариф', plan),
       fact('Платил в GPT', g.payments ? int(g.payments) + ' ' + plural(g.payments, 'раз', 'раза', 'раз')
         + (g.last_paid ? ' · последний ' + whenText(g.last_paid) : '') : 'нет'),
-      fact('Данные GPT от', g.updated ? whenText(g.updated) : null)));
+      fact('Данные GPT от', g.updated ? whenText(g.updated) : null)), g.journey ? personGptJourney(g.journey) : null);
+  }
+
+  // Путь человека в GPT-боте (вход GPT, раздел people), его заказы, последние генерации и письма, которые бот слал сам
+  const GPT_LETTERS = { 'd1-all': '1-й день', 'd4-photo': '4-й день, фото', 'd10-alive': '10-й день',
+    't-3days': 'за 3 дня до конца тарифа', 't-last': 'последний день тарифа' };
+  const GPT_STATUS = { SUCCESS: 'оплачен', PENDING: 'не оплачен', completed: 'удалась', failed: 'сорвалась',
+    cancelled: 'отменена', succeeded: 'удалась' };
+  const GPT_METHODS = { SBP: 'СБП', crypto: 'крипта', tribute: 'Tribute', stars: 'звёзды', XTR: 'звёзды' };
+  function gptProduct(o) {
+    if (o.product === 'plus' || o.product === 'pro') return GPT_PLANS[o.product];
+    return o.credits ? int(o.credits) + ' ' + plural(o.credits, 'токен', 'токена', 'токенов') : o.product;
+  }
+  function personGptJourney(j) {
+    const fact = (name, value) => (value ? h('div', {}, h('dt', { text: name }), h('dd', { text: value })) : null);
+    const when = (label, ts) => (ts ? label + ' ' + dateText(ts) : null);
+    const kinds = [['чат', j.chats], ['картинки', j.images], ['видео', j.videos], ['голос', j.voices], ['музыка', j.music]]
+      .filter(([, n]) => n > 0).map(([w, n]) => w + ' ' + int(n)).join(' · ');
+    const reqs = j.requests ? int(j.requests) + ' · удалось ' + int(j.completed) + (j.failed ? ' · сорвалось ' + int(j.failed) : '')
+      + (j.cancelled ? ' · отменено ' + int(j.cancelled) : '') : null;
+    const out = [h('dl', { class: 'facts' },
+      fact('Откуда пришёл', j.source ? j.source + (j.invited ? ' · по приглашению' : '') : null),
+      fact('Заблокировал бота', j.blocked ? whenText(j.blocked) : null),
+      fact('Нажимал', [when('меню', j.menu_click), when('подарок', j.gift_click), when('оплату', j.checkout_click)]
+        .filter(Boolean).join(' · ') || null),
+      fact('Первый раз упёрся в лимит', j.first_wall ? whenText(j.first_wall) : null),
+      fact('Запросов', reqs),
+      fact('Что делал', kinds || null),
+      fact('Списано токенов', j.charged_tokens ? int(j.charged_tokens) : null),
+      fact('Заказов', j.orders ? int(j.orders) + (j.pending ? ' · не оплачено ' + int(j.pending) : '') : null),
+      fact('Письма бота', (j.letters || []).map((l) => (GPT_LETTERS[l.letter] || l.letter) + ' ' + dateText(l.day)
+        + (l.pressed ? ' (нажал)' : '')).join(' · ') || null))];
+    const table = (title, head, rows) => h('div', { class: 'table-wrap' }, h('table', {},
+      h('caption', { class: 'muted', text: title }),
+      h('thead', {}, h('tr', {}, head.map((t, i) => h('th', { class: i ? '' : 'l', text: t })))),
+      h('tbody', {}, rows.map((r) => h('tr', {}, r.map((t, i) => h('td', { class: i ? '' : 'l', text: t })))))));
+    if ((j.orders_list || []).length) {
+      out.push(table('Заказы в GPT', ['Когда', 'Что', 'Чем', 'Сумма', 'Итог'], j.orders_list.map((o) => [
+        whenText(o.opened), gptProduct(o), GPT_METHODS[o.method] || o.method,
+        o.rub != null ? rub(o.rub) : '—', GPT_STATUS[o.status] || o.status || '—'])));
+    }
+    if ((j.gens || []).length) {
+      out.push(table('Последние генерации', ['Когда', 'Что', 'Модель', 'Итог'], j.gens.map((x) => [
+        whenText(x.at), GPT_TASKS[x.task] || x.task, x.model,
+        (GPT_STATUS[x.status] || x.status || '—') + (x.failure ? ': ' + x.failure : '')])));
+    }
+    return h('div', { class: 'gpt-journey' }, ...out);
   }
 
   async function openUser(id, who) {
