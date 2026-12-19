@@ -302,13 +302,15 @@ PAID_TEXT = {1: "оплатил", 2: "оплатил, но деньги верн
 
 
 def payments(con, user_id, names, limit=20):
-    """Оплаты человека во всех ботах и в GPT — для журнала. Время — момент оплаты, где бот его отдаёт (игры бота
-    звёзд и Steam-бот), иначе время заказа; всё в часах бота звёзд."""
+    """Оплаты человека во всех ботах и в GPT — для журнала, в часах бота звёзд.
+    Время — момент оплаты: у игр бота звёзд и Steam-бота его отдаёт сам бот (paid_at). У счетов бота звёзд и
+    Gram-бота в заказе только время счёта, поэтому — когда статистика заметила оплату (seen; опрос раз в
+    полминуты, отстаёт меньше минуты), а у старых заказов, загруженных историей, — время счёта."""
     out = [{"ts": ts, "bot": names.get(bot, bot), "paid": state == 1,
             "text": "%s: %s · %s" % (PAID_TEXT[state], order_text(bot, product, qty, title, self_), _rub(rub))}
            for bot, ts, product, qty, title, rub, state, self_ in con.execute(
-               "SELECT o.bot, COALESCE(CASE o.kind WHEN 1 THEN g.paid_at WHEN 3 THEN s.paid_at END, o.ts), o.product, "
-               "o.qty, o.title, o.rub, o.state, o.self FROM orders o "
+               "SELECT o.bot, COALESCE(CASE o.kind WHEN 1 THEN g.paid_at WHEN 3 THEN s.paid_at ELSE o.seen END, o.ts), "
+               "o.product, o.qty, o.title, o.rub, o.state, o.self FROM orders o "
                "LEFT JOIN games g ON o.kind=1 AND g.id=o.id LEFT JOIN steam_games s ON o.kind=3 AND s.id=o.id "
                "WHERE o.user_id=? AND o.state IN (1,2) ORDER BY o.ts DESC LIMIT ?", (int(user_id), limit))]
     try:
