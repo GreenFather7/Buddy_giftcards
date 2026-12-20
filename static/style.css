@@ -427,7 +427,7 @@ button { cursor: pointer; }
 .wb-seg.good.on, .wb-seg.great.on { background: rgba(48, 209, 88, .25); color: #d7ffe2; }
 .wb-mark { position: absolute; top: 0; width: 3px; height: calc(100% + 4px); margin-left: -1.5px; border-radius: 2px; background: #fff; box-shadow: 0 0 6px rgba(255, 255, 255, .8); }
 .wb-overall-head { margin: 0; font-size: 15px; font-weight: 750; }
-.feed-wb { color: #c79bff; font-weight: 700; white-space: nowrap; }
+.feed-wb { color: #c79bff; font-weight: 700; white-space: nowrap; margin-right: 8px; }   /* как у «новый»: время не прилипает */
 .person-wb { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .person-wb li { display: grid; gap: 2px; font-size: 13.5px; }
 .person-wb-what { font-weight: 650; }
@@ -1116,8 +1116,9 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wall .feed-ico[data-logo="gift"] { color: #ff7f8e; }
 .wall .feed-ico[data-logo="other"] { color: var(--text-2); }
 /* оплаты проектов в ленте: в круге — название проекта цветом его комет */
-.feed-ico.proj-ico { font-size: 10px; font-weight: 800; letter-spacing: .02em; }
-.wall .feed-item .feed-ico.proj-ico { font-size: 12px; padding: 0 3px 8px 0; }   /* чуть выше и левее: внизу справа лежит аватарка */
+/* надпись ровно по центру круга: строка высотой в шрифт, без сдвига вверх — аватарка лежит на краю и её не задевает */
+.feed-ico.proj-ico { font-size: 10px; font-weight: 800; letter-spacing: .02em; line-height: 1; }
+.wall .feed-item .feed-ico.proj-ico { font-size: 12px; }
 .wall .feed-ico[data-logo="ai"] { color: var(--proj-ai); }
 .wall .feed-ico[data-logo="vpn"] { color: var(--proj-vpn); }
 .wall .feed-ico[data-logo="pro"] { color: var(--proj-pro); }

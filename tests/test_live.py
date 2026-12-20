@@ -183,6 +183,30 @@ class PeriodTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             live.person(self.con, "abc", 2.0)
 
+    def test_vpn_purchase_in_russian_with_term_and_devices(self):
+        say = lambda title, amount=70, currency="VPN_UNITS", product="vpn": live.title_ru(product, title, amount, currency)  # noqa: E731
+        self.assertEqual(say("basic / monthly"), "на месяц")
+        self.assertEqual(say("basic / monthly", 140), "на месяц, 2 устройства")
+        self.assertEqual(say("basic / monthly", 350), "на месяц, 5 устройств")
+        self.assertEqual(say("basic / monthly", 105), "на месяц")                  # не кратно цене — устройства не гадаем
+        self.assertEqual(say("basic / monthly", 140, "RUB"), "на месяц")
+        self.assertEqual(say("basic / yearly", 840), "на год")
+        self.assertEqual(say("basic_whitelist / monthly", 140), "на месяц (basic_whitelist)")
+        self.assertEqual(say("+1 device", 130), "+1 устройство")
+        self.assertEqual(say("+2 devices", 260), "+2 устройства")
+        self.assertEqual(say("premium / lifetime"), "premium / lifetime")       # незнакомое — как прислали
+        self.assertEqual(say("34 ток.", 67, "RUB", "ai"), "34 ток.")             # GPT и так по-русски
+        self.assertIsNone(say(None))
+        self.live.save_payments("vpn", [pay("9", "2026-12-14T10:00:00Z", "2026-12-14", amount="140", currency="VPN_UNITS",
+                                            tg="1", title="basic / monthly")])
+        now = dt.datetime(2026, 12, 14, 12, 0, tzinfo=dt.timezone.utc)
+        feed = [r["title"] for r in live.pulse(self.con, 2.0, now)["rows"] if r["product"] == "vpn"]
+        self.assertEqual(feed, ["на месяц, 2 устройства"])
+        card = [r["title"] for r in live.person(self.con, 1, 2.0)["rows"] if r["product"] == "vpn"]
+        self.assertEqual(card, ["на месяц, 2 устройства"])
+        page = live.period_report(self.con, "vpn", "7d", 2.0, now=now)["rows"]
+        self.assertEqual([r["title"] for r in page], ["на месяц, 2 устройства"])
+
     def test_paging_and_bad_input(self):
         rep = live.period_report(self.con, "ai", "90d", 1.0, offset=2, limit=2, now=self.NOW)
         self.assertEqual((rep["count"], len(rep["rows"]), rep["rows"][0]["paid_at"]), (6, 2, "2026-12-16 08:00:00"))

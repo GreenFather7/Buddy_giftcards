@@ -541,8 +541,8 @@ def report(con, product, status, now=None):
     daily = [dict(json.loads(data), day=day) for day, data in con.execute(
         "SELECT day, data FROM live_daily WHERE product=? ORDER BY day DESC LIMIT 30", (product,))][::-1]
     extra = con.execute("SELECT value FROM live_meta WHERE key=?", ("extra_" + product,)).fetchone()
-    last = [dict(zip(("paid_at", "title", "amount", "currency", "method", "purchase_no", "refunded", "username",
-                      "first_name"), r)) for r in con.execute(
+    last = [_with_title(dict(zip(("paid_at", "title", "amount", "currency", "method", "purchase_no", "refunded",
+                                  "username", "first_name"), r)), product) for r in con.execute(
         "SELECT paid_at, title, amount, currency, method, purchase_no, refunded, username, first_name "
         "FROM live_payments WHERE product=? ORDER BY paid_at DESC LIMIT ?", (product, LAST_ROWS))]
     return dict(status, product=product, name=PRODUCTS[product], today=_sums(con, product, today.isoformat()),
@@ -558,6 +558,45 @@ STAR_RATE_FALLBACK = 1.3      # ₽ за звезду, если курс не п
 ROWS_MAX = 500
 PAY_COLS = ("id", "paid_at", "title", "amount", "currency", "method", "purchase_no", "refunded", "username", "first_name",
             "telegram_id")
+
+
+# Покупки VPN вход называет по-английски: «basic / monthly», «+1 device». На странице — по-русски и со сроком.
+# Тариф basic стоит 70 звёзд VPN за устройство в месяц: за 140 и 210 продлевают тоже через ~30 дней (медиана по
+# 130 повторам), значит это тот же месяц на 2 и 3 устройства, а не 2–3 месяца.
+VPN_UNIT_PRICE = 70
+VPN_PERIODS = {"monthly": "на месяц", "quarterly": "на 3 месяца", "yearly": "на год", "weekly": "на неделю"}
+VPN_PLAN = re.compile(r"([a-z_]+) / ([a-z]+)")
+VPN_PLUS = re.compile(r"\+(\d{1,3}) devices?")
+
+
+def _devices(n):
+    tail = n % 100
+    word = "устройств" if 10 < tail < 20 else ("устройство" if n % 10 == 1 else
+                                                "устройства" if 2 <= n % 10 <= 4 else "устройств")
+    return "%d %s" % (n, word)
+
+
+def title_ru(product, title, amount, currency):
+    """Что купили — словами: у VPN «на месяц», «на месяц, 2 устройства», «+1 устройство»; остальное как есть."""
+    if product != "vpn" or not title:
+        return title
+    plus = VPN_PLUS.fullmatch(title)
+    if plus:
+        return "+" + _devices(int(plus.group(1)))
+    plan = VPN_PLAN.fullmatch(title)
+    if not plan or plan.group(2) not in VPN_PERIODS:
+        return title
+    tariff, period = plan.groups()
+    text = VPN_PERIODS[period] + ("" if tariff == "basic" else " (%s)" % tariff)
+    per_month = tariff == "basic" and period == "monthly" and currency == "VPN_UNITS"
+    units = amount / VPN_UNIT_PRICE if per_month and amount else 1
+    many = units > 1 and units == int(units)
+    return text + (", " + _devices(int(units)) if many else "")
+
+
+def _with_title(row, product=None):
+    """Та же строка оплаты, но с названием покупки по-русски."""
+    return dict(row, title=title_ru(product or row.get("product"), row.get("title"), row.get("amount"), row.get("currency")))
 
 
 def in_rub(amounts, rate):
@@ -635,7 +674,7 @@ def period_report(con, product, period, rate, offset=0, limit=50, now=None):
     where = "product=? AND day BETWEEN ? AND ?"
     args = (product, iso(first), iso(last))
     refunds, count = con.execute("SELECT SUM(refunded), COUNT(*) FROM live_payments WHERE " + where, args).fetchone()
-    rows = [dict(zip(PAY_COLS, r)) for r in con.execute(
+    rows = [_with_title(dict(zip(PAY_COLS, r)), product) for r in con.execute(
         "SELECT " + ", ".join(PAY_COLS) + " FROM live_payments WHERE " + where + " ORDER BY paid_at DESC LIMIT ? OFFSET ?",
         args + (limit, offset))]
     activity = [dict(json.loads(data), day=day) for day, data in con.execute(
@@ -726,8 +765,8 @@ def person(con, telegram_id, rate):
                 "AND currency IS NOT NULL GROUP BY currency", (product, tid))}
             totals[product] = {"name": PRODUCTS[product], "payments": n, "rub": round(in_rub(amounts, rate)),
                                "amounts": {cur: round(v, 2) for cur, v in amounts.items()}, "first": first, "last": last}
-    rows = [dict(zip(("product", "id", "ts", "title", "amount", "currency", "refunded", "purchase_no"), r),
-                 rub=None) for r in con.execute(
+    rows = [_with_title(dict(zip(("product", "id", "ts", "title", "amount", "currency", "refunded", "purchase_no"), r),
+                             rub=None)) for r in con.execute(
         "SELECT product, id, strftime('%Y-%m-%d %H:%M:%S', paid_at, '+3 hours'), title, amount, currency, refunded, "
         "purchase_no FROM live_payments WHERE telegram_id=? ORDER BY paid_at DESC LIMIT ?", (tid, PERSON_ROWS))]
     for row in rows:
@@ -754,6 +793,6 @@ def feed_rows(con, today, rate):
     rows = {}
     for r in list(con.execute(sql.format("day=?"), (today, FEED_TODAY_MAX))) + list(con.execute(sql.format("1"), (FEED_LAST,))):
         row = dict(zip(FEED_COLS, r))
-        rows.setdefault((row["product"], row["id"]), dict(row, rub=round(in_rub({row["currency"]: row["amount"] or 0}, rate))
-                                                           if row["currency"] else None))
+        rub = round(in_rub({row["currency"]: row["amount"] or 0}, rate)) if row["currency"] else None
+        rows.setdefault((row["product"], row["id"]), _with_title(dict(row, rub=rub)))
     return sorted(rows.values(), key=lambda row: row["ts"], reverse=True)

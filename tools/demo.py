@@ -466,9 +466,10 @@ def live_payment(rnd, product, when, n, ids=None):
         item = {"title": "%d ток." % credits, "amount": str(credits * 2 if not star else 90),
                 "currency": "XTR" if star else "RUB", "method": "Stars" if star else "SBP"}
     else:
-        tariff = rnd.choice(["basic / monthly", "basic / monthly", "pro / monthly", "+1 device"])
-        item = {"title": tariff, "amount": {"basic / monthly": "70", "pro / monthly": "150", "+1 device": "130"}[tariff],
-                "currency": "VPN_UNITS", "method": "Stars"}
+        # как у настоящего VPN: месяц basic — 70 звёзд VPN за устройство, докупка устройства — 130
+        title, amount = rnd.choice([("basic / monthly", "70"), ("basic / monthly", "70"), ("basic / monthly", "140"),
+                                    ("+1 device", "130")])
+        item = {"title": title, "amount": amount, "currency": "VPN_UNITS", "method": "Stars"}
     return dict(item, id="%s:%d" % (product, n), paid_at=utc.strftime("%Y-%m-%dT%H:%M:%S.000+00:00"),
                 day=moscow.strftime("%Y-%m-%d"), refunded=rnd.random() < 0.02, purchase_no=rnd.choice([1, 1, 2, 3, 5, 9]),
                 telegram_id=str(rnd.choice(ids) if ids and rnd.random() < 0.5 else rnd.randint(10**8, 10**9)),   # половина — покупатели бота звёзд
