@@ -257,20 +257,51 @@ def order_text(bot, product, qty, title, self_):
 
 
 PAID_TEXT = {1: "оплатил", 2: "оплатил, но деньги вернули или заказ не выдан"}
+# С этого дня (часы бота звёзд) в отказе «нет своего username» бот звёзд показывает гифку, как его поставить.
+USERNAME_GIF_SINCE = "2026-12-20 00:00:00"
+NO_USERNAME = "no_own_username"
+GIF_SHOWN = " · показал гифку, как поставить"
+# Купил себе — значит, username поставил: без него бот звёзд себе не продаёт. Купил другу — просто «после гифки».
+GIF_MARKS = {True: "поставил username после гифки", False: "после гифки про username"}
+GIF_REFUSALS = 50          # больше отказов одного человека не разбираем
+
+
+def gif_shown(bot, kind, detail, ts):
+    """Этот отказ бота звёзд пришёл с гифкой про username."""
+    return bot == "stars" and kind == "notice" and detail == NO_USERNAME and (ts or "") >= USERNAME_GIF_SINCE
+
+
+def username_gif_buys(con, user_id):
+    """Покупки в боте звёзд, первые после отказа «нет username» с гифкой: {(kind, id заказа): пометка}."""
+    marks = {}
+    refusals = con.execute("SELECT ts FROM events WHERE user_id=? AND bot='stars' AND kind='notice' AND detail=? "
+                           "AND ts>=? ORDER BY ts LIMIT ?",
+                           (int(user_id), NO_USERNAME, USERNAME_GIF_SINCE, GIF_REFUSALS)).fetchall()
+    for (refused,) in refusals:
+        first = con.execute("SELECT kind, id, self FROM orders WHERE user_id=? AND bot='stars' AND state=1 AND ts>? "
+                            "ORDER BY ts LIMIT 1", (int(user_id), refused)).fetchone()
+        if first:
+            marks[(first[0], first[1])] = GIF_MARKS[first[2] == 1]
+    return marks
 
 
 def payments(con, user_id, names, limit=20):
     """Оплаты человека во всех ботах и в GPT — для журнала, в часах бота звёзд.
     Время — момент оплаты: у игр бота звёзд и Steam-бота его отдаёт сам бот (paid_at). У счетов бота звёзд и
     Gram-бота в заказе только время счёта, поэтому — когда статистика заметила оплату (seen; опрос раз в
-    полминуты, отстаёт меньше минуты), а у старых заказов, загруженных историей, — время счёта."""
-    out = [{"ts": ts, "bot": names.get(bot, bot), "paid": state == 1,
-            "text": "%s: %s · %s" % (PAID_TEXT[state], order_text(bot, product, qty, title, self_), _rub(rub))}
-           for bot, ts, product, qty, title, rub, state, self_ in con.execute(
-               "SELECT o.bot, COALESCE(CASE o.kind WHEN 1 THEN g.paid_at WHEN 3 THEN s.paid_at ELSE o.seen END, o.ts), "
-               "o.product, o.qty, o.title, o.rub, o.state, o.self FROM orders o "
-               "LEFT JOIN games g ON o.kind=1 AND g.id=o.id LEFT JOIN steam_games s ON o.kind=3 AND s.id=o.id "
-               "WHERE o.user_id=? AND o.state IN (1,2) ORDER BY o.ts DESC LIMIT ?", (int(user_id), limit))]
+    полминуты, отстаёт меньше минуты), а у старых заказов, загруженных историей, — время счёта.
+    Покупка после отказа «нет username» с гифкой помечена (gif)."""
+    gif = username_gif_buys(con, user_id)
+    out = []
+    for bot, ts, product, qty, title, rub, state, self_, kind, oid in con.execute(
+            "SELECT o.bot, COALESCE(CASE o.kind WHEN 1 THEN g.paid_at WHEN 3 THEN s.paid_at ELSE o.seen END, o.ts), "
+            "o.product, o.qty, o.title, o.rub, o.state, o.self, o.kind, o.id FROM orders o "
+            "LEFT JOIN games g ON o.kind=1 AND g.id=o.id LEFT JOIN steam_games s ON o.kind=3 AND s.id=o.id "
+            "WHERE o.user_id=? AND o.state IN (1,2) ORDER BY o.ts DESC LIMIT ?", (int(user_id), limit)):
+        row = {"ts": ts, "bot": names.get(bot, bot), "paid": state == 1,
+               "text": "%s: %s · %s" % (PAID_TEXT[state], order_text(bot, product, qty, title, self_), _rub(rub))}
+        mark = gif.get((kind, oid))
+        out.append(dict(row, gif=mark) if mark else row)
     try:
         gpt = con.execute("SELECT ts, rub, title FROM gpt_pays WHERE user_id=? ORDER BY ts DESC LIMIT ?",
                           (int(user_id), limit)).fetchall()
@@ -288,7 +319,9 @@ def person(con, user_id, limit=40):
     оплатами (paid) — и его экраны оплаты в боте звёзд."""
     from . import campaign, winback   # здесь, а не наверху: winback сам не зависит от журнала действий
     lab = labels(con)
-    acts = [{"ts": ts, "bot": BOT_NAMES.get(bot, bot), "text": describe((bot, kind, detail, product, region, amount), lab)}
+    acts = [{"ts": ts, "bot": BOT_NAMES.get(bot, bot),
+             "text": describe((bot, kind, detail, product, region, amount), lab)
+             + (GIF_SHOWN if gif_shown(bot, kind, detail, ts) else "")}
             for bot, kind, detail, product, region, amount, ts in con.execute(
                 "SELECT bot, kind, detail, product, region, amount, ts FROM events WHERE user_id=? "
                 "ORDER BY ts DESC LIMIT ?", (int(user_id), limit))]

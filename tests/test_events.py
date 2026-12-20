@@ -121,6 +121,30 @@ class EventsTest(unittest.TestCase):
             ("2026-12-17 20:21:00", "бот звёзд", "оплатил: 500 звёзд · 650 ₽", True)])          # когда заметили оплату
         self.assertEqual(acts[4]["text"], "получил нашу рассылку «Бросил оплату»")      # а перед оплатами — наше сообщение
 
+    def test_purchase_after_username_gif_is_marked(self):
+        db = self.store.db
+        notice = "INSERT INTO events(bot,id,user_id,ts,kind,detail) VALUES('stars',?,?,?,'notice','no_own_username')"
+        order = ("INSERT INTO orders(kind,id,user_id,ts,seen,product,rub,qty,state,self,bot) "
+                 "VALUES(0,?,?,?,?,'stars',650,500,?,?,'stars')")
+        db.execute(notice, ("n0", 7, "2026-12-19 10:00:00"))                     # до гифки — без пометки
+        db.execute(order, (1, 7, "2026-12-19 10:05:00", "2026-12-19 10:06:00", 1, 1))
+        db.execute(notice, ("n1", 7, "2026-12-20 10:00:00"))                     # с гифкой: отказ, ещё отказ —
+        db.execute(notice, ("n2", 7, "2026-12-20 10:01:00"))
+        db.execute(order, (2, 7, "2026-12-20 10:02:00", "2026-12-20 10:02:30", 2, 1))   # деньги вернули — не «купил»
+        db.execute(order, (3, 7, "2026-12-20 10:05:00", "2026-12-20 10:06:00", 1, 1))   # — и купил себе
+        db.execute(order, (4, 7, "2026-12-20 11:00:00", "2026-12-20 11:01:00", 1, 1))   # следующая покупка — уже обычная
+        db.execute(notice, ("n3", 8, "2026-12-20 12:00:00"))
+        db.execute(order, (5, 8, "2026-12-20 12:05:00", "2026-12-20 12:06:00", 1, 0))   # после гифки купил другу
+        acts = events.person(db, 7)["actions"]
+        marks = {a["ts"]: a.get("gif") for a in acts if "оплатил" in a["text"]}
+        self.assertEqual(marks, {"2026-12-19 10:06:00": None, "2026-12-20 10:02:30": None,
+                                 "2026-12-20 10:06:00": "поставил username после гифки", "2026-12-20 11:01:00": None})
+        refusals = [a["text"] for a in acts if a["text"].startswith("бот отказал")]
+        self.assertEqual(refusals, ["бот отказал: нет своего username · показал гифку, как поставить"] * 2
+                         + ["бот отказал: нет своего username"])
+        friend = [a for a in events.person(db, 8)["actions"] if a.get("gif")]
+        self.assertEqual([a["gif"] for a in friend], ["после гифки про username"])
+
     def test_payment_text_in_words(self):
         self.assertEqual(events.order_text("stars", "stars", 1, None, 0), "1 звезда · другу")
         self.assertEqual(events.order_text("stars", "stars", 22, None, 1), "22 звезды")

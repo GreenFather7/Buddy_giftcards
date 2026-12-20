@@ -8,6 +8,7 @@
 """
 import argparse
 import datetime as dt
+import json
 import logging
 import os
 import random
@@ -379,6 +380,24 @@ def seed_screens(store, rnd, now):
     db.commit()
 
 
+def seed_gif_buyer(store, now):
+    """Журнал одного покупателя: «Купить себе» → отказ «нет username» с гифкой → поставил username и купил.
+    Покупка — самая свежая, вверху ленты: по ней видно пометку в карточке."""
+    db = store.db
+    uid = db.execute("SELECT user_id FROM buyers ORDER BY first_ts DESC LIMIT 1").fetchone()[0]
+    stamp = lambda minutes: (now - dt.timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")  # noqa: E731
+    steps = (("start", "new", 9), ("click", "MENU_BUY_SELF", 8.5), ("notice", events.NO_USERNAME, 8.4),
+             ("click", "MENU_BUY_SELF", 1.5))
+    db.executemany("INSERT INTO events(bot,id,user_id,ts,kind,detail) VALUES('stars',?,?,?,?,?)",
+                   [("demo-gif-%d" % i, uid, stamp(back), kind, detail) for i, (kind, detail, back) in enumerate(steps)])
+    db.execute("INSERT INTO orders(kind,id,user_id,ts,seen,product,channel,method,label,rub,profit,qty,title,state,"
+               "self,bot) VALUES(9,990001,?,?,?,'stars','bot','SBP','',788,80,500,'',1,1,'stars')",
+               (uid, stamp(1), stamp(0.2)))
+    db.execute("INSERT OR IGNORE INTO meta(key,value) VALUES('ev_labels',?)",
+               (json.dumps({"click": {"MENU_BUY_SELF": "«Купить себе»"}}, ensure_ascii=False),))
+    db.commit()
+
+
 def seed_campaign(store, now):
     """Умные рассылки на пробных данных: второй вариант у «Пора пополнить», вариант разбора на проверке, журнал."""
     campaign.seed(store.db, winback.GROUPS, now)
@@ -589,6 +608,7 @@ def main():
         seed_live(syncer, store, feeder.rnd)
         seed_pay(syncer, store, feeder.rnd)
         seed_screens(store, feeder.rnd, bot_now(store))   # экраны оплаты — для «Что работает»
+        seed_gif_buyer(store, bot_now(store))             # купил после гифки про username — пометка в журнале
         syncer.sender = DemoSender()
         store.set_green(demo_green(store, feeder.rnd))
         server = web.serve(DemoConfig(args.port), store, syncer)

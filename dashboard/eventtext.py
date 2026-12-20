@@ -45,7 +45,7 @@ PAY_METHODS = {"SBP": "СБП", "CARD": "карта", "USDT": "USDT", "TON": "TO
                "CRYPTO": "крипта"}
 MESSAGES = {"PHOTO": "фото", "VIDEO": "видео", "STICKER": "стикер", "AUDIO": "аудио", "VOICE": "голосовое",
             "ANIMATION": "гифку", "DOCUMENT": "файл", "VIDEO_NOTE": "кружок", "TEXT": "текст"}
-NOTICES = {"payments_off": "оплата выключена"}
+NOTICES = {"payments_off": "оплата выключена", "no_own_username": "нет своего username"}
 _HTTP = re.compile(r"(list_)?http_(\d+)")
 _REGION = re.compile(r"[A-Z]{2,3}")
 
