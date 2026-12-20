@@ -264,9 +264,11 @@ GIF_SHOWN = " · показал гифку, как поставить"
 # Купил себе — значит, username поставил: без него бот звёзд себе не продаёт. Купил другу — просто «после гифки».
 GIF_MARKS = {True: "поставил username после гифки", False: "после гифки про username"}
 MARK_SCAN = 50             # больше отказов или выборов друга одного человека не разбираем
-# Мини-приложение бота звёзд даёт выбрать друга кнопкой: окно выбора выезжает снизу, перед ним мини-приложение
-# зовёт friend/prepare. Первый такой вызов — 20.12.2026 19:14 (часы бота). Покупка другу в те же сутки — через кнопку.
-FRIEND_PICK = "friend/prepare"
+# Мини-приложение бота звёзд даёт выбрать друга кнопкой: окно выбора выезжает снизу. friend/prepare оно зовёт само
+# при каждом открытии (готовит кнопку, с 20.12.2026 19:14 по часам бота) — это ещё не выбор. Друга выбрали —
+# friend/picked (первый 20.12.2026 20:54). Покупка другу в течение часа после него — через кнопку.
+FRIEND_PICK = "friend/picked"
+FRIEND_WINDOW = "+1 hour"
 FRIEND_MARK = "подарил через «Выбрать друга»"
 
 
@@ -290,12 +292,12 @@ def username_gif_buys(con, user_id):
 
 
 def friend_pick_buys(con, user_id):
-    """Покупки другу в боте звёзд, первые за сутки после выбора друга кнопкой: {(kind, id заказа): пометка}."""
+    """Покупки другу в боте звёзд, первые за час после выбора друга кнопкой: {(kind, id заказа): пометка}."""
     picks = con.execute("SELECT ts FROM events WHERE user_id=? AND bot='stars' AND kind='app' AND detail=? "
                         "ORDER BY ts LIMIT ?", (int(user_id), FRIEND_PICK, MARK_SCAN)).fetchall()
     found = (con.execute("SELECT kind, id FROM orders WHERE user_id=? AND bot='stars' AND state=1 AND self=0 "
-                         "AND ts>=? AND ts<datetime(?, '+1 day') ORDER BY ts LIMIT 1",
-                         (int(user_id), picked, picked)).fetchone() for (picked,) in picks)
+                         "AND ts>=? AND ts<datetime(?, ?) ORDER BY ts LIMIT 1",
+                         (int(user_id), picked, picked, FRIEND_WINDOW)).fetchone() for (picked,) in picks)
     return {tuple(first): FRIEND_MARK for first in found if first}
 
 

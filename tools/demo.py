@@ -403,8 +403,8 @@ def seed_friend_pick(store, now):
     db = store.db
     uid = db.execute("SELECT user_id FROM buyers ORDER BY first_ts DESC LIMIT 1 OFFSET 1").fetchone()[0]
     stamp = lambda minutes: (now - dt.timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")  # noqa: E731
-    steps = (("ui", "open:main", 4), ("ui", "section:stars", 3.9), ("app", events.FRIEND_PICK, 3.5),
-             ("ui", "pay:stars:sbp", 3))
+    steps = (("ui", "open:main", 4), ("app", "friend/prepare", 4), ("ui", "section:stars", 3.9),
+             ("app", events.FRIEND_PICK, 3.5), ("ui", "pay:stars:sbp", 3))
     db.executemany("INSERT INTO events(bot,id,user_id,ts,kind,detail) VALUES('stars',?,?,?,?,?)",
                    [("demo-pick-%d" % i, uid, stamp(back), kind, detail) for i, (kind, detail, back) in enumerate(steps)])
     db.execute("INSERT INTO orders(kind,id,user_id,ts,seen,product,channel,method,label,rub,profit,qty,title,state,"

@@ -147,16 +147,20 @@ class EventsTest(unittest.TestCase):
 
     def test_gift_after_pick_friend_button_is_marked(self):
         db = self.store.db
-        pick = "INSERT INTO events(bot,id,user_id,ts,kind,detail) VALUES('stars',?,?,?,'app','friend/prepare')"
+        pick = "INSERT INTO events(bot,id,user_id,ts,kind,detail) VALUES('stars',?,?,?,'app','friend/picked')"
+        prepare = "INSERT INTO events(bot,id,user_id,ts,kind,detail) VALUES('stars',?,?,?,'app','friend/prepare')"
         order = ("INSERT INTO orders(kind,id,user_id,ts,seen,product,rub,qty,state,self,bot) "
                  "VALUES(0,?,?,?,?,'stars',650,500,?,?,'stars')")
+        db.execute(prepare, ("r1", 9, "2026-12-20 19:14:30"))
         db.execute(pick, ("p1", 9, "2026-12-20 19:14:36"))
         db.execute(order, (11, 9, "2026-12-20 19:14:50", "2026-12-20 19:15:00", 1, 1))   # себе — без пометки
         db.execute(order, (12, 9, "2026-12-20 19:15:10", "2026-12-20 19:15:20", 2, 0))   # не выдан — не «подарил»
         db.execute(order, (13, 9, "2026-12-20 19:16:00", "2026-12-20 19:16:30", 1, 0))   # подарил через кнопку
         db.execute(order, (14, 9, "2026-12-20 19:30:00", "2026-12-20 19:30:30", 1, 0))   # следующий подарок — обычный
         db.execute(pick, ("p2", 10, "2026-12-20 10:00:00"))
-        db.execute(order, (15, 10, "2026-12-21 10:00:01", "2026-12-21 10:00:30", 1, 0))  # через сутки — уже не кнопка
+        db.execute(order, (15, 10, "2026-12-20 11:00:01", "2026-12-20 11:00:30", 1, 0))  # через час — уже не кнопка
+        db.execute(prepare, ("r2", 12, "2026-12-20 19:00:00"))                            # кнопку только приготовил
+        db.execute(order, (17, 12, "2026-12-20 19:01:00", "2026-12-20 19:01:30", 1, 0))  # и вписал друга сам
         db.execute("INSERT INTO events(bot,id,user_id,ts,kind,detail) "
                    "VALUES('stars','n9',11,'2026-12-20 20:00:00','notice','no_own_username')")
         db.execute(pick, ("p3", 11, "2026-12-20 20:01:00"))
@@ -165,8 +169,11 @@ class EventsTest(unittest.TestCase):
         marks = {a["ts"]: a.get("mark") for a in acts if "оплатил" in a["text"]}
         self.assertEqual(marks, {"2026-12-20 19:15:00": None, "2026-12-20 19:15:20": None,
                                  "2026-12-20 19:16:30": "подарил через «Выбрать друга»", "2026-12-20 19:30:30": None})
-        self.assertIn("мини-приложение: открыл выбор друга", [a["text"] for a in acts])
+        texts = [a["text"] for a in acts]
+        self.assertIn("мини-приложение: выбрал друга кнопкой", texts)
+        self.assertIn("мини-приложение: приготовил кнопку «Выбрать друга»", texts)
         self.assertEqual([a for a in events.person(db, 10)["actions"] if a.get("mark")], [])
+        self.assertEqual([a for a in events.person(db, 12)["actions"] if a.get("mark")], [])
         both = [a["mark"] for a in events.person(db, 11)["actions"] if a.get("mark")]
         self.assertEqual(both, ["после гифки про username · подарил через «Выбрать друга»"])
 

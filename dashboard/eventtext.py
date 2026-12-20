@@ -46,7 +46,7 @@ PAY_METHODS = {"SBP": "СБП", "CARD": "карта", "USDT": "USDT", "TON": "TO
 MESSAGES = {"PHOTO": "фото", "VIDEO": "видео", "STICKER": "стикер", "AUDIO": "аудио", "VOICE": "голосовое",
             "ANIMATION": "гифку", "DOCUMENT": "файл", "VIDEO_NOTE": "кружок", "TEXT": "текст"}
 NOTICES = {"payments_off": "оплата выключена", "no_own_username": "нет своего username"}
-APP_CALLS = {"friend/prepare": "открыл выбор друга"}     # пока бот не отдал свою подпись в /schema
+APP_CALLS = {"friend/prepare": "приготовил кнопку «Выбрать друга»", "friend/picked": "выбрал друга кнопкой"}     # пока бот не отдал свою подпись в /schema
 _HTTP = re.compile(r"(list_)?http_(\d+)")
 _REGION = re.compile(r"[A-Z]{2,3}")
 
