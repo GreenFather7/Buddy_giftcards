@@ -1214,7 +1214,7 @@
         // наши рассылки и его оплаты выделены: видно, что он делал между сообщением и покупкой;
         // покупка после отказа «нет username» с гифкой — с пометкой
         ul.append(h('li', { class: x.ours ? 'ours' : x.paid ? 'paid' : null }, h('span', { class: 'person-act-when', text: whenText(x.ts) }),
-          h('span', { class: 'person-act-what' }, x.text, x.gif ? h('span', { class: 'person-act-gif', text: x.gif }) : null),
+          h('span', { class: 'person-act-what' }, x.text, x.mark ? h('span', { class: 'person-act-mark', text: x.mark }) : null),
           h('span', { class: 'person-act-bot', text: x.bot })));
       }
       box.append(ul);

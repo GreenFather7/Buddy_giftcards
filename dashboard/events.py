@@ -263,7 +263,11 @@ NO_USERNAME = "no_own_username"
 GIF_SHOWN = " · показал гифку, как поставить"
 # Купил себе — значит, username поставил: без него бот звёзд себе не продаёт. Купил другу — просто «после гифки».
 GIF_MARKS = {True: "поставил username после гифки", False: "после гифки про username"}
-GIF_REFUSALS = 50          # больше отказов одного человека не разбираем
+MARK_SCAN = 50             # больше отказов или выборов друга одного человека не разбираем
+# Мини-приложение бота звёзд даёт выбрать друга кнопкой: окно выбора выезжает снизу, перед ним мини-приложение
+# зовёт friend/prepare. Первый такой вызов — 20.12.2026 19:14 (часы бота). Покупка другу в те же сутки — через кнопку.
+FRIEND_PICK = "friend/prepare"
+FRIEND_MARK = "подарил через «Выбрать друга»"
 
 
 def gif_shown(bot, kind, detail, ts):
@@ -276,7 +280,7 @@ def username_gif_buys(con, user_id):
     marks = {}
     refusals = con.execute("SELECT ts FROM events WHERE user_id=? AND bot='stars' AND kind='notice' AND detail=? "
                            "AND ts>=? ORDER BY ts LIMIT ?",
-                           (int(user_id), NO_USERNAME, USERNAME_GIF_SINCE, GIF_REFUSALS)).fetchall()
+                           (int(user_id), NO_USERNAME, USERNAME_GIF_SINCE, MARK_SCAN)).fetchall()
     for (refused,) in refusals:
         first = con.execute("SELECT kind, id, self FROM orders WHERE user_id=? AND bot='stars' AND state=1 AND ts>? "
                             "ORDER BY ts LIMIT 1", (int(user_id), refused)).fetchone()
@@ -285,13 +289,29 @@ def username_gif_buys(con, user_id):
     return marks
 
 
+def friend_pick_buys(con, user_id):
+    """Покупки другу в боте звёзд, первые за сутки после выбора друга кнопкой: {(kind, id заказа): пометка}."""
+    picks = con.execute("SELECT ts FROM events WHERE user_id=? AND bot='stars' AND kind='app' AND detail=? "
+                        "ORDER BY ts LIMIT ?", (int(user_id), FRIEND_PICK, MARK_SCAN)).fetchall()
+    found = (con.execute("SELECT kind, id FROM orders WHERE user_id=? AND bot='stars' AND state=1 AND self=0 "
+                         "AND ts>=? AND ts<datetime(?, '+1 day') ORDER BY ts LIMIT 1",
+                         (int(user_id), picked, picked)).fetchone() for (picked,) in picks)
+    return {tuple(first): FRIEND_MARK for first in found if first}
+
+
+def _join_marks(*parts):
+    """Пометки к одной покупке из разных источников — через точку: «после гифки про username · подарил через…»."""
+    keys = {key for part in parts for key in part}
+    return {key: " · ".join(part[key] for part in parts if key in part) for key in keys}
+
+
 def payments(con, user_id, names, limit=20):
     """Оплаты человека во всех ботах и в GPT — для журнала, в часах бота звёзд.
     Время — момент оплаты: у игр бота звёзд и Steam-бота его отдаёт сам бот (paid_at). У счетов бота звёзд и
     Gram-бота в заказе только время счёта, поэтому — когда статистика заметила оплату (seen; опрос раз в
     полминуты, отстаёт меньше минуты), а у старых заказов, загруженных историей, — время счёта.
-    Покупка после отказа «нет username» с гифкой помечена (gif)."""
-    gif = username_gif_buys(con, user_id)
+    Покупка после отказа «нет username» с гифкой и покупка другу после «Выбрать друга» помечены (mark)."""
+    marks = _join_marks(username_gif_buys(con, user_id), friend_pick_buys(con, user_id))
     out = []
     for bot, ts, product, qty, title, rub, state, self_, kind, oid in con.execute(
             "SELECT o.bot, COALESCE(CASE o.kind WHEN 1 THEN g.paid_at WHEN 3 THEN s.paid_at ELSE o.seen END, o.ts), "
@@ -300,8 +320,8 @@ def payments(con, user_id, names, limit=20):
             "WHERE o.user_id=? AND o.state IN (1,2) ORDER BY o.ts DESC LIMIT ?", (int(user_id), limit)):
         row = {"ts": ts, "bot": names.get(bot, bot), "paid": state == 1,
                "text": "%s: %s · %s" % (PAID_TEXT[state], order_text(bot, product, qty, title, self_), _rub(rub))}
-        mark = gif.get((kind, oid))
-        out.append(dict(row, gif=mark) if mark else row)
+        mark = marks.get((kind, oid))
+        out.append(dict(row, mark=mark) if mark else row)
     try:
         gpt = con.execute("SELECT ts, rub, title FROM gpt_pays WHERE user_id=? ORDER BY ts DESC LIMIT ?",
                           (int(user_id), limit)).fetchall()

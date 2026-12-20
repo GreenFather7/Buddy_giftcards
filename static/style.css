@@ -1205,5 +1205,5 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 /* его оплата в той же ленте — зелёным, как «купил после» в рассылках */
 .person-acts li.paid .person-act-what { color: var(--good-text); font-weight: 650; }
 /* покупка после отказа «нет username» с гифкой — пометка рядом с оплатой */
-.person-act-gif { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 700;
+.person-act-mark { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 700;
   background: rgba(48, 209, 88, .16); color: var(--good-text); white-space: nowrap; }

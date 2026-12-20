@@ -136,14 +136,39 @@ class EventsTest(unittest.TestCase):
         db.execute(notice, ("n3", 8, "2026-12-20 12:00:00"))
         db.execute(order, (5, 8, "2026-12-20 12:05:00", "2026-12-20 12:06:00", 1, 0))   # после гифки купил другу
         acts = events.person(db, 7)["actions"]
-        marks = {a["ts"]: a.get("gif") for a in acts if "оплатил" in a["text"]}
+        marks = {a["ts"]: a.get("mark") for a in acts if "оплатил" in a["text"]}
         self.assertEqual(marks, {"2026-12-19 10:06:00": None, "2026-12-20 10:02:30": None,
                                  "2026-12-20 10:06:00": "поставил username после гифки", "2026-12-20 11:01:00": None})
         refusals = [a["text"] for a in acts if a["text"].startswith("бот отказал")]
         self.assertEqual(refusals, ["бот отказал: нет своего username · показал гифку, как поставить"] * 2
                          + ["бот отказал: нет своего username"])
-        friend = [a for a in events.person(db, 8)["actions"] if a.get("gif")]
-        self.assertEqual([a["gif"] for a in friend], ["после гифки про username"])
+        friend = [a for a in events.person(db, 8)["actions"] if a.get("mark")]
+        self.assertEqual([a["mark"] for a in friend], ["после гифки про username"])
+
+    def test_gift_after_pick_friend_button_is_marked(self):
+        db = self.store.db
+        pick = "INSERT INTO events(bot,id,user_id,ts,kind,detail) VALUES('stars',?,?,?,'app','friend/prepare')"
+        order = ("INSERT INTO orders(kind,id,user_id,ts,seen,product,rub,qty,state,self,bot) "
+                 "VALUES(0,?,?,?,?,'stars',650,500,?,?,'stars')")
+        db.execute(pick, ("p1", 9, "2026-12-20 19:14:36"))
+        db.execute(order, (11, 9, "2026-12-20 19:14:50", "2026-12-20 19:15:00", 1, 1))   # себе — без пометки
+        db.execute(order, (12, 9, "2026-12-20 19:15:10", "2026-12-20 19:15:20", 2, 0))   # не выдан — не «подарил»
+        db.execute(order, (13, 9, "2026-12-20 19:16:00", "2026-12-20 19:16:30", 1, 0))   # подарил через кнопку
+        db.execute(order, (14, 9, "2026-12-20 19:30:00", "2026-12-20 19:30:30", 1, 0))   # следующий подарок — обычный
+        db.execute(pick, ("p2", 10, "2026-12-20 10:00:00"))
+        db.execute(order, (15, 10, "2026-12-21 10:00:01", "2026-12-21 10:00:30", 1, 0))  # через сутки — уже не кнопка
+        db.execute("INSERT INTO events(bot,id,user_id,ts,kind,detail) "
+                   "VALUES('stars','n9',11,'2026-12-20 20:00:00','notice','no_own_username')")
+        db.execute(pick, ("p3", 11, "2026-12-20 20:01:00"))
+        db.execute(order, (16, 11, "2026-12-20 20:03:00", "2026-12-20 20:03:30", 1, 0))  # и гифка, и кнопка
+        acts = events.person(db, 9)["actions"]
+        marks = {a["ts"]: a.get("mark") for a in acts if "оплатил" in a["text"]}
+        self.assertEqual(marks, {"2026-12-20 19:15:00": None, "2026-12-20 19:15:20": None,
+                                 "2026-12-20 19:16:30": "подарил через «Выбрать друга»", "2026-12-20 19:30:30": None})
+        self.assertIn("мини-приложение: открыл выбор друга", [a["text"] for a in acts])
+        self.assertEqual([a for a in events.person(db, 10)["actions"] if a.get("mark")], [])
+        both = [a["mark"] for a in events.person(db, 11)["actions"] if a.get("mark")]
+        self.assertEqual(both, ["после гифки про username · подарил через «Выбрать друга»"])
 
     def test_payment_text_in_words(self):
         self.assertEqual(events.order_text("stars", "stars", 1, None, 0), "1 звезда · другу")

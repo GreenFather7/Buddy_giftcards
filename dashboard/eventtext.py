@@ -46,6 +46,7 @@ PAY_METHODS = {"SBP": "СБП", "CARD": "карта", "USDT": "USDT", "TON": "TO
 MESSAGES = {"PHOTO": "фото", "VIDEO": "видео", "STICKER": "стикер", "AUDIO": "аудио", "VOICE": "голосовое",
             "ANIMATION": "гифку", "DOCUMENT": "файл", "VIDEO_NOTE": "кружок", "TEXT": "текст"}
 NOTICES = {"payments_off": "оплата выключена", "no_own_username": "нет своего username"}
+APP_CALLS = {"friend/prepare": "открыл выбор друга"}     # пока бот не отдал свою подпись в /schema
 _HTTP = re.compile(r"(list_)?http_(\d+)")
 _REGION = re.compile(r"[A-Z]{2,3}")
 
@@ -138,7 +139,7 @@ def describe(row, lab):
     simple = {"pay_shown": lambda: "открыл экран оплаты" + (": " + pay_screen_text(detail) if detail else ""),
               "notice": lambda: "бот отказал: " + (sub.get(detail or "") or NOTICES.get(detail or "", detail or "")),
               "input": lambda: sub.get(detail or "", "ввёл текст"),
-              "app": lambda: "мини-приложение: " + sub.get(detail or "", detail or ""),
+              "app": lambda: "мини-приложение: " + (sub.get(detail or "") or APP_CALLS.get(detail or "", detail or "")),
               "ui": lambda: ui_text(detail, lab),
               "msg": lambda: "прислал " + MESSAGES.get(str(detail or "").rsplit(".", 1)[-1], "сообщение"),
               "contact": lambda: "поделился номером",

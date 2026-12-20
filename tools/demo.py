@@ -398,6 +398,20 @@ def seed_gif_buyer(store, now):
     db.commit()
 
 
+def seed_friend_pick(store, now):
+    """Журнал второго покупателя: в мини-приложении открыл «Выбрать друга» и подарил звёзды — пометка в карточке."""
+    db = store.db
+    uid = db.execute("SELECT user_id FROM buyers ORDER BY first_ts DESC LIMIT 1 OFFSET 1").fetchone()[0]
+    stamp = lambda minutes: (now - dt.timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")  # noqa: E731
+    steps = (("ui", "open:main", 4), ("ui", "section:stars", 3.9), ("app", events.FRIEND_PICK, 3.5),
+             ("ui", "pay:stars:sbp", 3))
+    db.executemany("INSERT INTO events(bot,id,user_id,ts,kind,detail) VALUES('stars',?,?,?,?,?)",
+                   [("demo-pick-%d" % i, uid, stamp(back), kind, detail) for i, (kind, detail, back) in enumerate(steps)])
+    db.execute("INSERT INTO orders(kind,id,user_id,ts,seen,product,channel,method,label,rub,profit,qty,title,state,"
+               "self,bot) VALUES(9,990002,?,?,?,'stars','miniapp','SBP','',1430,140,1000,'',1,0,'stars')",
+               (uid, stamp(3), stamp(2.5)))
+    db.commit()
+
 def seed_campaign(store, now):
     """Умные рассылки на пробных данных: второй вариант у «Пора пополнить», вариант разбора на проверке, журнал."""
     campaign.seed(store.db, winback.GROUPS, now)
@@ -609,6 +623,7 @@ def main():
         seed_pay(syncer, store, feeder.rnd)
         seed_screens(store, feeder.rnd, bot_now(store))   # экраны оплаты — для «Что работает»
         seed_gif_buyer(store, bot_now(store))             # купил после гифки про username — пометка в журнале
+        seed_friend_pick(store, bot_now(store))           # подарил через «Выбрать друга» — пометка в журнале
         syncer.sender = DemoSender()
         store.set_green(demo_green(store, feeder.rnd))
         server = web.serve(DemoConfig(args.port), store, syncer)
