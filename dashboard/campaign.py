@@ -533,7 +533,7 @@ def _emojis(text, table):
         if m.start() > pos:
             out.append(text[pos:m.start()])
         char = m.group(1)
-        out.append(_emoji(table[char], char))
+        out.append(_emoji(table[char], char) if table.get(char) else char)   # нет в таблице — обычным эмодзи
         pos = m.end()
     if pos < len(text):
         out.append(text[pos:])
@@ -544,7 +544,7 @@ def rich_text(line, table=None):
     """Строка в RichText: как есть, **так** — жирным, эмодзи — анимированными эмодзи бота (table — какими;
     по умолчанию TEXT_EMOJI). Разметку строят только эти правила (это не HTML): ни имя из профиля, ни текст
     варианта не могут добавить свою."""
-    table = table or TEXT_EMOJI
+    table = TEXT_EMOJI if table is None else table
     parts, pos = [], 0
     for m in BOLD.finditer(line):
         parts += _emojis(line[pos:m.start()], table)
@@ -619,8 +619,9 @@ def rich_message(text, group, label, months=None, product=None, gift=None, card=
     в начале заголовка, а такой же эмодзи из текста убирается (HEAD_ONLY). Анимированный эмодзи есть в тексте
     (или в заголовке) — кнопка без значка. months — срок Premium человека: от него значок 👑 в тексте и на кнопке."""
     premium = premium_icon(months)
-    table = dict(TEXT_EMOJI, **{"👑": premium})
     bot = bot_of(group)
+    # Анимированные эмодзи — из набора бота звёзд; у GPT-бота значки обычные (значок — в начале заголовка текста).
+    table = {} if bot == gptgroups.BOT else dict(TEXT_EMOJI, **{"👑": premium})
     if bot == "steam" or product == "games":   # значок сервиса: App Store, Steam, PlayStation, Roblox, Google Play…
         head = service_icon(product, card)
     elif group == CART:                         # бросил оплату: медведь, звезда, звезда Premium или значок подарка

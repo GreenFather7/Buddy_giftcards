@@ -251,13 +251,23 @@ class FlowTest(Base):
             [(g, t, b) for g, _, t, b, _ in gptgroups.EXTRA]
         for key, text, button in texts:
             self.assertIsNone(campaign.check_variant(key, text, button), key)
-            self.assertTrue(text.startswith("Привет, {имя}!\n"), text)               # заголовок — только приветствие
+            head, body = text.split("\n", 1)
+            self.assertRegex(head, r"^\S+ Привет, \{имя\}!$")                          # значок — перед заголовком
+            self.assertFalse([c for c in body if ord(c) >= 0x1F300 or c in "✨⏳"], text)   # в самом тексте значков нет
             self.assertNotIn("—", text)
             self.assertNotIn("токен", text.lower())                                   # про то, что сделать, а не про токены
             self.assertNotIn("Buddy GPT", text)                                       # пишет сам бот — без названия
             self.assertNotIn("Buddy GPT", button)
-            emoji = [c for c in text if ord(c) >= 0x1F300]
-            self.assertLessEqual(len(emoji), 1, text)                                 # значок — один на сообщение
+
+    def test_gpt_message_icon_before_greeting_and_plain(self):
+        text, label = gptgroups.PRODUCT_TEXTS[("gpt_limit", "video")]
+        msg = campaign.rich_message(campaign.fill(text, {"имя": "Аня", "товар": "video"}), "gpt_limit", label, product="video")
+        self.assertEqual(msg["blocks"][0]["type"], "heading")
+        self.assertEqual(msg["blocks"][0]["text"], ["🎬 Привет, Аня!"])               # значок обычный, в начале заголовка
+        self.assertNotIn("custom_emoji", json.dumps(msg))                             # не значки бота звёзд
+        bare = campaign.rich_message(campaign.fill(gptgroups.TEXTS["gpt_balance"], {"остаток": "5 токенов"}), "gpt_balance", "x")
+        self.assertEqual("".join(bare["blocks"][0]["text"]), "🎁 Привет!")              # без имени — «🎁 Привет!»
+        self.assertNotIn("custom_emoji", json.dumps(bare))
 
     def test_service_start_refreshes_texts(self):
         from dashboard.__main__ import seed_texts
