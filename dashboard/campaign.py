@@ -220,7 +220,7 @@ PRODUCT_TEXTS = {   # тем, кто брал подарки или Gram, — н
     ("steam_second", "roblox"): ("Привет, {имя}!\nВ прошлый раз вы пополняли Roblox. Кроме Roblox, в Buddy можно "
                                  "пополнить Steam, App Store, PlayStation, Xbox и Google Play.", "Открыть Buddy"),
 }
-PRODUCT_TEXTS.update({key: (text, gptgroups.BUTTON) for key, text in gptgroups.PRODUCT_TEXTS.items()})
+PRODUCT_TEXTS.update(gptgroups.PRODUCT_TEXTS)
 GPT_WHY = {"gpt_limit": "упёрся: ", "gpt_quiet": "затих, ", "gpt_first": "новичок: "}
 # Прошлые версии этих текстов → нынешние (с надписью кнопки), пока они никому не уходили.
 PRODUCT_EARLIER = {
@@ -717,6 +717,33 @@ def seed(db, groups, now):
         if not db.execute("SELECT 1 FROM wb_variants WHERE grp=? AND product=? LIMIT 1", (grp, product)).fetchone():
             db.execute("INSERT INTO wb_variants(grp,text,button,status,source,why,created,product) "
                        "VALUES(?,?,?,'pending','base',?,?,?)", (grp, text, label, why, now, product))
+    _sync_gpt(db, now)
+
+
+_UNSENT = "id NOT IN (SELECT variant FROM winback WHERE variant IS NOT NULL AND sent IS NOT NULL)"
+
+
+def _sync_gpt(db, now):
+    """Наши тексты GPT, пока они никому не уходили, — как в gptgroups сейчас: первые тексты групп и «товаров»
+    (текст и кнопка) и вторые варианты (gptgroups.EXTRA; свой узнаём по пояснению). Поменялся текст или кнопка —
+    снова ждёт «Одобрить»: людям уходит только одобренное."""
+    changed = "(text<>? OR button<>?)"
+    reset = "status='pending', decided=NULL"
+    extra = [why for *_, why in gptgroups.EXTRA]
+    not_extra = "COALESCE(why,'') NOT IN (%s)" % ",".join("?" * len(extra))
+    for (grp, product), (text, button) in gptgroups.base_texts().items():
+        db.execute("UPDATE wb_variants SET text=?, button=?, " + reset + " WHERE source='base' AND grp=? AND product IS ? "
+                   "AND " + not_extra + " AND " + changed + " AND " + _UNSENT,
+                   (text, button, grp, product, *extra, text, button))
+    for grp, product, text, button, why in gptgroups.EXTRA:
+        found = db.execute("SELECT id FROM wb_variants WHERE source='base' AND grp=? AND product IS ? AND why=? LIMIT 1",
+                           (grp, product, why)).fetchone()
+        if found:
+            db.execute("UPDATE wb_variants SET text=?, button=?, " + reset + " WHERE id=? AND " + changed + " AND " + _UNSENT,
+                       (text, button, found[0], text, button))
+        else:
+            db.execute("INSERT INTO wb_variants(grp,text,button,status,source,why,created,product) "
+                       "VALUES(?,?,?,'pending','base',?,?,?)", (grp, text, button, why, now, product))
 
 
 def variants(db, statuses=("active",)):

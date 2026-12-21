@@ -247,8 +247,42 @@ class FlowTest(Base):
         self.assertEqual({r[1] for r in rows if r[0] == "gpt_limit"}, set(gptgroups.TASKS))
         self.assertEqual({r[1] for r in rows if r[0] == "gpt_quiet"}, {"hit", "plain"})
         self.assertEqual({r[1] for r in rows if r[0] == "gpt_plan"}, {None})
-        for key, text in gptgroups.TEXTS.items():
-            self.assertIsNone(campaign.check_variant(key, text, gptgroups.BUTTON), key)
+        texts = [(g, t, b) for (g, _), (t, b) in gptgroups.base_texts().items()] + \
+            [(g, t, b) for g, _, t, b, _ in gptgroups.EXTRA]
+        for key, text, button in texts:
+            self.assertIsNone(campaign.check_variant(key, text, button), key)
+            self.assertTrue(text.startswith("Привет, {имя}!\n"), text)               # заголовок — только приветствие
+            self.assertNotIn("—", text)
+            self.assertNotIn("токен", text.lower())                                   # про то, что сделать, а не про токены
+            emoji = [c for c in text if ord(c) >= 0x1F300]
+            self.assertLessEqual(len(emoji), 1, text)                                 # значок — один на сообщение
+
+    def test_unsent_texts_follow_the_code_and_wait_for_approval_again(self):
+        db = self.db
+        db.execute("UPDATE wb_variants SET text='старый', button='Открыть Buddy GPT' WHERE grp='gpt_limit' AND product='video'")
+        db.execute("UPDATE wb_variants SET text='старый одобренный', status='active' WHERE grp='gpt_second'")
+        db.execute("UPDATE wb_variants SET text='уже ушёл' WHERE grp='gpt_away' AND why NOT LIKE 'второй%'")
+        away = db.execute("SELECT id FROM wb_variants WHERE grp='gpt_away' AND text='уже ушёл'").fetchone()[0]
+        db.execute("INSERT INTO winback(day,user_id,reason,control,at,variant,sent) VALUES('2026-12-15',5,'gpt_away',0,?,?,?)",
+                   (ago(1), away, ago(1)))
+        extra_music = next(why for g, p, *_, why in gptgroups.EXTRA if (g, p) == ("gpt_limit", "music"))
+        db.execute("UPDATE wb_variants SET status='rejected' WHERE grp='gpt_limit' AND product='music' AND why=?", (extra_music,))
+        campaign.seed(db, winback.GROUPS, NOW)
+        campaign.seed(db, winback.GROUPS, NOW)                                        # второй раз — без дублей
+        get = lambda sql, *a: db.execute(sql, a).fetchall()                         # noqa: E731
+        video = gptgroups.PRODUCT_TEXTS[("gpt_limit", "video")]
+        self.assertEqual(get("SELECT text, button, status FROM wb_variants WHERE grp='gpt_limit' AND product='video'"),
+                         [(video[0], video[1], "pending")])
+        self.assertEqual(get("SELECT text, button, status FROM wb_variants WHERE grp='gpt_second'"),
+                         [(gptgroups.TEXTS["gpt_second"], "Попробовать", "pending")])   # одобренный старый — снова на проверку
+        self.assertIn(("уже ушёл",), get("SELECT text FROM wb_variants WHERE grp='gpt_away'"))   # ушедший не трогаем
+        self.assertEqual(get("SELECT status FROM wb_variants WHERE grp='gpt_limit' AND product='music' AND why=?", extra_music),
+                         [("rejected",)])                                              # отклонённый — не возвращаем
+        for grp, product, text, button, why in gptgroups.EXTRA:
+            self.assertEqual(get("SELECT text, button FROM wb_variants WHERE grp=? AND product IS ? AND why=?", grp, product, why),
+                             [(text, button)], why)
+        plan = get("SELECT status FROM wb_variants WHERE grp='gpt_plan'")
+        self.assertEqual(plan, [("pending",)])                                        # тексты «Кончается тариф» не менялись
 
     def test_old_texts_are_upgraded_until_sent(self):
         old_away = gptgroups.EARLIER[gptgroups.TEXTS["gpt_away"]][0]
@@ -259,7 +293,7 @@ class FlowTest(Base):
         self.assertEqual(self.db.execute("SELECT text FROM wb_variants WHERE grp='gpt_away'").fetchone()[0],
                          gptgroups.TEXTS["gpt_away"])
         self.assertEqual(self.db.execute("SELECT text FROM wb_variants WHERE grp='gpt_quiet' AND product='plain'").fetchone()[0],
-                         gptgroups.PRODUCT_TEXTS[("gpt_quiet", "plain")])
+                         gptgroups.PRODUCT_TEXTS[("gpt_quiet", "plain")][0])
 
     def test_assign_only_when_gpt_bot_has_a_token(self):
         self.person(1, hit=1, video=2, last_hit=ago(2, 2), seen=ago(2, 1))       # оба срока (1 и 2 дня) уже прошли
