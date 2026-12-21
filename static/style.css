@@ -486,12 +486,36 @@ button { cursor: pointer; }
 .wb-line, .wb-few, .wb-base { margin: 4px 0 0; color: var(--text-2); font-size: 13px; }
 .wb-few { color: #fde68a; }
 .wb-base-num { margin: 2px 0 0; font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+/* Возвраты по проектам: у каждого бота свой блок — плитка-значок, название, пишет ли он, итог дня; ниже его группы */
+.wb-projects { display: grid; gap: 30px; margin-top: 18px; }
+.wb-jump { display: flex; flex-wrap: wrap; gap: 8px; }
+.wb-jump-btn {
+  display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px 5px 5px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; font-size: 14px;
+  font-weight: 600; cursor: pointer; transition: border-color .2s var(--ease), background .2s var(--ease);
+}
+.wb-jump-btn:hover { border-color: var(--border-hot); }
+.wb-jump-btn:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.wb-jump-btn:active { background: var(--series-soft); }
+.wb-jump-btn .wb-project-ico { width: 26px; height: 26px; border-radius: 8px; }
+.wb-jump-n { color: var(--text-2); font-variant-numeric: tabular-nums; font-weight: 500; }
+.wb-project { display: grid; gap: 14px; scroll-margin-top: 72px; }
+.wb-project-head { display: flex; align-items: center; gap: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.wb-project-ico { flex: none; width: 44px; height: 44px; border-radius: 12px; }
+.wb-project-ico[data-logo="ai"] { background: linear-gradient(160deg, var(--proj-ai), #1c8f63); color: #04210d; }
+.wb-project-glyph { font-size: 13px; font-weight: 800; letter-spacing: .02em; }
+.wb-jump-btn .wb-project-glyph { font-size: 10px; }
+.wb-project-name { display: grid; gap: 3px; min-width: 0; }
+.wb-project-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.wb .wb-project-title h3 { margin: 0; font-size: 22px; letter-spacing: -.01em; }
+.wb-project-title .wb-chip { font-size: 12px; }
+.wb-project-sum { margin: 0; color: var(--text-2); font-size: 14px; font-variant-numeric: tabular-nums; }
 .wb-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .wb-group { display: grid; align-content: start; gap: 10px; min-width: 0; padding: 16px; border-radius: var(--r-tile); background: rgba(255, 255, 255, .025); border: 1px solid var(--border); }
 .wb-group-head { display: grid; gap: 3px; }
-.wb .wb-group-head h3 { margin: 0; font-size: 17px; }
+.wb .wb-group-head h4 { margin: 0; font-size: 17px; }
 .wb-botmail { grid-column: 1 / -1; }
-.wb-botmail h4 { margin: 6px 0 0; font-size: 15px; }
+.wb-botmail h5 { margin: 6px 0 0; font-size: 15px; }
 .wb-botmail-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .wb-botmail-table th, .wb-botmail-table td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
 .wb-botmail-table .l { text-align: left; white-space: normal; }
@@ -535,6 +559,7 @@ button { cursor: pointer; }
 .wb-chip.active { background: rgba(48, 209, 88, .16); color: var(--good-text); }
 .wb-chip.pending { background: var(--series-soft); color: var(--amber-hi); }
 .wb-chip.best { background: var(--good); color: #04210d; }
+.wb-chip.bad { background: rgba(251, 113, 133, .16); color: var(--bad-text); }
 .wb-var-no { font-variant-numeric: tabular-nums; }
 .wb-var-src { margin-left: auto; }
 .wb-why { margin: 0; font-size: 12.5px; color: var(--text-2); font-style: italic; }

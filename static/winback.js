@@ -182,10 +182,110 @@
     return box;
   }
 
+  // Проекты: у каждого бота свой блок с группами — по порядку, с подписью и значком плитки (logos.js)
+  const PROJECTS = [
+    { bot: 'stars', title: 'Бот звёзд', logo: 'stars' },
+    { bot: 'steam', title: 'Steam-бот', logo: 'steam' },
+    { bot: 'gram', title: 'Gram-бот', logo: 'gram' },
+    { bot: 'gpt', title: 'GPT-бот', logo: null },
+  ];
+  const TITLE_PREFIX = /^(Steam-бот|Gram-бот|GPT):\s*/;
+
+  /** Группы по проектам: [{bot, title, logo, groups}] в порядке PROJECTS, незнакомые боты — в конце
+   *  (подпись — из titles). Группа без bot — бота звёзд. */
+  function projectsOf(groups, titles) {
+    const byBot = new Map();
+    groups.forEach((g) => {
+      const bot = g.bot || 'stars';
+      byBot.set(bot, [...(byBot.get(bot) || []), g]);
+    });
+    const known = PROJECTS.map((p) => p.bot);
+    const extra = [...byBot.keys()].filter((bot) => !known.includes(bot))
+      .map((bot) => ({ bot, title: (titles || {})[bot] || bot, logo: null }));
+    return [...PROJECTS, ...extra].filter((p) => byBot.has(p.bot)).map((p) => ({ ...p, groups: byBot.get(p.bot) }));
+  }
+
+  /** Название группы в блоке своего проекта — без приставки бота: «GPT: упёрся в лимит» → «Упёрся в лимит». */
+  function shortTitle(title) {
+    const rest = String(title).replace(TITLE_PREFIX, '');
+    return rest.charAt(0).toUpperCase() + rest.slice(1);
+  }
+
+  function projectIcon(p) {
+    const tile = el('span', 'feed-ico wb-project-ico');
+    tile.setAttribute('aria-hidden', 'true');
+    const Logos = window.BuddyLogos;
+    if (p.logo && Logos) {
+      tile.setAttribute('data-logo', p.logo);
+      tile.append(Logos.svg(p.logo));
+    } else {
+      tile.setAttribute('data-logo', 'ai');
+      tile.append(el('b', 'wb-project-glyph', p.bot === 'gpt' ? 'AI' : String(p.title).charAt(0)));
+    }
+    return tile;
+  }
+
+  /** Пишет ли бот проекта: токен введён, рассылка включена, нет сбоя (lab.sending с сервера). */
+  function projectState(p, sending) {
+    if (!sending) return null;
+    const failed = ((sending.bot_state || {})[p.bot] || {}).state === 'error';
+    const [cls, text] = !(sending.bots || []).includes(p.bot) ? ['pending', 'нет токена, не пишет']
+      : failed ? ['bad', 'сбой отправки'] : sending.on ? ['active', 'пишет'] : ['pending', 'рассылка выключена'];
+    return el('span', 'wb-chip ' + cls, text);
+  }
+
+  function projectSummary(p, data) {
+    const picked = p.groups.reduce((n, g) => n + g.last.send + g.last.control, 0);
+    const bits = [int(p.groups.length) + ' ' + plural(p.groups.length, 'группа', 'группы', 'групп')];
+    if (data.last_day) bits.push('выбрано ' + dayLabel(data.last_day) + ': ' + people(picked));
+    if (p.groups.some((g) => g.ready != null)) {
+      bits.push('сейчас подходят: ' + people(p.groups.reduce((n, g) => n + (g.ready || 0), 0)));
+    }
+    return el('p', 'wb-project-sum', bits.join(' · '));
+  }
+
+  function projectSection(p, data, lab) {
+    const sec = el('section', 'wb-project');
+    sec.id = 'wb-p-' + p.bot;
+    const head = el('header', 'wb-project-head');
+    const title = el('div', 'wb-project-title');
+    const h = el('h3', null, p.title);
+    h.id = sec.id + '-t';
+    sec.setAttribute('aria-labelledby', h.id);
+    const state = projectState(p, lab && lab.sending);
+    title.append(h, ...(state ? [state] : []));
+    const name = el('div', 'wb-project-name');
+    name.append(title, projectSummary(p, data));
+    head.append(projectIcon(p), name);
+    const grid = el('div', 'wb-groups');
+    grid.append(...p.groups.map((g) => groupCard(g, data.sending, data.last_day, data.pick_hour, lab)),
+      ...(p.bot === 'gpt' ? [botMailCard(data.gpt_bot)].filter(Boolean) : []));
+    sec.append(head, grid);
+    return sec;
+  }
+
+  /** Быстрый переход к проекту: на телефоне блок GPT далеко внизу. */
+  function jumpNav(projects) {
+    const nav = el('nav', 'wb-jump');
+    nav.setAttribute('aria-label', 'Проекты');
+    const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    projects.forEach((p) => {
+      const btn = el('button', 'wb-jump-btn');
+      btn.type = 'button';
+      btn.append(projectIcon(p), el('span', null, p.title), el('span', 'wb-jump-n', int(p.groups.length)));
+      btn.addEventListener('click', () => {
+        const target = document.getElementById('wb-p-' + p.bot);
+        if (target) target.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' });
+      });
+      nav.append(btn);
+    });
+    return nav;
+  }
+
   function groupCard(group, sending, lastDay, pickHour, labData) {
     const card = el('article', 'wb-group');
     const head = el('div', 'wb-group-head');
-    head.append(el('h3', null, group.title));
+    head.append(el('h4', null, shortTitle(group.title)));
     const picked = group.last.send + group.last.control;
     const today = el('p', 'wb-today');
     if (lastDay) {
@@ -235,7 +335,7 @@
     if (!b || (!(b.letters || []).length && !b.retention)) return null;
     const card = el('article', 'wb-group wb-botmail');
     const head = el('div', 'wb-group-head');
-    head.append(el('h3', null, 'Что GPT-бот пишет сам'),
+    head.append(el('h4', null, 'Что GPT-бот пишет сам'),
       el('p', 'wb-today', 'За ' + b.days + ' дней. Кому бот сам писал на этой неделе, наше сообщение не уходит.'));
     card.append(head);
     if ((b.letters || []).length) {
@@ -254,7 +354,7 @@
     }
     const r = b.retention;
     if (r) {
-      card.append(el('h4', null, 'Своя система возврата у бота'),
+      card.append(el('h5', null, 'Своя система возврата у бота'),
         el('p', 'wb-who', (r.mode === 'shadow' ? 'В тени: считает, кому написала бы, но не пишет.' : 'Режим: ' + r.mode + '.')
           + (r.share != null ? ' Доля, кому пишет: ' + Math.round(r.share * 100) + '%.' : '')
           + (r.eligible != null ? ' Подходят ' + dayLabel(r.day) + ': ' + people(r.eligible) + '.' : '')));
@@ -291,11 +391,13 @@
     if (ui.send) ui.send.replaceChildren(...(lab && C ? [C.panel(lab)] : []));
     if (ui.progress) ui.progress.replaceChildren(...(lab && C ? [C.progressBlock(lab)] : []));
     ui.total.replaceChildren(totalBlock(data));
-    ui.groups.replaceChildren(...data.groups.map((g) => groupCard(g, data.sending, data.last_day, data.pick_hour, lab)),
-      ...[botMailCard(data.gpt_bot)].filter(Boolean));
+    const projects = projectsOf(data.groups, lab && lab.sending && lab.sending.titles);
+    const orphanMail = projects.some((p) => p.bot === 'gpt') ? [] : [botMailCard(data.gpt_bot)].filter(Boolean);
+    ui.groups.replaceChildren(...(projects.length > 1 ? [jumpNav(projects)] : []),
+      ...projects.map((p) => projectSection(p, data, lab)), ...orphanMail);
     if (ui.journal) ui.journal.replaceChildren(...(lab && C ? [C.journalBlock(lab)] : []));
     shown = key;                                               // только после удачной отрисовки
   }
 
-  window.BuddyWinback = { mount, show, parts, verdict, dayLabel, message };
+  window.BuddyWinback = { mount, show, parts, verdict, dayLabel, message, projectsOf, shortTitle };
 })();

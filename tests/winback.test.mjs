@@ -49,3 +49,20 @@ test('итог без контроля: только «купили», срав�
 test('дата выбора: «16 дек.»', () => {
   assert.equal(plain(load().dayLabel('2026-12-16')), '16 дек.');
 });
+
+test('проекты: группы разложены по ботам — звёзды, Steam, Gram, GPT, незнакомый бот в конце', () => {
+  const groups = [{ key: 'gpt_first', bot: 'gpt' }, { key: 'rhythm', bot: 'stars' }, { key: 'gram_first', bot: 'gram' },
+    { key: 'cart', bot: 'stars' }, { key: 'x_one', bot: 'vpn' }, { key: 'steam_first', bot: 'steam' }, { key: 'old' }];
+  const out = JSON.parse(JSON.stringify(load().projectsOf(groups, { vpn: 'VPN-бот' })));
+  assert.deepEqual(out.map((p) => [p.bot, p.title, p.groups.map((g) => g.key)]), [
+    ['stars', 'Бот звёзд', ['rhythm', 'cart', 'old']], ['steam', 'Steam-бот', ['steam_first']],
+    ['gram', 'Gram-бот', ['gram_first']], ['gpt', 'GPT-бот', ['gpt_first']], ['vpn', 'VPN-бот', ['x_one']]]);
+});
+
+test('название группы в блоке проекта — без приставки бота', () => {
+  const { shortTitle } = load();
+  assert.equal(shortTitle('GPT: упёрся в лимит'), 'Упёрся в лимит');
+  assert.equal(shortTitle('Steam-бот: новички'), 'Новички');
+  assert.equal(shortTitle('Gram-бот: пора пополнить'), 'Пора пополнить');
+  assert.equal(shortTitle('Рефералка: пригласи друзей'), 'Рефералка: пригласи друзей');
+});
