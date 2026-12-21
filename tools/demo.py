@@ -504,6 +504,41 @@ def seed_live(syncer, store, rnd, days=30):
         syncer.live.save_aggregates(product, list(by_day.values()), overview, subs)
         syncer.live.status[product] = {"state": "live", "error": None, "as_of": now.strftime("%Y-%m-%dT%H:%M:%S.000Z")}
     seed_gpt(syncer.live, rnd, now)
+    seed_vpn_actions(syncer.live, rnd, now)
+
+
+# Пути людей в VPN, как в настоящем журнале: (канал, вид, действие, срок)
+VPN_FLOWS = (
+    (("bot", "command", "start", None), ("bot", "sent", "renewal", None), ("bot", "tap", "renew", None),
+     ("bot", "sent", "payment_methods", None), ("bot", "tap", "duration", 1), ("api", "request", "tribute_checkout", 1),
+     ("api", "success", "tribute_checkout", 1)),
+    (("bot", "command", "start", None), ("bot", "sent", "app_question", None), ("bot", "tap", "app_no", None),
+     ("bot", "sent", "install", None), ("bot", "tap", "install_iphone", None), ("bot", "sent", "install_video", None),
+     ("bot", "sent", "ready", None)),
+    (("app", "view", "onboarding", None), ("app", "tap", "start_trial", None), ("api", "request", "activate_trial", None),
+     ("api", "success", "activate_trial", None), ("app", "view", "home", None), ("app", "view", "connect", None)),
+    (("bot", "command", "start", None), ("bot", "tap", "my_key", None), ("bot", "sent", "my_key", None)),
+)
+
+
+def seed_vpn_actions(live, rnd, now):
+    """VPN: что люди делают сегодня (журнал действий) — пути из VPN_FLOWS, часть людей — покупатели VPN."""
+    from dashboard import vpnactions
+    payers = [tg for (tg,) in live.db.execute("SELECT DISTINCT telegram_id FROM live_payments WHERE product='vpn' LIMIT 40")]
+    rows, n = [], 0
+    for _ in range(26):
+        tg = rnd.choice(payers) if payers and rnd.random() < 0.6 else str(rnd.randint(10**8, 10**9))
+        when = now - dt.timedelta(minutes=rnd.randint(5, 600))
+        flow = rnd.choice(VPN_FLOWS)
+        for step, (channel, kind, action, months) in enumerate(flow[:rnd.randint(2, len(flow))]):
+            n += 1
+            at = (when + dt.timedelta(seconds=step * rnd.randint(4, 40))).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            rows.append({"event_id": "demo-vpn-%d" % n, "at": at, "day": (when + dt.timedelta(hours=3)).strftime("%Y-%m-%d"),
+                         "telegram_id": tg, "channel": channel, "kind": kind, "action": action, "months": months,
+                         "gap_after_seconds": rnd.choice([None, None, None, 2400, 7200])})
+    live.db.executescript(vpnactions.SCHEMA)
+    vpnactions.save(live.db, [t for t in (vpnactions.clean(r) for r in rows) if t])
+    live.db.commit()
 
 
 DEMO_MODELS = (("chat", "gpt-luna", 4000), ("chat", "or:anthropic/claude-haiku-5.5", 60), ("chat", "or:openai/gpt-5.5", 300),

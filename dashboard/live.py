@@ -216,6 +216,8 @@ class Live:
         for product in PRODUCTS:
             threading.Thread(target=self._run, args=(product,), name="live-" + product, daemon=True).start()
         threading.Thread(target=self._people_run, name="live-ai-people", daemon=True).start()
+        from . import vpnactions                       # что люди делают в VPN: журнал действий, своим потоком
+        threading.Thread(target=vpnactions.run, args=(self,), name="live-vpn-actions", daemon=True).start()
 
     # ---- люди GPT для рассылок: долгое чтение всех страниц — своим потоком, чтобы не задерживать оплаты ----
 

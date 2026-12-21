@@ -20,7 +20,8 @@ import typing
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import campaign, events, gptjourney, gptpeople, gptstats, green, insights, live as live_data, paybot, queries, winback
+from . import (campaign, events, gptjourney, gptpeople, gptstats, green, insights, live as live_data, paybot, queries,
+               vpnactions, winback)
 from .sender import SEND_FROM, SEND_UNTIL
 from .partners import INVITE_DAYS, Partners
 
@@ -305,6 +306,8 @@ def make_handler(config, store, syncer):
                                                    q.get("offset", 0), q.get("limit", 50)), enabled=True)
                 if out["product"] == "ai":               # у GPT — ещё лимиты (кто упёрся) и модели
                     out.update(gptstats.report(con, "ai", out["period"], out["first"], out["last"]))
+                elif out["product"] == "vpn":            # у VPN — что люди делают (журнал действий)
+                    out["actions"] = vpnactions.report(con, out["first"], out["last"])
                 return out
             finally:
                 con.close()
@@ -386,7 +389,7 @@ def make_handler(config, store, syncer):
                 who = people.who(q["id"]) if people else None
                 if live is not None and isinstance(out, dict):     # он же в GPT и VPN — по тому же Telegram ID
                     projects = live_data.person(con, q["id"], queries.star_rub(con, now))
-                    out = dict(out, projects=projects)
+                    out = dict(out, projects=projects, vpn=vpnactions.person(con, q["id"]))   # что делал в VPN
                     who = who or projects["who"]                    # в ботах звёзд не знаем — имя из оплат проекта
                 if isinstance(out, dict) and str(q["id"]).isdigit():    # в GPT-боте: заходы, лимиты, токены, тариф
                     profile = gptpeople.profile(con, q["id"])

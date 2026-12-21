@@ -442,6 +442,8 @@ button { cursor: pointer; }
 .gpt-block { display: grid; gap: 10px; }
 .gpt-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .gpt-tasks { display: grid; }
+/* VPN: названия действий длинные — колонке подписи больше места (на телефоне — как у всех строк) */
+@media (min-width: 641px) { .vpn-top .ai-step { grid-template-columns: minmax(0, 21em) minmax(0, 1fr) 7.5em; } }
 .gpt-note { margin: 0; font-size: 12.5px; }
 .gpt-plan { padding: 0 6px; border-radius: 6px; background: rgba(255, 255, 255, .07); color: var(--text-2); font-weight: 650; }
 .gpt-bad { color: var(--bad-text); font-weight: 700; }

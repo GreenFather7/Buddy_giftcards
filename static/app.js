@@ -1195,9 +1195,9 @@
   const PRICE_KIND = { sub: 'цена подписчика', regular: 'обычная цена (без подписки на канал)' };
 
   /** Что человек делал в ботах: экраны оплаты (что выбирал, по какой цене, оплатил ли) и последние действия
-   *  вместе с нашими рассылками и его оплатами. */
-  function personActivity(a) {
-    const box = h('div', { class: 'card' }, h('h3', { text: 'Что делал в ботах' }));
+   *  вместе с нашими рассылками и его оплатами. Тем же видом — что делал в VPN (title). */
+  function personActivity(a, title = 'Что делал в ботах') {
+    const box = h('div', { class: 'card' }, h('h3', { text: title }));
     if (a.screens && a.screens.length) {
       const ul = h('ul', { class: 'person-wb' });
       for (const s of a.screens) {
@@ -1326,8 +1326,10 @@
     const act = u.activity;                                  // что делал в ботах: экраны оплаты и последние действия
     if (act && ((act.actions && act.actions.length) || (act.screens && act.screens.length))) body.push(personActivity(act));
     if (u.gpt) body.push(personGpt(u.gpt));                // заходы, лимиты, токены и тариф в GPT-боте
+    const inVpn = Array.isArray(u.vpn) && u.vpn.length > 0;  // что делал в VPN: бот, приложение, сервер
+    if (inVpn) body.push(personActivity({ actions: u.vpn }, 'Что делал в VPN'));
     if (inProjects) body.push(personPlaces(u, pr), personProjectPays(u.projects.rows || []));
-    if ((inProjects || u.gpt) && !u.orders) {                          // в боте звёзд не покупал — его цифр не показываем
+    if ((inProjects || u.gpt || inVpn) && !u.orders) {                 // в боте звёзд не покупал — его цифр не показываем
       body.push(h('p', { class: 'muted person-none', text: 'В боте звёзд (и в Gram и Steam) не покупал.' }));
       $('userBody').replaceChildren(...body);
       return;

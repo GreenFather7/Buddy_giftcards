@@ -229,6 +229,7 @@
     const act = activity(rep.activity);
     if (act.length) node.append(el('h3', null, 'Активность · ' + TITLES[rep.period].toLowerCase()), rows('proj-base', act));
     if (window.BuddyGptStats) node.append(...window.BuddyGptStats.blocks(rep, kit, now, list.person));   // у GPT: лимиты, модели
+    if (window.BuddyVpnActs) node.append(...window.BuddyVpnActs.blocks(rep, kit, now, list.person));     // у VPN: что делают
     if (info.base && info.base.length) node.append(el('h3', null, 'База сейчас'), rows('proj-base', info.base));
 
     node.append(el('h3', null, 'Оплаты · ' + int(rep.count)));
