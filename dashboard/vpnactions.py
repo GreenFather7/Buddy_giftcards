@@ -48,6 +48,7 @@ COLS = ("event_id", "at", "day", "telegram_id", "channel", "kind", "action", "mo
 LABELS = {
     ("bot", "command", "start"): "открыл бота",
     ("bot", "command", "start_referral"): "открыл бота по приглашению",
+    ("bot", "command", "start_renew"): "открыл бота по ссылке продления",
     ("bot", "tap", "renew"): "нажал «Продлить»",
     ("bot", "tap", "duration"): "выбрал срок",
     ("bot", "tap", "payment_continue"): "нажал «Перейти к оплате»",
