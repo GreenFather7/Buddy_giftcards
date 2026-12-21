@@ -2,8 +2,10 @@
 import logging
 import os
 import signal
+import sqlite3
 import sys
 
+from . import campaign, winback
 from .client import ApiClient
 from .config import Config
 from .events import Events
@@ -17,8 +19,19 @@ from .sync import Syncer
 from .web import serve
 
 
+def seed_texts(store):
+    """Тексты рассылок из кода — сразу при запуске: новые тексты после обновления видны во вкладке «Возвраты»,
+    не дожидаясь выбора людей в 10:00. Людям уходят только одобренные."""
+    try:
+        campaign.seed(store.db, winback.GROUPS, store.now())
+        store.db.commit()
+    except sqlite3.Error:
+        logging.getLogger(__name__).exception("тексты рассылок не обновились — обновятся при выборе людей")
+        store.db.rollback()
+
+
 def main():
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    root =os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     config = Config(root)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
     problems = config.problems()
@@ -28,7 +41,8 @@ def main():
         return 2
 
     store = Store(config.db_path)
-    green = GreenClient(config.green_url, config.green_key) if config.green_key else None
+    seed_texts(store)
+    green =GreenClient(config.green_url, config.green_key) if config.green_key else None
     syncer = Syncer(store, ApiClient(config.api_url, config.api_key), config.poll_seconds, green=green,
                     people=People(config.db_path))
     syncer.events = Events(store, syncer.client)   # действия людей в ботах: разделы, экраны оплаты, где остановился

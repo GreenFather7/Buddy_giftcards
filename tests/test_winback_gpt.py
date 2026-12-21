@@ -257,6 +257,14 @@ class FlowTest(Base):
             emoji = [c for c in text if ord(c) >= 0x1F300]
             self.assertLessEqual(len(emoji), 1, text)                                 # значок — один на сообщение
 
+    def test_service_start_refreshes_texts(self):
+        from dashboard.__main__ import seed_texts
+        self.db.execute("UPDATE wb_variants SET text='старый' WHERE grp='gpt_limit' AND product='video'")
+        self.db.commit()
+        seed_texts(self.store)                                                       # при запуске службы, не в 10:00
+        self.assertEqual(self.db.execute("SELECT text FROM wb_variants WHERE grp='gpt_limit' AND product='video'").fetchone()[0],
+                         gptgroups.PRODUCT_TEXTS[("gpt_limit", "video")][0])
+
     def test_unsent_texts_follow_the_code_and_wait_for_approval_again(self):
         db = self.db
         db.execute("UPDATE wb_variants SET text='старый', button='Открыть Buddy GPT' WHERE grp='gpt_limit' AND product='video'")
