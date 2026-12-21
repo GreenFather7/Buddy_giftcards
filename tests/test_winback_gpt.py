@@ -257,6 +257,7 @@ class FlowTest(Base):
             self.assertNotIn("—", text)
             self.assertNotIn("токен", text.lower())                                   # про то, что сделать, а не про токены
             self.assertNotIn("Buddy GPT", text)                                       # пишет сам бот — без названия
+            self.assertNotIn("10 фото", text)                                          # 19 ₽ — одно фото, не десять
             self.assertNotIn("Buddy GPT", button)
 
     def test_gpt_message_icon_before_greeting_and_plain(self):
