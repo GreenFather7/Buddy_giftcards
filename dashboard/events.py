@@ -264,10 +264,12 @@ GIF_SHOWN = " · показал гифку, как поставить"
 # Купил себе — значит, username поставил: без него бот звёзд себе не продаёт. Купил другу — просто «после гифки».
 GIF_MARKS = {True: "поставил username после гифки", False: "после гифки про username"}
 MARK_SCAN = 50             # больше отказов или выборов друга одного человека не разбираем
-# Мини-приложение бота звёзд даёт выбрать друга кнопкой: окно выбора выезжает снизу. friend/prepare оно зовёт само
-# при каждом открытии (готовит кнопку, с 20.12.2026 19:14 по часам бота) — это ещё не выбор. Друга выбрали —
-# friend/picked (первый 20.12.2026 20:54). Покупка другу в течение часа после него — через кнопку.
+# Кнопка «Выбрать друга» есть и в боте звёзд, и в его мини-приложении. В боте выбор друга — ввод friend_picked:товар
+# (первый 20.12.2026 19:27). В мини-приложении friend/prepare оно зовёт само при каждом открытии (готовит кнопку,
+# с 20.12.2026 19:14) — это ещё не выбор; выбрали — friend/picked (первый 20.12.2026 20:54).
+# Покупка другу в течение часа после выбора — через кнопку.
 FRIEND_PICK = "friend/picked"
+FRIEND_PICK_BOT = "friend_picked:"
 FRIEND_WINDOW = "+1 hour"
 FRIEND_MARK = "подарил через «Выбрать друга»"
 
@@ -293,8 +295,9 @@ def username_gif_buys(con, user_id):
 
 def friend_pick_buys(con, user_id):
     """Покупки другу в боте звёзд, первые за час после выбора друга кнопкой: {(kind, id заказа): пометка}."""
-    picks = con.execute("SELECT ts FROM events WHERE user_id=? AND bot='stars' AND kind='app' AND detail=? "
-                        "ORDER BY ts LIMIT ?", (int(user_id), FRIEND_PICK, MARK_SCAN)).fetchall()
+    picks = con.execute("SELECT ts FROM events WHERE user_id=? AND bot='stars' AND ((kind='app' AND detail=?) "
+                        "OR (kind='input' AND substr(detail, 1, ?)=?)) ORDER BY ts LIMIT ?",
+                        (int(user_id), FRIEND_PICK, len(FRIEND_PICK_BOT), FRIEND_PICK_BOT, MARK_SCAN)).fetchall()
     found = (con.execute("SELECT kind, id FROM orders WHERE user_id=? AND bot='stars' AND state=1 AND self=0 "
                          "AND ts>=? AND ts<datetime(?, ?) ORDER BY ts LIMIT 1",
                          (int(user_id), picked, picked, FRIEND_WINDOW)).fetchone() for (picked,) in picks)

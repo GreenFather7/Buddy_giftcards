@@ -45,7 +45,9 @@ PAY_METHODS = {"SBP": "СБП", "CARD": "карта", "USDT": "USDT", "TON": "TO
                "CRYPTO": "крипта"}
 MESSAGES = {"PHOTO": "фото", "VIDEO": "видео", "STICKER": "стикер", "AUDIO": "аудио", "VOICE": "голосовое",
             "ANIMATION": "гифку", "DOCUMENT": "файл", "VIDEO_NOTE": "кружок", "TEXT": "текст"}
-NOTICES = {"payments_off": "оплата выключена", "no_own_username": "нет своего username"}
+NOTICES = {"payments_off": "оплата выключена", "no_own_username": "нет своего username",
+           "friend_no_username": "у друга нет username"}
+FRIEND_PICKED = "friend_picked"           # бот звёзд: друга выбрали кнопкой «Выбрать друга» — friend_picked:товар
 APP_CALLS = {"friend/prepare": "приготовил кнопку «Выбрать друга»", "friend/picked": "выбрал друга кнопкой"}     # пока бот не отдал свою подпись в /schema
 _HTTP = re.compile(r"(list_)?http_(\d+)")
 _REGION = re.compile(r"[A-Z]{2,3}")
@@ -93,6 +95,16 @@ def ui_text(detail, lab):
     return head + (": " + ", ".join(name(a) for a in args) if args else "")
 
 
+def input_text(detail, sub):
+    """Ввод в боте звёзд: подпись из /schema, а выбор друга кнопкой — friend_picked:stars → «…: звёзды»."""
+    if detail in sub:
+        return sub[detail]
+    head, _, product = (detail or "").partition(":")
+    if head == FRIEND_PICKED:
+        return "выбрал друга кнопкой «Выбрать друга»" + (": " + PRODUCT_NAMES.get(product, product) if product else "")
+    return "ввёл текст"
+
+
 def pay_screen_text(detail):
     """Экран оплаты: stars:SBP+CARD+USDT → «звёзды (СБП, карта, USDT)»."""
     product, _, methods = (detail or "").partition(":")
@@ -138,7 +150,7 @@ def describe(row, lab):
         return "нажал кнопку" if not label else "нажал " + label if label.startswith("«") else "нажал: " + label
     simple = {"pay_shown": lambda: "открыл экран оплаты" + (": " + pay_screen_text(detail) if detail else ""),
               "notice": lambda: "бот отказал: " + (sub.get(detail or "") or NOTICES.get(detail or "", detail or "")),
-              "input": lambda: sub.get(detail or "", "ввёл текст"),
+              "input": lambda: input_text(detail, sub),
               "app": lambda: "мини-приложение: " + (sub.get(detail or "") or APP_CALLS.get(detail or "", detail or "")),
               "ui": lambda: ui_text(detail, lab),
               "msg": lambda: "прислал " + MESSAGES.get(str(detail or "").rsplit(".", 1)[-1], "сообщение"),

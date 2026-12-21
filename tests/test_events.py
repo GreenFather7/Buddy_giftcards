@@ -177,6 +177,23 @@ class EventsTest(unittest.TestCase):
         both = [a["mark"] for a in events.person(db, 11)["actions"] if a.get("mark")]
         self.assertEqual(both, ["после гифки про username · подарил через «Выбрать друга»"])
 
+    def test_gift_after_pick_friend_button_in_bot_is_marked(self):
+        db = self.store.db
+        event = "INSERT INTO events(bot,id,user_id,ts,kind,detail) VALUES('stars',?,?,?,?,?)"
+        order = ("INSERT INTO orders(kind,id,user_id,ts,seen,product,rub,qty,state,self,bot) "
+                 "VALUES(0,?,?,?,?,?,650,500,1,0,'stars')")
+        db.execute(event, ("b1", 20, "2026-12-21 10:00:00", "input", "friend_picked:premium"))   # кнопка в самом боте
+        db.execute(event, ("b2", 20, "2026-12-21 10:00:05", "notice", "friend_no_username"))
+        db.execute(order, (21, 20, "2026-12-21 10:02:00", "2026-12-21 10:02:30", "premium"))
+        db.execute(event, ("b3", 21, "2026-12-21 10:00:00", "input", "buy_to_friend"))           # друга вписал сам
+        db.execute(order, (22, 21, "2026-12-21 10:01:00", "2026-12-21 10:01:30", "stars"))
+        acts = events.person(db, 20)["actions"]
+        self.assertEqual([a["mark"] for a in acts if a.get("mark")], ["подарил через «Выбрать друга»"])
+        texts = [a["text"] for a in acts]
+        self.assertIn("выбрал друга кнопкой «Выбрать друга»: Premium", texts)
+        self.assertIn("бот отказал: у друга нет username", texts)
+        self.assertEqual([a for a in events.person(db, 21)["actions"] if a.get("mark")], [])
+
     def test_payment_text_in_words(self):
         self.assertEqual(events.order_text("stars", "stars", 1, None, 0), "1 звезда · другу")
         self.assertEqual(events.order_text("stars", "stars", 22, None, 1), "22 звезды")
