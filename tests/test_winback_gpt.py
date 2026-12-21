@@ -254,6 +254,8 @@ class FlowTest(Base):
             self.assertTrue(text.startswith("Привет, {имя}!\n"), text)               # заголовок — только приветствие
             self.assertNotIn("—", text)
             self.assertNotIn("токен", text.lower())                                   # про то, что сделать, а не про токены
+            self.assertNotIn("Buddy GPT", text)                                       # пишет сам бот — без названия
+            self.assertNotIn("Buddy GPT", button)
             emoji = [c for c in text if ord(c) >= 0x1F300]
             self.assertLessEqual(len(emoji), 1, text)                                 # значок — один на сообщение
 
