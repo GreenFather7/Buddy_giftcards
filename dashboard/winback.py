@@ -69,6 +69,8 @@ FIRST_MAX_DAYS = 10       # новичок — запустил бота не р
 NEWBIE_CAP = 600          # новичкам — свой лимит в день у каждого бота: им пишем сразу, а не в очереди за покупателями
 REF_CAP = 300             # рефералке — свой лимит в день: она не про возврат, не отнимает места у покупателей
 REF_EVERY_DAYS = 30       # про рефералку одному человеку — не чаще
+REF_TRIES = 2             # попросили столько раз, а друг с тех пор не пришёл — дальше просим реже:
+REF_SILENT_DAYS = 90      # раз в столько дней, чтобы не надоедать
 REF_RECENT_DAYS = 14      # «пригласи друзей» — пока покупка свежая: не позже стольких дней после неё
 REF_MIN_BALANCE = 1.0     # «уже приглашает» — когда на балансе есть что показать, USDT
 CART_CAP = 400            # «бросил оплату» — свой лимит в день: писать надо в течение часов, а не в очереди
@@ -155,7 +157,8 @@ GROUPS = (
      "text": campaign._NOW["cart"],
      "button": "Купить звёзды", "new": True},
     {"key": reffriend.GROUP, "bot": "stars", "tier": 7, "title": "Рефералка: посоветуйте другу",
-     "who": "Покупал в боте звёзд за последние 3 месяца, раз в месяц. Первыми — кто уже приводил друзей, потом кто сам "
+     "who": "Покупал в боте звёзд за последние 3 месяца, раз в месяц (после двух писем без нового друга — "
+            "раз в три месяца). Первыми — кто уже приводил друзей, потом кто сам "
             "пришёл от друга, потом новые покупатели. Постоянным покупателям звёзд до 10 января пишем только после "
             "покупки: проверяем, когда лучше просить. Письмо про то, "
             "что он брал: звёзды, Premium, подарки. Кнопка сразу открывает выбор друга, сообщение со ссылкой готово",
@@ -438,13 +441,24 @@ def pick(con, now, arm_weights=None, sending_on=False, allow=None):
     return list(best.values())
 
 
+def _silent(con, uid=None):
+    """Кого про друга уже просили REF_TRIES раза и больше, а новый друг после этих писем не пришёл. У ботов Steam и Gram
+    не видно, кто кого привёл, — там два письма и есть предел. uid — проверить только одного."""
+    refs = ",".join("'%s'" % g for g in campaign.REF_GROUPS)
+    return {u for (u,) in con.execute(
+        "SELECT w.user_id FROM winback w WHERE w.reason IN (" + refs + ") AND w.sent IS NOT NULL AND w.ok=1"
+        + ("" if uid is None else " AND w.user_id=?") + " AND w.sent>COALESCE((SELECT MAX(u.reg) FROM ref_pairs p "
+        "JOIN users u ON u.user_id=p.ref WHERE p.owner=w.user_id), '') GROUP BY w.user_id HAVING COUNT(*)>=?",
+        (REF_TRIES,) if uid is None else (uid, REF_TRIES))}
+
+
 def _friends(con, t, histories, past, blocked, arm_weights, allow):
     """«Посоветуйте другу» (reffriend.py): недавние покупатели ботов звёзд, Steam и Gram; письмо — про то, что человек
     брал последним, пишет тот бот, где покупал (подходит нескольким — бот звёзд: там есть 40%). Про друзей одному
-    человеку — не чаще раза в REF_EVERY_DAYS на все боты."""
+    человеку — не чаще раза в REF_EVERY_DAYS на все боты, а если два письма ничего не дали (_silent) — в REF_SILENT_DAYS."""
     owners, came, mass = reffriend.circles(con)
     orders = reffriend.orders_count(con)
-    tested = friendtest.running(con, t)
+    tested, silent = friendtest.running(con, t), _silent(con)
     out, taken = [], set()
     for group, bot in reffriend.GROUPS.items():
         visits, last, _, _, kind, _, service = histories[bot]
@@ -453,7 +467,8 @@ def _friends(con, t, histories, past, blocked, arm_weights, allow):
                 continue
             mine = past.get(uid, ())
             if any((t.date() - at.date()).days < REST_DAYS for _, at in mine) or \
-                    any(r in campaign.REF_GROUPS and (t - at).days < REF_EVERY_DAYS for r, at in mine):
+                    any(r in campaign.REF_GROUPS and (t - at).days < (REF_SILENT_DAYS if uid in silent else REF_EVERY_DAYS)
+                    for r, at in mine):
                 continue
             age = (t - last[uid]).total_seconds() / 86400
             label, after = campaign.arm_for(uid, group, arm_weights)
@@ -477,7 +492,7 @@ def _referrals(con, t, history, past, blocked, arm_weights, allow):
     """Прежняя рефералка бота звёзд — кому не пишем «Посоветуйте другу» (_friends). «Пригласи друзей» — кто купил 2 раза и больше или дарит подарки другим, а друзей ещё не
     приглашал: через 1 или 3 дня после покупки (не позже REF_RECENT_DAYS); текст — для смотревших реферальный раздел,
     для дарящих или постоянных. «Уже приглашает» — есть приглашённые и на балансе от REF_MIN_BALANCE USDT: раз в 30
-    или 60 дней. Про рефералку одному человеку — не чаще раза в REF_EVERY_DAYS."""
+    или 60 дней. Про рефералку одному человеку — не чаще раза в REF_EVERY_DAYS (или REF_SILENT_DAYS, см. _friends)."""
     visits, last = history[0], history[1]
     owners = {u for (u,) in con.execute("SELECT DISTINCT owner FROM ref_pairs")}
     balance = dict(con.execute("SELECT user_id, balance FROM ref_balance WHERE balance IS NOT NULL"))
@@ -489,7 +504,7 @@ def _referrals(con, t, history, past, blocked, arm_weights, allow):
         opened = set()
     # Новая рассылка началась (одобрен хоть один её текст) — прежнюю «Пригласи друзей» постоянным и дарящим не шлём:
     # они приводят хуже всех (967 писем — 8 друзей). Остаются те, кто сам смотрел реферальный раздел.
-    tested = friendtest.running(con, t)
+    tested, silent = friendtest.running(con, t), _silent(con)
     started = allow is not None and any(allow(0, reffriend.GROUP, {"товар": p, "друзья": "друга", "раз": "2 раза", "где": "где взять звёзды"})
                                         for p in reffriend.ORDER)
     out = []
@@ -498,7 +513,8 @@ def _referrals(con, t, history, past, blocked, arm_weights, allow):
             continue
         mine = past.get(uid, ())
         if any((t.date() - at.date()).days < REST_DAYS for _, at in mine) or \
-                any(r in campaign.REF_GROUPS and (t - at).days < REF_EVERY_DAYS for r, at in mine):
+                any(r in campaign.REF_GROUPS and (t - at).days < (REF_SILENT_DAYS if uid in silent else REF_EVERY_DAYS)
+                    for r, at in mine):
             continue
         age = (t - last[uid]).total_seconds() / 86400
         if uid in owners:
@@ -807,14 +823,15 @@ def assign_after(db, now, bots=None):
 
 
 def _may_ask(db, t, uid):
-    """Можно ли сейчас просить этого человека: сегодня не выбран, на этой неделе не писали, про друзей — в этом месяце,
-    бота звёзд не заблокировал. Неделя — от самого письма, как при отправке (sender._hold)."""
+    """Можно ли сейчас просить этого человека: сегодня не выбран, на этой неделе не писали, про друзей — в этом месяце
+    (или за три, если просили дважды и без толку), бота звёзд не заблокировал. Неделя — от самого письма, как при отправке (sender._hold)."""
     ago = lambda days: _fmt(t - timedelta(days=days))   # noqa: E731
+    friend_rest = REF_SILENT_DAYS if _silent(db, uid) else REF_EVERY_DAYS
     for reason, at, day, ok, written in db.execute(
             "SELECT reason, COALESCE(sent, at), day, ok, sent IS NOT NULL OR control=1 FROM winback WHERE user_id=?", (uid,)):
         if day == _fmt(t)[:10] or (ok == 0 and campaign.bot_of(reason) == "stars"):
             return False
-        if written and at > ago(REF_EVERY_DAYS if reason in campaign.REF_GROUPS else REST_DAYS):
+        if written and at > ago(friend_rest if reason in campaign.REF_GROUPS else REST_DAYS):
             return False
     return True
 

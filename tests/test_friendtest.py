@@ -146,6 +146,49 @@ class FrequentBuyerTest(TestBase):
         self.assertTrue(all((b - a).days >= winback.REF_EVERY_DAYS - 1 for a, b in zip(got, got[1:])), got)
 
 
+class SilentTest(TestBase):
+    """Попросили два раза, а друга нет — дальше просим раз в три месяца, а не каждый месяц."""
+
+    def asked(self, user, *days, ok=1, reason="ref_friend"):
+        for d in days:
+            self.db.execute("INSERT INTO winback(day,user_id,reason,control,at,sent,ok,variant) VALUES(?,?,?,0,?,?,?,1)",
+                            (at(days=d)[:10], user, reason, at(days=d), at(days=d), ok))
+
+    def came(self, owner, days):
+        self.friend(owner, 5000 + owner, 0)
+        self.db.execute("UPDATE users SET reg=? WHERE user_id=?", (at(days=days), 5000 + owner))
+
+    def by_list(self):
+        """Кого позовёт список завтра утром (подарки — чтобы не ждать проверку времени)."""
+        return {p[0] for p in winback.pick(self.db, "2026-12-25 10:00:30") if p[1] in campaign.REF_GROUPS}
+
+    def test_the_list_asks_silent_people_once_in_three_months(self):
+        for user in (1, 2, 3, 4):
+            self.paid(user, at(days=60)); self.paid(user, at(days=5), product="gift")
+        self.asked(1, 40)                                   # просили один раз — через месяц можно ещё
+        self.asked(2, 80, 40)                               # два раза и никого — ждём три месяца от последнего
+        self.asked(3, 80, 40); self.came(3, 30)             # после писем привёл друга — снова раз в месяц
+        self.asked(4, 150, 95)                              # три месяца прошли
+        self.assertEqual(self.by_list(), {1, 3, 4})
+
+    def test_the_same_rule_after_a_purchase(self):
+        for user in (1, 2, 3):
+            self.paid(user, at(12))
+        self.asked(1, 40); self.asked(2, 80, 40); self.asked(3, 150, 95)
+        winback.assign_after(self.db, NOW, ("stars",))
+        self.assertEqual(set(self.enrolled()), {1, 3})
+
+    def test_old_friends_and_letters_that_did_not_arrive_do_not_matter(self):
+        for user in (1, 2, 3):
+            self.paid(user, at(days=60)); self.paid(user, at(days=5), product="gift")
+        self.asked(1, 80, 40); self.came(1, 200)            # друг был задолго до писем — письма не сработали
+        self.asked(2, 40)
+        self.db.execute("INSERT INTO winback(day,user_id,reason,control,at) VALUES(?,?,?,1,?)",
+                        (at(days=80)[:10], 2, "ref_friend", at(days=80)))      # был в контроле — письма не получал
+        self.asked(3, 80, reason="rhythm"); self.asked(3, 40)                  # другое письмо — не про друга
+        self.assertEqual(self.by_list(), {2, 3})
+
+
 class NextDayTest(TestBase):
     def test_next_day_group_goes_first_and_the_others_wait(self):
         for user in (1, 2):
