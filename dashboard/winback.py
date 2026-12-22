@@ -960,10 +960,22 @@ def gpt_ready(db, now):
 
 # ---- кто купил после нашего сообщения: пометки для ленты и карточки покупателя ----
 
+# Сколько часов после письма покупка — скорее всего из-за него. Замер 22.12.2026 против тех, кому не писали: брошенная
+# оплата за сутки — 6,3% против 2,6%; остальные письма за час — 0,30% против 0,07%, а за сутки разницы уже нет.
+MARK_HOURS, MARK_CART_HOURS = 1, 24
+
+
+def _mark_until(reason, sent):
+    """До какого времени покупку помечаем «после рассылки». Письма про друга зовут не покупать — их не помечаем (None)."""
+    if reason in campaign.REF_GROUPS:
+        return None
+    return _fmt(_dt(sent) + timedelta(hours=MARK_CART_HOURS if reason == campaign.CART else MARK_HOURS))
+
+
 def mark_returns(con, rows):
-    """Оплатам тех, кому дошло наше сообщение и кто купил в течение WINDOW_DAYS после него, — пометка wb:
-    {"group", "title", "sent"}. Это «купил после рассылки», а не «точно из-за неё»: сколько людей вернула
-    именно рассылка, видно по сравнению с контролем во вкладке «Возвраты»."""
+    """Оплатам, которые скорее всего случились из-за нашего письма (_mark_until), — пометка wb: {"group", "title", "sent"}.
+    Раньше помечали всю неделю — при 1500 писем в день метку получала каждая третья покупка, и почти все зря.
+    Сколько людей рассылка вернула на самом деле, видно по сравнению с контролем во вкладке «Возвраты»."""
     uids = sorted({int(r["user_id"]) for r in rows if str(r.get("user_id") or "").isdigit()})
     if not uids:
         return rows
@@ -981,7 +993,8 @@ def mark_returns(con, rows):
     for row in rows:
         ts, mark = str(row.get("ts") or ""), None
         for sent, reason in sorted(sends.get(str(row.get("user_id")), ()), reverse=True):
-            if sent <= ts <= _fmt(_dt(sent) + timedelta(days=WINDOW_DAYS)):
+            until = _mark_until(reason, sent)
+            if until and sent <= ts <= until:
                 mark = {"group": reason, "title": titles.get(reason, reason), "sent": sent}
                 break
         out.append(dict(row, wb=mark) if mark else row)

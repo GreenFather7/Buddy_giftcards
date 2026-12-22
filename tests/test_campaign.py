@@ -591,18 +591,19 @@ class ProgressTest(Base):
 class ReturnsTest(Base):
     """Кто купил после нашего сообщения — пометка в ленте и карточке; общий уровень работы рассылок."""
 
-    def test_purchase_within_a_week_after_a_delivered_message_is_marked(self):
-        self.picked(1, ago(3), variant=1)                                   # написали 3 дня назад
+    def test_only_a_purchase_the_letter_most_likely_brought_is_marked(self):
+        """Срок метки — где большинство покупок случается из-за письма (замер против контроля): час, у брошенной оплаты — сутки."""
+        hours = lambda n: ago(3 - n / 24)   # noqa: E731 — через n часов после письма
+        self.picked(1, ago(3), variant=1)                                   # «Пора пополнить»
         self.picked(2, ago(3), control=1)                                   # контроль — не писали
-        self.picked(3, ago(20), variant=1)                                  # писали давно
-        rows = [{"user_id": "1", "ts": ago(1)}, {"user_id": "2", "ts": ago(1)}, {"user_id": "3", "ts": ago(1)},
-                {"user_id": "1", "ts": ago(4)}, {"user_id": "x", "ts": ago(1)}]
+        self.picked(3, ago(3), variant=1, reason="cart")                    # бросил оплату
+        self.picked(4, ago(3), variant=1, reason="ref_friend")              # письмо про друга — не про покупку
+        rows = [{"user_id": u, "ts": ts} for u, ts in (
+            ("1", hours(0.5)), ("1", hours(3)), ("2", hours(0.5)), ("3", hours(20)), ("3", hours(30)), ("4", hours(0.5)),
+            ("1", ago(4)), ("x", hours(0.5)))]
         marked = winback.mark_returns(self.db, rows)
-        self.assertEqual(marked[0]["wb"]["title"], "Пора пополнить")
-        self.assertNotIn("wb", marked[1])                                   # контролю не писали
-        self.assertNotIn("wb", marked[2])                                   # больше недели прошло
-        self.assertNotIn("wb", marked[3])                                   # купил до сообщения
-        self.assertNotIn("wb", marked[4])
+        self.assertEqual([(r.get("wb") or {}).get("title") for r in marked],
+                         ["Пора пополнить", None, None, "Бросил оплату", None, None, None, None])
         self.db.execute("UPDATE winback SET ok=0 WHERE user_id=1")          # не дошло — заблокировал бота
         self.assertNotIn("wb", winback.mark_returns(self.db, rows[:1])[0])
 
