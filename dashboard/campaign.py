@@ -615,7 +615,8 @@ def button(group, label, premium=PREMIUM_EMOJI, bare=False, product=None):
     return dict({"text": [icon, " " + label], "style": BUTTON_STYLE}, **target)
 
 
-HEADING_SIZE = 2                          # заголовок-приветствие: 1 — самый крупный, 6 — самый мелкий
+HEADING_SIZE = 1                          # заголовок-приветствие: 1 — самый крупный, 6 — самый мелкий
+HEADING_FITS = 24                         # длиннее стольких знаков (редкие длинные имена) — на размер мельче: в одну строку
 
 
 def service_icon(product, card):
@@ -652,7 +653,8 @@ def rich_message(text, group, label, months=None, product=None, gift=None, card=
     lines = [line.strip() for line in text.split("\n") if line.strip()]
     blocks = [{"type": "paragraph", "text": rich_text(line, table)} for line in lines]
     if len(blocks) > 1:
-        blocks[0] = {"type": "heading", "text": rich_text(lines[0], table), "size": HEADING_SIZE}
+        blocks[0] = {"type": "heading", "text": rich_text(lines[0], table),
+                     "size": HEADING_SIZE if len(lines[0]) <= HEADING_FITS else HEADING_SIZE + 1}
     if head and blocks:
         blocks[0] = dict(blocks[0], text=[head, " "] + blocks[0]["text"])
     buttons = [button(group, label, premium, bare=bool(head or emoji_ids(blocks)), product=product)]

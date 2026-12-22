@@ -126,8 +126,8 @@
     const img = el('img', 'wb-head-emoji');
     img.src = 'icons/friend-' + (['inviter', 'came', 'fresh'].includes(product) ? product : 'regular') + '.webp';
     img.alt = '';
-    img.width = 30;
-    img.height = 30;
+    img.width = 34;
+    img.height = 34;
     img.loading = 'lazy';
     return img;
   }

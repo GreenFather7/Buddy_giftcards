@@ -83,7 +83,9 @@ class PiecesTest(unittest.TestCase):
         msg = campaign.rich_message("Привет, Аня!\n\nЗвёзды ещё остались?\nВторой абзац", "lapsing", "Открыть")
         self.assertEqual([b["type"] for b in msg["blocks"]], ["heading", "paragraph", "paragraph", "buttons"])
         self.assertEqual(msg["blocks"][0]["text"], ["Привет, Аня!"])
-        self.assertEqual(msg["blocks"][0]["size"], campaign.HEADING_SIZE)
+        self.assertEqual(msg["blocks"][0]["size"], 1)                       # самый крупный заголовок Telegram
+        long_name = campaign.rich_message("Привет, Александра-Виктория!\nТекст.", "rhythm", "Купить")
+        self.assertEqual(long_name["blocks"][0]["size"], 2)                 # длинное имя — мельче, зато в одну строку
         one = campaign.rich_message("Одна строка", "lapsing", "Открыть")     # одна строка — без заголовка
         self.assertEqual([b["type"] for b in one["blocks"]], ["paragraph", "buttons"])
         self.assertEqual(campaign.fill("Привет, {имя}!\nТекст", {}), "Привет!\nТекст")   # без имени строки не слипаются
