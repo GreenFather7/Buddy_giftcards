@@ -123,15 +123,15 @@ class BotClient:
 NAME_WAIT = 600                    # секунд после выбора ждём имя из профиля, потом пишем без обращения
 
 
-def message(variant, params):
+def message(variant, params, uid=None):
     """Сообщение для sendRichMessage: текст с подстановками и кнопкой раздела внутри.
-    None — этому человеку не хватает данных для текста."""
+    None — этому человеку не хватает данных для текста. uid — кому пишем (для личной ссылки в кнопке)."""
     text = campaign.fill(variant["text"], params)
     if text is None:
         return None
     params = params or {}
     return {"rich_message": campaign.rich_message(text, variant["grp"], variant["button"], params.get("месяцев"),
-                                                  variant.get("product"), params.get("подарок"), params.get("карта"))}
+                                                  variant.get("product"), params.get("подарок"), params.get("карта"), uid)}
 
 
 def emoji_note(wanted, sent):
@@ -325,7 +325,7 @@ class Sender:
                 if variant is not None:
                     self.db.execute("UPDATE winback SET variant=? WHERE day=? AND user_id=?", (vid, day, uid))
             self.db.commit()
-            msg = message(variant, params) if variant else None
+            msg = message(variant, params, uid) if variant else None
             if msg is None:
                 self._fail(day, uid, "нет подходящего текста", MAX_TRIES)
                 continue
@@ -398,7 +398,7 @@ class Sender:
             return "в пробе нечем заполнить %s" % ", ".join("{%s}" % p for p in missing), None
         try:
             name = self._name(client, int(chat_id))
-            msg = message(variant, dict(example, имя=name) if name else example)
+            msg = message(variant, dict(example, имя=name) if name else example, int(chat_id))
             sent = client.call(SEND, dict(msg, chat_id=int(chat_id)))
         except TelegramError as exc:
             if exc.code == 401:

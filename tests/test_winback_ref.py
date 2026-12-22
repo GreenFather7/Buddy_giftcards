@@ -15,6 +15,7 @@ from dashboard.store import Store  # noqa: E402
 
 NOW = "2026-12-18 10:00:30"
 T = datetime(2026, 12, 18, 10, 0, 30)
+NOT_FRIEND = {"allow": lambda uid, group, params: group != "ref_friend"}   # «Посоветуйте другу» — своя проверка (test_reffriend.py)
 
 
 def ago(days):
@@ -51,7 +52,7 @@ class RefTest(unittest.TestCase):
         self.assertEqual(status, "pending")
 
     def picked(self):
-        return {uid: (reason, params) for uid, reason, _, _, params, _ in winback.pick(self.db, NOW)
+        return {uid: (reason, params) for uid, reason, _, _, params, _ in winback.pick(self.db, NOW, **NOT_FRIEND)
                 if reason in campaign.REF_GROUPS}
 
     def test_who_is_asked_to_invite_friends(self):

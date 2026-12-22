@@ -17,6 +17,7 @@ from dashboard.store import Store  # noqa: E402
 
 NOW = "2026-12-16 17:30:00"          # среда
 T = datetime(2026, 12, 16, 17, 30)
+NOT_FRIEND = {"allow": lambda uid, group, params: group != "ref_friend"}   # «Посоветуйте другу» — своя проверка (test_reffriend.py)
 
 
 def ago(days, hours=0):
@@ -82,7 +83,7 @@ class Base(unittest.TestCase):
         self.next_id += 1
 
     def picked(self, now=NOW, **kw):
-        return {uid: (reason, params) for uid, reason, _, _, params, _ in winback.pick(self.db, now, **kw)}
+        return {uid: (reason, params) for uid, reason, _, _, params, _ in winback.pick(self.db, now, **dict(NOT_FRIEND, **kw))}
 
 
 class PeopleTest(Base):

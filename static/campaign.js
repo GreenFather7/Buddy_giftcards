@@ -143,6 +143,7 @@
   const FOR_STEAM = { appstore: 'для App Store', steam: 'для Steam', playstation: 'для PlayStation', roblox: 'для Roblox',
     other: 'для других карт' };
   const FOR_REF = { loyal: 'для постоянных', opened: 'смотрели рефералку', gifter: 'дарят другим' };
+  const FOR_FRIEND = { inviter: 'уже приводили друзей', came: 'пришли от друга', fresh: 'первая покупка', regular: 'остальные покупатели' };
   const FOR_CART = { stars_regular: 'для обычной цены звёзд', stars: 'для цены подписчика', premium: 'для Premium',
     gift: 'для подарков', bear: 'медведя ещё не дарили' };
   // GPT-бот (gptgroups.py): во что упёрся, упирался ли затихший в лимит, пользовался ли новичок ботом.
@@ -150,13 +151,14 @@
   const FOR_GPT_QUIET = { hit: 'упирались в лимит', plain: 'в лимит не упирались' };
   const FOR_GPT_FIRST = { used: 'пользовались ботом', idle: 'ничего не спросили' };
   const FOR = Object.assign({}, FOR_STARS, FOR_STEAM, { stars_regular: FOR_CART.stars_regular, premium: FOR_CART.premium,
-    bear: FOR_CART.bear }, FOR_REF, FOR_GPT_LIMIT, FOR_GPT_QUIET, FOR_GPT_FIRST);
+    bear: FOR_CART.bear }, FOR_REF, FOR_FRIEND, FOR_GPT_LIMIT, FOR_GPT_QUIET, FOR_GPT_FIRST);
 
   function forOptions(groupKey) {
     if (groupKey === 'rhythm' || groupKey === 'second') return FOR_STARS;
     if (groupKey === 'steam_rhythm' || groupKey === 'steam_second') return FOR_STEAM;
     if (groupKey === 'cart') return FOR_CART;
     if (groupKey === 'ref_invite') return FOR_REF;
+    if (groupKey === 'ref_friend') return FOR_FRIEND;
     if (groupKey === 'gpt_limit') return FOR_GPT_LIMIT;
     if (groupKey === 'gpt_quiet') return FOR_GPT_QUIET;
     if (groupKey === 'gpt_first') return FOR_GPT_FIRST;

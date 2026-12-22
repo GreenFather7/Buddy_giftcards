@@ -89,7 +89,7 @@
   }
 
   const HEAD_EMOJI = { premium: '⭐', premium_gift: '⭐', rhythm: '⭐', second: '⭐', first: '⭐', cart: '⭐',
-    ref_invite: '🎁', ref_active: '🎁' };   // как campaign.HEAD_EMOJI
+    ref_friend: '⭐', ref_invite: '🎁', ref_active: '🎁' };   // как campaign.HEAD_EMOJI
   const PRODUCT_HEAD = { gift: '🎁', topup: '💰' };   // у подарков в Telegram — значок того подарка, что человек дарил
   // Steam-бот — значок раздела товара (campaign.STEAM_HEAD), Gram-бот — значок Gram (campaign.GRAM_HEAD).
   const STEAM_HEAD = { appstore: '🍏', steam: '🎮', playstation: '🎮', roblox: '🎮' };
@@ -157,7 +157,8 @@
       bubble.append(sub);
     }
     const btn = el('span', 'wb-msg-btn', group.button);
-    btn.title = grp.startsWith('gpt_') ? 'Кнопка открывает GPT-бота (он получит /start и покажет своё меню)'
+    btn.title = grp === 'ref_friend' ? 'Кнопка открывает выбор друга: сообщение с личной ссылкой уже готово'
+      : grp.startsWith('gpt_') ? 'Кнопка открывает GPT-бота (он получит /start и покажет своё меню)'
       : 'Кнопка как в меню бота: сразу открывает раздел';
     bubble.append(btn);
     return bubble;
