@@ -649,7 +649,7 @@
     else if (sameDay && today > prev.today) celebrate(money(today * step), 'Выручка за сегодня');
   }
 
-  // ---------- график темпа: сегодня против вчера ----------
+  // ---------- график темпа: сегодня против вчера и того же дня прошлой недели ----------
   function svg(tag, attrs, text) {
     const node = document.createElementNS(SVGNS, tag);
     for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
@@ -659,21 +659,24 @@
 
   /** Накопленная выручка по часам.
    *  @param {HTMLElement} host
-   *  @param {{today: number[], yesterday: number[], hour: number, label: string}} data  hour — сколько часов суток прошло */
+   *  @param {{today: number[], yesterday: number[], week: ?number[], hour: number, label: string}} data
+   *    hour — сколько часов суток прошло; week — тот же день неделю назад (нет истории — null, линии нет) */
   function pace(host, data) {
     const width = 320, height = 104, left = 4, right = 316, top = 8, bottom = 78;
     const hours = (list) => Array.from({ length: PACE_HOURS }, (unused, i) => Number(list && list[i]) || 0);
-    const today = hours(data.today), yesterday = hours(data.yesterday);
+    const today = hours(data.today), yesterday = hours(data.yesterday), week = data.week ? hours(data.week) : null;
     const total = (list) => list.reduce((sum, v) => sum + v, 0);
-    const top24 = Math.max(1, total(yesterday), total(today)) * 1.08;
+    const top24 = Math.max(1, total(yesterday), total(today), week ? total(week) : 0) * 1.08;
     const px = (hour) => left + (right - left) * hour / PACE_HOURS;
     const py = (value) => bottom - (bottom - top) * value / top24;
     const point = (hour, value) => px(hour).toFixed(1) + ',' + py(value).toFixed(1);
 
-    let sum = 0;
-    const before = [point(0, 0)].concat(yesterday.map((v, h) => point(h + 1, sum += v)));
+    const wholeDay = (list) => {
+      let grown = 0;
+      return 'M' + [point(0, 0)].concat(list.map((v, h) => point(h + 1, grown += v))).join('L');
+    };
     const fullHours = Math.min(PACE_HOURS, Math.floor(data.hour));
-    sum = 0;
+    let sum = 0;
     const now = [point(0, 0)];
     for (let h = 0; h < fullHours; h++) now.push(point(h + 1, sum += today[h]));
     const reached = total(today), nowX = px(Math.min(PACE_HOURS, Math.max(data.hour, fullHours)));
@@ -682,7 +685,8 @@
     const root = svg('svg', { viewBox: '0 0 ' + width + ' ' + height, role: 'img', 'aria-label': data.label });
     root.append(
       svg('line', { class: 'pace-base', x1: left, x2: right, y1: bottom, y2: bottom }),
-      svg('path', { class: 'pace-prev', d: 'M' + before.join('L') }),
+      ...(week ? [svg('path', { class: 'pace-week', d: wholeDay(week) })] : []),
+      svg('path', { class: 'pace-prev', d: wholeDay(yesterday) }),
       svg('path', { class: 'pace-area', d: 'M' + now.join('L') + 'L' + nowX.toFixed(1) + ',' + bottom + 'L' + left + ',' + bottom + 'Z' }),
       svg('path', { class: 'pace-now', d: 'M' + now.join('L') }),
       svg('circle', { class: 'pace-halo', cx: nowX.toFixed(1), cy: py(reached).toFixed(1), r: 7 }),

@@ -188,16 +188,16 @@ MOSCOW = dt.timezone(dt.timedelta(hours=3))
 
 
 def pulse(con, rate, now=None):
-    """Pro (Buddy Pay) для главного экрана: звёзды сегодня, вчера и за всё время — и в рублях по курсу звезды.
-    Время оплат вход не отдаёт (только день), поэтому «вчера к этому часу» — вчерашние звёзды в той же доле суток."""
+    """Pro (Buddy Pay) для главного экрана: звёзды сегодня, вчера, неделю назад и за всё время — и в рублях по курсу звезды.
+    Время оплат вход не отдаёт (только день), поэтому «к этому часу» — звёзды того дня в той же доле суток."""
     now = now or dt.datetime.now(dt.timezone.utc)
     local = now.astimezone(MOSCOW)
-    today, yesterday = local.date().isoformat(), (local.date() - dt.timedelta(days=1)).isoformat()
-    day = dict(con.execute("SELECT day, stars FROM pay_days WHERE day IN (?, ?)", (today, yesterday)).fetchall())
+    today, yesterday, week = ((local.date() - dt.timedelta(days=ago)).isoformat() for ago in (0, 1, 7))
+    day = dict(con.execute("SELECT day, stars FROM pay_days WHERE day IN (?, ?, ?)", (today, yesterday, week)).fetchall())
     total = con.execute("SELECT COALESCE(SUM(stars), 0) FROM pay_days").fetchone()[0]
     share = (local.hour * 60 + local.minute) / 1440
-    stars = {"today": day.get(today, 0), "yesterday": day.get(yesterday, 0), "total": total}
-    stars["yesterday_same"] = round(stars["yesterday"] * share)
+    stars = {"today": day.get(today, 0), "yesterday": day.get(yesterday, 0), "week": day.get(week, 0), "total": total}
+    stars.update(yesterday_same=round(stars["yesterday"] * share), week_same=round(stars["week"] * share))
     comets, rows = live_feed(con, rate, now)
     return {"stars": stars, "rub": {k: round(v * rate, 2) for k, v in stars.items()}, "feed": comets, "rows": rows}
 
@@ -223,7 +223,7 @@ def live_feed(con, rate, now):
 def add_to_pulse(projects, pro):
     """Pro — в общую сумму проектов главного экрана, в столбики под ней, в кометы и в ленту (как оплата звёздами)."""
     rub = projects["rub"]
-    for key in ("today", "yesterday_same", "yesterday", "total"):
+    for key in ("today", "yesterday_same", "yesterday", "week_same", "week", "total"):
         rub[key] = round(rub[key] + pro["rub"][key], 2)
     projects["today"]["pro"] = {"XTR": pro["stars"]["today"]}
     projects["feed"] = sorted(projects.get("feed", []) + pro.get("feed", []), key=lambda r: r["paid_at"],

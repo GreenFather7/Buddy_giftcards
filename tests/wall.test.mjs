@@ -100,6 +100,21 @@ test('график темпа: линия «сегодня» идёт от ну�
   assert.equal(root.attrs['aria-label'], 'Темп');
 });
 
+test('график темпа: линия прошлой недели — до конца суток и в том же масштабе; истории нет — линии нет', () => {
+  const { wall } = loadWall();
+  const hours = (value) => Array.from({ length: 24 }, () => value);
+  let root = null;
+  const host = { replaceChildren(node) { root = node; } };
+  const path = (cls) => root.kids.find((kid) => kid.attrs.class === cls);
+  const last = (cls) => path(cls).attrs.d.slice(1).split('L').at(-1).split(',').map(Number);
+  wall.pace(host, { today: hours(0), yesterday: hours(100), week: hours(200), hour: 1, label: 'Темп' });
+  assert.equal(last('pace-week')[0], 316);
+  assert.ok(last('pace-week')[1] >= 8);                       // самая высокая линия влезает в график
+  assert.ok(last('pace-week')[1] < last('pace-prev')[1]);     // неделю назад набрали больше, чем вчера
+  wall.pace(host, { today: hours(0), yesterday: hours(100), week: null, hour: 1, label: 'Темп' });
+  assert.equal(path('pace-week'), undefined);
+});
+
 test('шаг круглых сумм держится весь день, даже если вчерашний итог уточнился', () => {
   const { wall, shown } = loadWall();
   wall.watch({ day: '2026-06-02', yesterday: 787386, today: 590000, total: 5400000 });   // шаг 100 000 ₽

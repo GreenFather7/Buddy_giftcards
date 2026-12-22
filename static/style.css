@@ -37,6 +37,7 @@
   --r-row: 10px;
   --proj-ai: #3ddc97;                       /* кометы smartAIbot на глобусе (KINDS в wall.js) */
   --proj-vpn: #5cc8ff;                      /* кометы VPN */
+  --week: #ffbd6e;                          /* тот же день прошлой недели на графике темпа */
   --proj-pro: #c79bff;                      /* Pro (Buddy Pay) — столбик под суммой */
   --heat-time: 60s;                        /* сколько остывает свежая строка ленты (как HEAT_SECONDS в app.js) */
 }
@@ -161,6 +162,8 @@ button { cursor: pointer; }
 .odo-cur { margin-left: .16em; font-weight: 700; font-size: .56em; opacity: .92; }
 .wall-sub { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-height: 24px; color: var(--text-2); font-size: 14.5px; }
 .wall-sub .delta { font-size: 17px; }
+/* «вчера» и «в прошлый вторник» — каждое сравнение своей строкой */
+.wall-sub .vs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; width: 100%; }
 /* «звездопад за день»: все оплаты дня пролетают к глобусу в ускоренном времени */
 .replay-btn {
   display: inline-flex; align-items: center; gap: 9px; margin-top: 10px; padding: 7px 15px 7px 12px;
@@ -198,10 +201,16 @@ button { cursor: pointer; }
 .pace-head h3 { font-size: 14px; font-weight: 700; }
 .pace-head span { color: var(--text-2); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pace-chart { margin-top: 4px; }
+.pace-legend { display: flex; flex-wrap: wrap; gap: 2px 16px; margin-top: 4px; color: var(--text-2); font-size: 12px; line-height: 1.4; }
+.pace-legend span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.pace-legend b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.pace-legend i { flex: none; width: 16px; height: 0; border-top: 2px dotted var(--text-2); }
+.pace-legend .key-week i { border-top: 2px solid var(--week); }
 .pace-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
 .pace-chart text { fill: var(--text-2); font-size: 10px; font-variant-numeric: tabular-nums; }
 .pace-base { stroke: var(--axis); stroke-width: 1; }
 .pace-prev { fill: none; stroke: var(--text-2); stroke-width: 1.7; stroke-dasharray: .1 4.4; stroke-linecap: round; }
+.pace-week { fill: none; stroke: var(--week); stroke-width: 1.4; stroke-linejoin: round; }
 .pace-area { fill: rgba(247, 169, 40, .16); }
 .pace-now { fill: none; stroke: #fff; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .pace-dot { fill: #fff; }
@@ -642,6 +651,7 @@ button { cursor: pointer; }
   border: 0; background: none; padding: 7px 13px; border-radius: 9px; color: var(--text-2); font-weight: 600; white-space: nowrap;
   transition: color .2s, background .2s, box-shadow .3s;
 }
+.controls .seg[hidden] { display: none; }
 .seg.small button { padding: 5px 10px; font-size: 13px; }
 .seg button:hover { color: var(--text); background: var(--surface-2); }
 .seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 700; box-shadow: 0 0 18px rgba(247, 169, 40, .35); }
@@ -967,6 +977,7 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   #bys { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #bys button:last-child:nth-child(odd) { grid-column: 1 / -1; }      /* нечётная кнопка не оставляет дыру */
   .seg button, .seg.small button { min-height: 40px; padding: 8px 6px; }
+  #against { order: 1; }                                      /* на телефоне — последним, рядом с полоской изменений */
 
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .tiles .tile:last-child:nth-child(odd) { grid-column: 1 / -1; }      /* седьмая плитка — во всю ширину, без дыры */
@@ -1179,7 +1190,8 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
   .wall { display: flex; flex-direction: column; min-height: 0; }
   .wall-space { bottom: auto; height: 100vh; }               /* холст звёзд — только первый экран, не вся длинная лента */
   .wall-head { position: relative; top: 0; order: 1; text-align: center; padding-top: 4vh; }
-  .wall-sub { justify-content: center; margin: 0 auto; }
+  .wall-sub, .wall-sub .vs { justify-content: center; }
+  .wall-sub { margin: 0 auto; }
   .hero-num { justify-content: center; }
   .wall .globe-slot { position: relative; left: auto; right: auto; top: auto; bottom: auto; order: 2; height: min(40vh, 92vw); margin: 2vh 0 0; }
   .wall-proj { justify-content: center; gap: 0 4px; margin: 10px 0 0; }
@@ -1196,6 +1208,9 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 }
 @media (max-width: 640px) {
   .hero-num { font-size: 60px; }
+  .wall-proj { flex-wrap: wrap; gap: 0; }                    /* четыре проекта с шестизначной суммой не шире экрана */
+  .wall-proj .wp { padding: 8px 6px; }
+  .wall-proj .wp-sum { font-size: 19px; }
   .wall::before { left: -12px; right: -12px; }               /* не шире экрана: у страницы здесь поля по 12 точек */
   .wall .feed { margin-left: 2px; margin-right: 2px; }
   .wall .feed-item { grid-template-columns: 50px minmax(0, 1fr) auto; column-gap: 14px; height: 76px; }

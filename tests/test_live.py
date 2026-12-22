@@ -102,6 +102,8 @@ class StoreTest(unittest.TestCase):
         self.live.save_payments("vpn", [pay("1", "2026-12-16T08:58:00Z", "2026-12-16", amount="100", currency="VPN_UNITS")])
         self.live.save_payments("ai", [pay("7", "2026-12-15T08:00:00Z", "2026-12-15", amount="40"),     # вчера к этому часу
                                        pay("8", "2026-12-15T15:00:00Z", "2026-12-15", amount="60")])    # вчера позже
+        self.live.save_payments("vpn", [pay("5", "2026-12-09T09:00:00Z", "2026-12-09", amount="10", currency="VPN_UNITS"),   # неделю назад
+                                        pay("6", "2026-12-09T20:00:00Z", "2026-12-09", amount="15", currency="VPN_UNITS")])  # и позже
         got = live.pulse(self.con, 2.0, now)
         self.assertEqual([(r["product"], r["id"]) for r in got["feed"]], [("vpn", "1"), ("ai", "1")])
         self.assertEqual(set(got["feed"][0]), {"product", "id", "paid_at", "amount", "currency"})
@@ -109,12 +111,15 @@ class StoreTest(unittest.TestCase):
         # к общей сумме: рубли как есть, звёзды по курсу 2 ₽
         self.assertEqual(got["rub"]["today"], 299 + 90 * 2 + 100 * 2)
         self.assertEqual((got["rub"]["yesterday_same"], got["rub"]["yesterday"]), (40, 100))
-        self.assertEqual(got["rub"]["total"], 679 + 100)
+        self.assertEqual((got["rub"]["week_same"], got["rub"]["week"]), (20, 50))
+        self.assertEqual((got["rub"]["pace"]["week"][12], sum(got["rub"]["pace"]["week"])), (20, 50))
+        self.assertEqual(got["rub"]["total"], 679 + 100 + 50)
         self.assertEqual(got["rub"]["pace"]["today"][11], 299 + 90 * 2 + 100 * 2)     # 11:xx по Москве
         self.assertEqual(sum(got["rub"]["pace"]["yesterday"]), 100)
         # общий список: сегодняшние и последние оплаты, время по Москве, сумма в рублях, без возвратов
         rows = got["rows"]
-        self.assertEqual([(r["product"], r["id"]) for r in rows], [("vpn", "1"), ("ai", "1"), ("ai", "3"), ("ai", "8"), ("ai", "7")])
+        self.assertEqual([(r["product"], r["id"]) for r in rows], [("vpn", "1"), ("ai", "1"), ("ai", "3"), ("ai", "8"), ("ai", "7"),
+                                                                       ("vpn", "6"), ("vpn", "5")])
         self.assertEqual((rows[0]["ts"], rows[0]["rub"], rows[0]["first_name"]), ("2026-12-16 11:58:00", 200, "Имя"))
         self.assertEqual(rows[2]["rub"], 180)
         # звездопад: секунда от полуночи по Москве и сумма в рублях; возвраты и будущее — мимо
@@ -157,6 +162,19 @@ class PeriodTest(unittest.TestCase):
         self.assertEqual(rep["count"], 3)                       # в списке и возврат — с пометкой
         self.assertEqual(rep["rows"][0]["refunded"], 1)
         self.assertEqual(rep["activity"][0]["registrations"], 104)
+
+    def test_one_day_is_also_compared_with_the_same_weekday(self):
+        self.live.save_payments("ai", [
+            pay("7", "2026-12-09T08:00:00Z", "2026-12-09", amount="25", tg="6"),               # прошлая среда к этому часу
+            pay("8", "2026-12-09T18:00:00Z", "2026-12-09", amount="35", tg="7"),               # прошлая среда, позже
+            pay("9", "2026-12-08T18:00:00Z", "2026-12-08", amount="45", tg="7"),               # прошлый вторник
+        ])
+        today = live.period_report(self.con, "ai", "today", 1.0, now=self.NOW)["week"]
+        self.assertEqual((today["day"], today["rub"]), ("2026-12-09", 25))
+        yesterday = live.period_report(self.con, "ai", "yesterday", 1.0, now=self.NOW)["week"]
+        self.assertEqual((yesterday["day"], yesterday["rub"]), ("2026-12-08", 45))              # вчера — день целиком
+        self.assertIsNone(live.period_report(self.con, "ai", "7d", 1.0, now=self.NOW)["week"])
+        self.assertIsNone(live.period_report(self.con, "vpn", "today", 1.0, now=self.NOW)["week"])   # истории нет
 
     def test_week_by_days_and_no_comparison_without_history(self):
         rep = live.period_report(self.con, "ai", "7d", 1.0, now=self.NOW)

@@ -12,7 +12,7 @@ const plain = (text) => text.replace(/\s/g, ' ');
 
 function load(file = 'projects.js', name = 'BuddyProjects') {
   const context = vm.createContext({ window: {}, document: {}, Intl, Date, Number, Math, JSON, String, Array, Object });
-  vm.runInContext(readFileSync(join(STATIC, file), 'utf8'), context, { filename: file });
+  for (const f of ['weekday.js', file]) vm.runInContext(readFileSync(join(STATIC, f), 'utf8'), context, { filename: f });
   return context.window[name];
 }
 const loadPage = () => load('project.js', 'BuddyProject');
@@ -148,6 +148,19 @@ test('страница проекта: сравнение с прошлым пе
   assert.equal(P.versus(rep('yesterday', 100, 100)).text, '≈ как позавчера');
   assert.equal(P.versus(rep('30d', 10, 0)).text, 'в прошлые 30 дней оплат не было');
   assert.equal(P.versus(rep('90d', 10, null)), null);                 // история не дотягивается — не сравниваем
+});
+
+test('страница проекта: день — ещё и с тем же днём прошлой недели', () => {
+  const P = loadPage();
+  const rep = (period, now, day, before) => ({ period, total: { rub: now }, week: before == null ? null : { day, rub: before } });
+  const say = (r) => { const v = P.weekly(r); return v && [v.dir, plain(v.text)].join(' '); };
+  assert.equal(say(rep('today', 150, '2026-12-15', 100)), 'up ▲ +50% к прошлому вторнику в это время');
+  assert.equal(say(rep('today', 50, '2026-12-13', 100)), 'down ▼ −50% к прошлому воскресенью в это время');
+  assert.equal(say(rep('yesterday', 80, '2026-12-14', 100)), 'down ▼ −20% к понедельнику 14 дек.');
+  assert.equal(say(rep('today', 100, '2026-12-15', 100)), 'flat ≈ как в прошлый вторник в это время');
+  assert.equal(say(rep('today', 100, '2026-12-15', 0)), 'up в прошлый вторник в это время оплат не было');
+  assert.equal(say(rep('today', 0, '2026-12-15', 0)), null);
+  assert.equal(say(rep('7d', 100, null, null)), null);
 });
 
 test('страница проекта: из чего сумма, подписи столбиков и активность', () => {

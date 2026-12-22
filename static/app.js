@@ -100,6 +100,8 @@
   const PRESETS = [['today', 'Сегодня'], ['yesterday', 'Вчера'], ['7d', '7 дней'], ['30d', '30 дней'], ['year', 'Год'], ['all', 'Всё время']];
   const GRAINS = [['hour', 'Часы', 'часам', 'предыдущему часу'], ['day', 'Дни', 'дням', 'предыдущему дню'],
     ['week', 'Недели', 'неделям', 'предыдущей неделе'], ['month', 'Месяцы', 'месяцам', 'предыдущему месяцу']];
+  const AGAINST = [['day', 'К прошлому дню'], ['week', 'К дню недели']];   // с чем сравнивать дни на графике
+  const AGAINST_KEY = 'chartAgainst';
   const BYS = [['product', 'Товары'], ['bot', 'Боты'], ['channel', 'Где покупают'], ['method', 'Чем платят'], ['label', 'Откуда пришли']];
   const CONV_BYS = ['product', 'bot', 'channel'];             // по этим разрезам известны попытки покупки
   const MAIN_BOT = 'stars';
@@ -120,7 +122,7 @@
   const S = {
     meta: { labels: {}, gifts: {} }, now: null, first: null, version: null, live: null,
     trail: [{ preset: '30d' }], filter: null,
-    metric: 'rub', grain: 'auto', view: 'chart', by: 'product', bsort: 'rub',
+    metric: 'rub', grain: 'auto', view: 'chart', against: 'day', by: 'product', bsort: 'rub',
     tab: 'buyers', sort: 'rub', dir: 'desc', q: '', rows: [], total: 0,
     ov: null, bd: null, seq: 0, feedIds: null, away: true, hold: false, catching: false, mark: null, caught: new Set(), touch: null, sessionOk: false, metaOk: false, pending: null, aiAt: 0, wbAt: 0, projAt: 0, aiOn: false, projOn: false,
     projSeen: null,                                          // оплаты проектов, уже прилетевшие кометой (null — ещё не загружали)
@@ -272,8 +274,9 @@
       'H' + (x + w - r) + 'Q' + (x + w) + ',' + yEnd + ' ' + (x + w) + ',' + (yEnd + dir * r) + 'V' + yBase + 'Z';
   }
 
-  /* items: [{value|null, partial, axis}], o: {height, axis(v), cap(v), whole, strip, stripTitle,
-     stripFmt(v), tip(i) -> [nodes], pick(i), label, minLabel} */
+  /* items: [{value|null, partial, axis}], o: {height, axis(v), cap(v), whole, strip, stripTitle, against,
+     stripFmt(v), tip(i) -> [nodes], pick(i), label, minLabel}
+     against — с чем сравнить каждый столбик (числа или null); нет — с предыдущим столбиком */
   function drawBars(host, items, o) {
     const n = items.length;
     const W = Math.max(300, Math.floor(host.clientWidth || 600));
@@ -299,11 +302,12 @@
       root.append(label);
     }
 
-    // изменение к предыдущему столбику
+    // изменение к предыдущему столбику или к тому, что дали в against
     let deltas = null, half = 0, mid = 0, dMax = 0;
     if (o.strip) {
-      deltas = items.map((it, i) => (i === 0 || it.value == null || items[i - 1].value == null
-        || it.partial || items[i - 1].partial ? null : it.value - items[i - 1].value));
+      deltas = o.against ? items.map((it, i) => (it.value == null || o.against[i] == null ? null : it.value - o.against[i]))
+        : items.map((it, i) => (i === 0 || it.value == null || items[i - 1].value == null
+          || it.partial || items[i - 1].partial ? null : it.value - items[i - 1].value));
       dMax = Math.max(0, ...deltas.map((d) => Math.abs(d || 0)));
       const top = base + m.b + stripGap;
       half = stripH / 2 - 2;
@@ -406,6 +410,7 @@
   }
 
   // ---------- живой экран: счётчик дня, плитки, темп, лента ----------
+  const Weekday = window.BuddyWeekday;                       // «в прошлый вторник» — в weekday.js
   const Wall = window.BuddyWall;                             // глобус, кометы, монеты — в wall.js
   const Replay = window.BuddyReplay;                         // «звездопад за день» — в replay.js
   const Logos = window.BuddyLogos;                           // логотипы товаров — в logos.js
@@ -437,32 +442,47 @@
   function sums(live) {
     const pr = live.projects && live.projects.rub;
     const add = (mine, theirs) => (mine || []).map((v, i) => v + (Number(theirs && theirs[i]) || 0));
+    // Тот же день прошлой недели; истории меньше недели — week: null.
+    const week = live.week && live.week_same_time && {
+      day: iso(plusDays(day0(ts(live.now)), -7)), before: live.week_same_time.rub + ((pr && pr.week_same) || 0),
+      rub: live.week.rub + ((pr && pr.week) || 0), pace: live.pace && add(live.pace.week, pr && pr.pace && pr.pace.week),
+    };
     if (!pr) {
       return { today: live.today.rub, before: live.yesterday_same_time.rub, yesterday: live.yesterday.rub,
-        total: live.total.rub, pace: live.pace };
+        total: live.total.rub, pace: live.pace, week: week || null };
     }
     return {
       today: live.today.rub + pr.today, before: live.yesterday_same_time.rub + pr.yesterday_same,
-      yesterday: live.yesterday.rub + pr.yesterday, total: live.total.rub + pr.total,
+      yesterday: live.yesterday.rub + pr.yesterday, total: live.total.rub + pr.total, week: week || null,
       pace: live.pace && pr.pace && { today: add(live.pace.today, pr.pace.today), yesterday: add(live.pace.yesterday, pr.pace.yesterday) },
     };
   }
+
+  /** Строка под счётчиком: «▲ +12% вчера в это время 21 400 ₽» или «▼ −8% в прошлый вторник в это время 25 900 ₽». */
+  const againstLine = (now, before, when) => h('span', { class: 'vs' }, deltaNode(delta(now, before)),
+    h('span', { text: before ? when + ' в это время ' + rub(before) : when + ' к этому часу оплат не было' }));
+
+  /** Чья линия на графике темпа и сколько набрали за весь тот день. */
+  const paceKey = (cls, name, sum) => h('span', { class: cls }, h('i'), name + ' ', h('b', { text: shortRub(sum) }));
 
   function renderHero(live) {
     const all = sums(live), total = live.total;
     const now = ts(live.now);
     if (!Replay.running && !S.hold) {                         // пока летят оплаты дня или пропущенные, большим счётчиком управляет Replay
       Wall.odometer($('heroNum'), all.today);
-      $('today').replaceChildren(...[deltaNode(delta(all.today, all.before)),
-        h('span', { text: all.before ? 'вчера в это время ' + rub(all.before) : 'вчера к этому часу оплат не было' })].filter(Boolean));
+      $('today').replaceChildren(...[againstLine(all.today, all.before, 'вчера'),
+        all.week && againstLine(all.today, all.week.before, Weekday.at(all.week.day))].filter(Boolean));
     }
 
     // Во время обновления страница может минуту говорить со старым сервером: плиток дня и темпа у него ещё нет.
     if (live.day) renderDay(live.day);
-    $('paceNote').textContent = 'вчера за день ' + shortRub(all.yesterday);
+    $('paceNote').textContent = 'итог дня';
+    $('paceLegend').replaceChildren(...[paceKey('key-prev', 'вчера', all.yesterday),
+      all.week && paceKey('key-week', Weekday.name(all.week.day), all.week.rub)].filter(Boolean));
     if (all.pace) Wall.pace($('pace'), {
-      today: all.pace.today, yesterday: all.pace.yesterday, hour: (now - day0(now)) / 36e5,
-      label: 'Выручка с начала дня: сегодня ' + rub(all.today) + ', вчера к этому часу ' + rub(all.before),
+      today: all.pace.today, yesterday: all.pace.yesterday, week: all.week && all.week.pace, hour: (now - day0(now)) / 36e5,
+      label: 'Выручка с начала дня: сегодня ' + rub(all.today) + ', вчера к этому часу ' + rub(all.before)
+        + (all.week ? ', ' + Weekday.at(all.week.day) + ' к этому часу ' + rub(all.week.before) : ''),
     });
     $('total').replaceChildren('За всё время ', h('b', { text: shortRub(all.total) }),
       ' · ' + int(total.orders) + ' ' + plural(total.orders, 'оплата', 'оплаты', 'оплат'));
@@ -906,6 +926,15 @@
     seg($('grains'), GRAINS, grain, (key) => { S.grain = key; reload(); }, (key) => (
       (key === 'hour' && hours > 15 * 24) || (key === 'day' && hours > 430 * 24)
       || (key === 'week' && hours < 14 * 24) || (key === 'month' && hours < 60 * 24)));
+    // По дням можно сравнить и с тем же днём прошлой недели: в выходные обычно покупают больше.
+    const byWeek = grain === 'day' && Array.isArray(ov.week);
+    $('against').hidden = !byWeek || S.view !== 'chart';
+    seg($('against'), AGAINST, S.against, (key) => {
+      S.against = key;
+      S.chartKey = null;                                      // полоска изменений — заново, с анимацией
+      try { localStorage.setItem(AGAINST_KEY, key); } catch (err) { /* без памяти — выбор до закрытия страницы */ }
+      renderChart();
+    });
     seg($('views'), [['chart', 'График'], ['table', 'Таблица']], S.view, (key) => { S.view = key; renderChart(); });
 
     const rows = ov.series;
@@ -932,6 +961,8 @@
       chart.replaceChildren(h('p', { class: 'empty', text: 'За этот период данных нет.' }));
       return;
     }
+    const weekVals = byWeek ? rows.map((b, i) => (ov.week[i] ? metricValue(ov.week[i], S.metric) : null)) : null;
+    const toWeek = !!weekVals && S.against === 'week';
     const chartKey = [p.from, p.to, grain, S.metric, S.filter && S.filter.dim + S.filter.val].join('|');
     const animate = chartKey !== S.chartKey;
     S.chartKey = chartKey;
@@ -940,23 +971,26 @@
       label: $('chartTitle').textContent,
       axis: meta.axis, whole: meta.whole || meta.percent,
       cap: (v) => (meta.percent ? meta.full(v) : short(v) + (S.metric === 'rub' || S.metric === 'profit' ? ' ₽' : '')),
-      strip: rows.length > 1,
-      stripTitle: 'Изменение к ' + g[3] + (chart.clientWidth > 560 ? ': зелёное — рост, красное — падение' : ''),
+      strip: rows.length > 1 || toWeek,
+      against: toWeek ? weekVals : null,
+      stripTitle: 'Изменение к ' + (toWeek ? 'тому же дню прошлой недели' : g[3]) + (chart.clientWidth > 560 ? ': зелёное — рост, красное — падение' : ''),
       stripFmt: (v) => (meta.percent ? NF1.format(v) + ' п. п.' : short(v)),
       minLabel: grain === 'hour' ? 46 : 56,
       pick: canPick ? (i) => drill(rows[i], grain) : null,
       aria: (i) => bucketTitle(rows[i], grain) + ': ' + (items[i].value == null ? 'нет данных' : meta.full(items[i].value)),
-      tip: (i, d) => {
+      tip: (i) => {
         const b = rows[i], v = items[i].value;
+        const versus = (base, to) => h('div', {}, deltaNode(meta.percent ? delta(v / 100, base / 100, 'pp') : delta(v, base)),
+          h('span', { class: 'muted', text: ' ' + to
+            + (meta.percent ? '' : ' (' + (v >= base ? '+' : '−') + meta.full(Math.abs(v - base)) + ')') }));
         const out = [
           h('div', { class: 'tt-title', text: bucketTitle(b, grain) + (b.partial ? ' · ещё идёт' : '') }),
           h('div', { class: 'tt-value', text: v == null ? 'нет данных' : meta.full(v) }),
         ];
-        if (d != null) {
-          const prev = items[i - 1].value;
-          const dd = meta.percent ? delta(v / 100, prev / 100, 'pp') : delta(v, prev);
-          out.push(h('div', {}, deltaNode(dd), h('span', { class: 'muted', text: ' к ' + g[3]
-            + (meta.percent ? '' : ' (' + (d > 0 ? '+' : '−') + meta.full(Math.abs(d)) + ')') })));
+        const prev = i > 0 && !b.partial && !items[i - 1].partial ? items[i - 1].value : null;
+        if (v != null && prev != null && v !== prev) out.push(versus(prev, 'к ' + g[3]));
+        if (v != null && weekVals && weekVals[i] != null && (v || weekVals[i])) {
+          out.push(versus(weekVals[i], Weekday.toDate(ov.week[i].day) + (b.partial ? ' в это время' : '')));
         }
         out.push(h('hr'));
         if (S.metric !== 'rub') out.push(ttRow('Выручка', rub(b.rub)));
@@ -1630,6 +1664,7 @@
   // ---------- установка на экран телефона ----------
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   const remembered = (key) => { try { return localStorage.getItem(key); } catch (err) { return null; } };
+  if (remembered(AGAINST_KEY) === 'week') S.against = 'week';
   let installEvent = null;
   function showInstall(text, withButton) {
     if (standalone || remembered('installHidden')) return;

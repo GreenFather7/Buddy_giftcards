@@ -654,7 +654,8 @@ def period_report(con, product, period, rate, offset=0, limit=50, now=None):
     """Страница проекта: итог периода и прошлый такой же период, столбики, активность по дням и оплаты.
 
     Сегодня сравниваем со вчера к этому же времени; остальное — с таким же периодом прямо перед ним
-    (если история до него не дотягивается — сравнения нет, а не «рост из нуля»).
+    (если история до него не дотягивается — сравнения нет, а не «рост из нуля»). Один день (сегодня, вчера)
+    сравниваем ещё и с тем же днём прошлой недели — week.
     """
     if product not in PRODUCTS or period not in PERIODS:
         raise ValueError("нет такого проекта или периода")
@@ -672,6 +673,10 @@ def period_report(con, product, period, rate, offset=0, limit=50, now=None):
                       (now - dt.timedelta(days=1)).astimezone(dt.timezone.utc).strftime(FMT))
     else:
         prev = _range(con, product, iso(prev_first), iso(prev_last), rate) if since and since <= iso(prev_first) else None
+    week, week_day = None, iso(first - dt.timedelta(days=7))
+    if days == 1 and since and since <= week_day:
+        until = (now - dt.timedelta(days=7)).astimezone(dt.timezone.utc).strftime(FMT) if period == "today" else None
+        week = dict(_range(con, product, week_day, week_day, rate, until), day=week_day)
     grain = "hour" if days == 1 else "day" if days <= 31 else "week"
     where = "product=? AND day BETWEEN ? AND ?"
     args = (product, iso(first), iso(last))
@@ -682,7 +687,7 @@ def period_report(con, product, period, rate, offset=0, limit=50, now=None):
     activity = [dict(json.loads(data), day=day) for day, data in con.execute(
         "SELECT day, data FROM live_daily WHERE product=? AND day BETWEEN ? AND ? ORDER BY day", args)]
     return {"product": product, "name": PRODUCTS[product], "period": period, "first": iso(first), "last": iso(last),
-            "grain": grain, "rate": rate, "total": dict(total, refunds=refunds or 0), "prev": prev,
+            "grain": grain, "rate": rate, "total": dict(total, refunds=refunds or 0), "prev": prev, "week": week,
             "series": _series(con, product, iso(first), iso(last), grain, rate), "activity": activity,
             "rows": rows, "count": count, "offset": offset, "since": since}
 
@@ -720,7 +725,8 @@ def day_orders(con, day, rate, until=None):
 
 def pulse(con, rate=STAR_RATE_FALLBACK, now=None):
     """Для главного экрана: оплаты проектов за последние минуты (кометы), суммы за сегодня по валютам
-    и всё, что нужно, чтобы прибавить проекты к общей сумме: сегодня, вчера к этому времени, вчера, всё время, по часам.
+    и всё, что нужно, чтобы прибавить проекты к общей сумме: сегодня, вчера и тот же день прошлой недели
+    (к этому времени и целиком), всё время, по часам.
 
     Без имён и ников: глобусу нужны только проект, номер, сумма и валюта. Возвраты не показываем.
     """
@@ -728,11 +734,16 @@ def pulse(con, rate=STAR_RATE_FALLBACK, now=None):
     today = now.astimezone(MOSCOW).date().isoformat()
     yesterday = (now.astimezone(MOSCOW).date() - dt.timedelta(days=1)).isoformat()
     same_time = (now - dt.timedelta(days=1)).astimezone(dt.timezone.utc).strftime(FMT)
+    week = (now.astimezone(MOSCOW).date() - dt.timedelta(days=7)).isoformat()
+    week_time = (now - dt.timedelta(days=7)).astimezone(dt.timezone.utc).strftime(FMT)
     rub = {"today": _all_rub(con, rate, " AND day=?", (today,)),
            "yesterday_same": _all_rub(con, rate, " AND day=? AND paid_at<=?", (yesterday, same_time)),
            "yesterday": _all_rub(con, rate, " AND day=?", (yesterday,)),
+           "week_same": _all_rub(con, rate, " AND day=? AND paid_at<=?", (week, week_time)),
+           "week": _all_rub(con, rate, " AND day=?", (week,)),
            "total": _all_rub(con, rate),
-           "pace": {"today": _hourly(con, today, rate), "yesterday": _hourly(con, yesterday, rate)}}
+           "pace": {"today": _hourly(con, today, rate), "yesterday": _hourly(con, yesterday, rate),
+                    "week": _hourly(con, week, rate)}}
     since = (now - dt.timedelta(minutes=PULSE_MINUTES)).astimezone(dt.timezone.utc).strftime(FMT)
     feed = []
     for product in PRODUCTS:

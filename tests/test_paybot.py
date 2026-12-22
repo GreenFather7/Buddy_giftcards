@@ -100,14 +100,19 @@ class ProPulseTest(unittest.TestCase):
 
     def test_today_yesterday_and_all_time_in_rub(self):
         self.bot.refresh()                                          # 16-го 600 звёзд, 15-го 900
+        paybot.save_days(self.bot.db, {"2026-12-09": {"payments": 1, "stars": 200}})             # и неделю назад 200
+        self.bot.db.commit()
         noon = dt.datetime(2026, 12, 16, 9, 0, tzinfo=dt.timezone.utc)   # 12:00 по Москве
         pro = paybot.pulse(self.con, 1.3, noon)
-        self.assertEqual(pro["stars"], {"today": 600, "yesterday": 900, "total": 1500, "yesterday_same": 450})
+        self.assertEqual(pro["stars"], {"today": 600, "yesterday": 900, "week": 200, "total": 1700,
+                                        "yesterday_same": 450, "week_same": 100})
         self.assertEqual(pro["rub"]["today"], 780)
-        projects = {"rub": {"today": 100, "yesterday_same": 50, "yesterday": 200, "total": 1000}, "today": {}}
+        projects = {"rub": {"today": 100, "yesterday_same": 50, "yesterday": 200, "week_same": 10, "week": 20, "total": 1000},
+                    "today": {}}
         paybot.add_to_pulse(projects, pro)
         self.assertEqual(projects["rub"]["today"], 880)
-        self.assertEqual(projects["rub"]["total"], 1000 + 1950)
+        self.assertEqual((projects["rub"]["week_same"], projects["rub"]["week"]), (140, 280))
+        self.assertEqual(projects["rub"]["total"], 1000 + 2210)
         self.assertEqual(projects["today"]["pro"], {"XTR": 600})
 
     def test_days_stay_after_they_leave_the_window(self):
@@ -232,7 +237,8 @@ class ProLiveTest(unittest.TestCase):
         self.bot.poll(self.NOW)
         self.client.rows.append(star(12, "2026-12-17", 100))
         self.bot.poll(self.NOW)
-        projects = {"rub": {"today": 0, "yesterday_same": 0, "yesterday": 0, "total": 0}, "today": {},
+        projects = {"rub": {"today": 0, "yesterday_same": 0, "yesterday": 0, "week_same": 0, "week": 0, "total": 0},
+                    "today": {},
                     "feed": [{"product": "ai", "id": "x", "paid_at": "2026-12-17 12:59:00", "amount": 10, "currency": "RUB"}],
                     "rows": [{"product": "ai", "id": "x", "ts": "2026-12-17 15:59:00"}]}
         paybot.add_to_pulse(projects, paybot.pulse(self.con, 1.3, self.NOW))

@@ -281,8 +281,27 @@ def series(con, a, b, grain, now, dim=None, val=None):
     return grain, out
 
 
+WEEK = dt.timedelta(days=7)
+DAY_SUMS = ("rub", "profit", "orders", "buyers")            # считаются по времени оплаты — годятся и за неполный день
+DAY_FIGURES = DAY_SUMS + ("new_users", "conv", "left")
+
+
+def _week_before(con, da, end, now, first, dim, val):
+    """Те же дни неделей раньше — для сравнения вторника со вторником: по строке на каждый день графика.
+
+    Сегодняшний день ещё идёт, поэтому и прошлый берём только до этого же часа; то, что известно лишь за целые
+    сутки (кто смотрел цену, новые люди), за него не сравниваем. День раньше первой оплаты — None.
+    """
+    _, rows = series(con, fmt_ts(da - WEEK), fmt_ts(end - WEEK), "day", now, dim, val)
+    cut = end.time() != dt.time()
+    return [None if not first or row["k"] < first[:10] else
+            dict({key: row[key] if key in DAY_SUMS or not (cut and i == len(rows) - 1) else None for key in DAY_FIGURES},
+                 day=row["k"])
+            for i, row in enumerate(rows)]
+
+
 def overview(con, a, b, grain, now, dim=None, val=None):
-    """Цифры периода, те же цифры за предыдущий такой же период и ряд для графика."""
+    """Цифры периода, те же цифры за предыдущий такой же период, ряд для графика и (по дням) те же дни неделей раньше."""
     da, db_, dnow = parse_ts(a), parse_ts(b), parse_ts(now)
     end = min(db_, dnow) if da < dnow else db_
     cur = kpi(con, a, fmt_ts(end), dim, val)
@@ -296,7 +315,8 @@ def overview(con, a, b, grain, now, dim=None, val=None):
         prev = kpi(con, fmt_ts(pa), fmt_ts(pb), dim, val)
         prev["from"], prev["to"] = fmt_ts(pa), fmt_ts(pb)
     grain, rows = series(con, a, b, grain, now, dim, val)
-    return {"from": a, "to": b, "now": now, "grain": grain, "kpi": cur, "prev": prev, "series": rows}
+    week = _week_before(con, da, end, now, first, dim, val) if grain == "day" and da < end else None
+    return {"from": a, "to": b, "now": now, "grain": grain, "kpi": cur, "prev": prev, "series": rows, "week": week}
 
 
 # ---- разрезы ----------------------------------------------------------------
@@ -581,7 +601,7 @@ def star_rub(con, now):
 
 
 def live(con, now):
-    """Живой экран: счётчики, сегодня против вчера к этому же часу, темп по часам и лента оплат."""
+    """Живой экран: счётчики, сегодня против вчера и того же дня прошлой недели к этому же часу, темп по часам и лента."""
     n, rub, profit, stars = con.execute(
         "SELECT COUNT(*), COALESCE(SUM(rub),0), COALESCE(SUM(profit),0), "
         "COALESCE(SUM(CASE WHEN product='stars' THEN qty END),0) FROM orders WHERE state=1").fetchone()
@@ -600,6 +620,7 @@ def live(con, now):
         return {"orders": c, "rub": round(r), "profit": round(p), "buyers": bu}
 
     one = dt.timedelta(days=1)
+    has_week = bool(first_order) and first_order[:10] <= fmt_ts(day0 - WEEK)[:10]     # истории меньше недели — не сравниваем
     feed = _with_first(con, [_order(r) for r in con.execute(
         "SELECT %s FROM orders WHERE state=1 ORDER BY seen DESC, id DESC LIMIT 30" % ORDER_COLS)])
     starts = [s for s in (first_order, first_user) if s]
@@ -611,8 +632,11 @@ def live(con, now):
         "today": slice_(day0, dnow + dt.timedelta(seconds=1)),
         "yesterday_same_time": slice_(day0 - one, dnow - one),
         "yesterday": slice_(day0 - one, day0),
+        "week_same_time": slice_(day0 - WEEK, dnow - WEEK) if has_week else None,
+        "week": slice_(day0 - WEEK, day0 - WEEK + one) if has_week else None,
         # Цифры сегодняшнего дня для плиток — те же правила, что и в разделе «График».
         "day": kpi(con, fmt_ts(day0), fmt_ts(day0 + one)),
-        "pace": {"today": _hourly_rub(con, day0), "yesterday": _hourly_rub(con, day0 - one)},
+        "pace": {"today": _hourly_rub(con, day0), "yesterday": _hourly_rub(con, day0 - one),
+                 "week": _hourly_rub(con, day0 - WEEK) if has_week else None},
         "feed": feed,
     }

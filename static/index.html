@@ -79,6 +79,7 @@
       </dl>
       <div class="pace">
         <div class="pace-head"><h3>Темп</h3><span id="paceNote"></span></div>
+        <p class="pace-legend" id="paceLegend"></p>
         <div class="pace-chart" id="pace"></div>
       </div>
       <p class="wall-total" id="total"></p>
@@ -108,6 +109,7 @@
         <p class="muted" id="chartHint">Нажмите на столбик, чтобы открыть этот период</p>
       </div>
       <div class="controls">
+        <div class="seg small" id="against" role="group" aria-label="С чем сравнивать дни" hidden></div>
         <div class="seg small" id="grains" role="group" aria-label="Шаг графика"></div>
         <div class="seg small" id="views" role="group" aria-label="Вид"></div>
       </div>
@@ -288,6 +290,7 @@
 </div>
 <canvas class="party" id="party" aria-hidden="true" hidden></canvas>
 
+<script src="weekday.js"></script>
 <script src="land.js"></script>
 <script src="wall.js"></script>
 <script src="replay.js"></script>

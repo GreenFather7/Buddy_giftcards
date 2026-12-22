@@ -45,6 +45,19 @@
     return { dir: r > 0 ? 'up' : 'down', text: (r > 0 ? '▲ +' : '▼ −') + Math.abs(r) + '% ' + to };
   }
 
+  /** Один день — ещё и с тем же днём прошлой недели: сегодня — к этому же времени, вчера — целиком. Нет истории — null. */
+  function weekly(rep) {
+    if (!rep.week || !window.BuddyWeekday) return null;
+    const W = window.BuddyWeekday, now = rep.total.rub, before = rep.week.rub, today = rep.period === 'today';
+    const same = today ? ' в это время' : '';
+    // «Прошлый понедельник» во вторник легко принять за вчера, поэтому для «вчера» — с датой.
+    if (!before) return now ? { dir: 'up', text: (today ? W.at(rep.week.day) : 'неделей раньше') + same + ' оплат не было' } : null;
+    const r = Math.round((now - before) / before * 100);
+    if (r === 0) return { dir: 'flat', text: '≈ как ' + (today ? W.at(rep.week.day) : 'неделей раньше') + same };
+    return { dir: r > 0 ? 'up' : 'down',
+      text: (r > 0 ? '▲ +' : '▼ −') + Math.abs(r) + '% ' + (today ? W.to(rep.week.day) : W.toDate(rep.week.day)) + same };
+  }
+
   /** Из чего сложилась сумма, если были звёзды: «12 300 ₽ + 900 ⭐ · звезда по 1,31 ₽». */
   function parts(total, rate) {
     const list = Object.entries(total.amounts || {}).filter(([, v]) => v > 0);
@@ -222,6 +235,8 @@
     hero.append(el('div', 'proj-label', TITLES[rep.period]), el('div', 'proj-sum', rub(rep.total.rub)));
     const vs = versus(rep);
     if (vs) hero.append(el('div', 'proj-vs ' + vs.dir, vs.text));
+    const wk = weekly(rep);
+    if (wk) hero.append(el('div', 'proj-vs ' + wk.dir, wk.text));
     const mix = parts(rep.total, rep.rate);
     if (mix) hero.append(el('div', 'proj-mix muted', mix));
     node.append(hero, tiles(rep), chart(rep, now));
@@ -249,5 +264,5 @@
     return node;
   }
 
-  window.BuddyProject = { PERIODS, page, versus, parts, axis, activity, bucketLabel, when };
+  window.BuddyProject = { PERIODS, page, versus, weekly, parts, axis, activity, bucketLabel, when };
 })();

@@ -164,6 +164,23 @@ class RulesTest(unittest.TestCase):
         # прошлый период: 29 мая 00:00 – 31 мая 12:00
         self.assertEqual(ov["prev"]["rub"], 50)
 
+    def test_days_are_compared_with_the_same_weekday_a_week_ago(self):
+        con = self.load([
+            inv(1, 10, "COMPLETED", "2026-05-26 09:00:00", rub=70),                      # вторник, раньше истории ничего нет
+            inv(2, 10, "COMPLETED", "2026-05-27 10:00:00", rub=40, recipient="bb"),      # среда, к этому часу
+            inv(3, 20, "COMPLETED", "2026-05-27 20:00:00", rub=500, recipient="cc"),     # среда, позже этого часа
+            inv(4, 20, "COMPLETED", "2026-06-02 10:00:00", rub=100, recipient="dd"),
+            inv(5, 20, "COMPLETED", "2026-06-03 10:00:00", rub=300, recipient="ee"),
+        ])
+        args = ("2026-06-01 00:00:00", "2026-06-04 00:00:00")
+        ov = queries.overview(con, *args, "day", "2026-06-03 12:00:00")
+        self.assertEqual([b["rub"] for b in ov["series"]], [0, 100, 300])
+        # понедельник — до начала истории; вторник — целиком; среда ещё идёт — прошлая только к этому же часу
+        self.assertEqual([w and w["rub"] for w in ov["week"]], [None, 70, 40])
+        self.assertEqual([w and w["day"] for w in ov["week"]], [None, "2026-05-26", "2026-05-27"])
+        self.assertIsNone(ov["week"][2]["conv"])                 # за неполный день сравниваем только деньги и оплаты
+        self.assertIsNone(queries.overview(con, *args, "hour", "2026-06-03 12:00:00")["week"])
+
     def test_incremental_update_moves_order_to_paid(self):
         self.load([inv(1, 10, "WAITING FOR PAYMENT", "2026-06-01 10:00:00")])
         ids, users, days = self.store.upsert_invoices(
@@ -203,6 +220,21 @@ class RulesTest(unittest.TestCase):
         self.assertEqual((day["attempts"], day["attempts_paid"], day["conv_attempts"]), (4, 3, 0.75))
         self.assertEqual((day["people_paid"], day["conv"]), (day["people"], 1.0))     # по людям: каждый смотревший купил
         self.assertEqual(day["new_users"], 0)
+
+    def test_live_compares_today_with_the_same_weekday_a_week_ago(self):
+        con = self.load([
+            inv(1, 10, "COMPLETED", "2026-06-02 09:15:00", rub=300),
+            inv(2, 10, "COMPLETED", "2026-05-26 09:59:59", rub=80, recipient="bb"),      # прошлый вторник к этому часу
+            inv(3, 20, "COMPLETED", "2026-05-26 21:00:00", rub=120, recipient="cc"),     # прошлый вторник, позже
+        ])
+        live = queries.live(con, "2026-06-02 10:00:00")
+        self.assertEqual((live["week_same_time"]["rub"], live["week"]["rub"]), (80, 200))
+        self.assertEqual((live["pace"]["week"][9], live["pace"]["week"][21]), (80, 120))
+
+    def test_live_without_a_week_of_history_has_nothing_to_compare(self):
+        con = self.load([inv(1, 10, "COMPLETED", "2026-06-01 09:15:00", rub=300)])
+        live = queries.live(con, "2026-06-02 10:00:00")
+        self.assertEqual((live["week_same_time"], live["week"], live["pace"]["week"]), (None, None, None))
 
 
 if __name__ == "__main__":
