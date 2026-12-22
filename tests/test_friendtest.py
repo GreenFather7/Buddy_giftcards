@@ -107,6 +107,45 @@ class EnrolTest(TestBase):
         self.assertEqual(client.call.call_count, 1)
 
 
+class FrequentBuyerTest(TestBase):
+    """Кто покупает часто, не должен получать письмо про друга после каждой покупки."""
+
+    def letters(self, half, every_days, until):
+        self.db.execute("INSERT INTO people(user_id,name,fetched) VALUES(1,'Анна',?)", (at(days=3),))
+        self.db.commit()
+        client, t, last = mock.Mock(), datetime(2026, 12, 23, 10, 0), datetime(*until)
+        box = sender.Sender(self.store.db_path, {"stars": client}, lambda: "")
+        with mock.patch.object(friendtest, "arm_of", lambda uid: half), \
+                mock.patch.object(campaign, "SAMPLES", 20), \
+                mock.patch.object(winback, "in_control", lambda day, uid: False):
+            while t < last:
+                now = t.strftime(friendtest.FMT)
+                if (t.hour, t.minute) == (15, 0) and (t.date() - datetime(2026, 12, 23).date()).days % every_days == 0:
+                    self.paid(1, now)
+                    self.db.commit()
+                winback.assign(self.db, now, ("stars",))
+                winback.assign_after(self.db, now, ("stars",))
+                box.tick(now)
+                t += timedelta(minutes=10) if t.hour == 15 else timedelta(hours=12) if t.hour >= 22 else timedelta(hours=1)
+        self.db.commit()
+        return [datetime.strptime(s, friendtest.FMT) for s, in self.db.execute(
+            "SELECT sent FROM winback WHERE reason='ref_friend' AND sent IS NOT NULL ORDER BY sent")]
+
+    def test_daily_buyer_gets_one_letter_a_month_at_most(self):
+        got = self.letters("now", 1, (2027, 1, 12))
+        self.assertEqual([d.strftime("%d.%m %H:%M") for d in got], ["23.12 15:10"])
+
+    def test_next_day_letter_arrives_even_if_he_buys_again(self):
+        got = self.letters("day", 1, (2027, 1, 4))
+        self.assertEqual([d.strftime("%d.%m") for d in got], ["24.12"])
+        self.assertNotIn(got[0].strftime("%H:%M"), ("15:00", "15:05"))               # только что купил — подождали
+
+    def test_letters_are_at_least_a_month_apart(self):
+        got = self.letters("now", 4, (2027, 2, 10))
+        self.assertEqual(len(got), 2)
+        self.assertTrue(all((b - a).days >= winback.REF_EVERY_DAYS - 1 for a, b in zip(got, got[1:])), got)
+
+
 class NextDayTest(TestBase):
     def test_next_day_group_goes_first_and_the_others_wait(self):
         for user in (1, 2):

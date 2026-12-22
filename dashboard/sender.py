@@ -266,11 +266,13 @@ class Sender:
     def _settle_control(self, now):
         """Контроль, чей час настал: купил после выбора и до своего часа — не считаем (skipped=1), как и тех, кому
         не стали писать по той же причине (у групп GPT — и если GPT-бот сам писал ему на этой неделе: тогда контроль
-        ждёт, пока письма бота прочитают); иначе — считаем (skipped=0). Так сравнение с контролем остаётся честным."""
+        ждёт, пока письма бота прочитают); иначе — считаем (skipped=0). Так сравнение с контролем остаётся честным.
+        Письма про друга покупка не отменяет — и их контроль считаем всегда."""
+        refs = ",".join("'%s'" % g for g in campaign.REF_GROUPS)
         gpt = "reason LIKE 'gpt\\_%' ESCAPE '\\'"
         self.db.execute(
-            "UPDATE winback SET skipped=CASE WHEN EXISTS(SELECT 1 FROM orders o WHERE o.user_id=winback.user_id "
-            "AND o.state=1 AND o.ts>winback.at AND o.ts<=?) OR (" + gpt + " AND (EXISTS("
+            "UPDATE winback SET skipped=CASE WHEN (reason NOT IN (" + refs + ") AND EXISTS("
+            "SELECT 1 FROM orders o WHERE o.user_id=winback.user_id AND o.state=1 AND o.ts>winback.at AND o.ts<=?)) OR (" + gpt + " AND (EXISTS("
             "SELECT 1 FROM gpt_pays g WHERE g.user_id=winback.user_id AND g.ts>winback.at AND g.ts<=?) OR "
             + gptjourney.BOT_WROTE_SQL + ")) THEN 1 ELSE 0 END "
             "WHERE day=? AND control=1 AND skipped IS NULL AND CAST(COALESCE(hour, ?) AS INTEGER)<=? "
@@ -280,12 +282,15 @@ class Sender:
 
     def _hold(self, uid, at, now, reason=None):
         """Почему этому человеку сейчас писать нельзя (последняя проверка перед отправкой) или None:
-        уже купил после выбора — сам вернулся (у групп GPT — и в самом GPT-боте); у групп GPT — письма GPT-бота
+        письмо про друга — купил только что («wait»): новая покупка ему не мешает, но минут десять человека не трогаем;
+        остальные письма — уже купил после выбора — сам вернулся (у групп GPT — и в самом GPT-боте); у групп GPT — письма GPT-бота
         этому человеку ещё не прочитали («wait») или бот сам писал ему на этой неделе («bot»); уже писали ему на этой
         неделе от любого бота — защита от повторов."""
+        friend = reason in campaign.REF_GROUPS
+        since = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(_ts(now) - friendtest.WAIT_MIN * 60)) if friend else at
         if self.db.execute("SELECT 1 FROM orders WHERE user_id=? AND state=1 AND ts>? AND ts<=? LIMIT 1",
-                           (uid, at, now[:19])).fetchone():
-            return "bought"
+                           (uid, since, now[:19])).fetchone():
+            return "wait" if friend else "bought"
         if campaign.bot_of(reason) == gptgroups.BOT:
             if self.db.execute("SELECT 1 FROM gpt_pays WHERE user_id=? AND ts>? AND ts<=? LIMIT 1",
                                (uid, at, now[:19])).fetchone():
@@ -308,7 +313,7 @@ class Sender:
                 self.db.execute("UPDATE winback SET skipped=1 WHERE day=? AND user_id=?", (day, uid))
                 self.db.commit()
                 continue
-            if hold == "wait":                    # письма GPT-бота ещё не прочитали — следующей пачкой
+            if hold == "wait":                    # только что купил или письма GPT-бота не прочитали — следующей пачкой
                 continue
             if hold == "bot":                     # GPT-бот сам писал ему на этой неделе — не пишем и не считаем
                 self.db.execute("UPDATE winback SET skipped=1, error=? WHERE day=? AND user_id=?",
