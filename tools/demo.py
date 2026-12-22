@@ -20,7 +20,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from dashboard import campaign, events, gptstats, green, web, winback  # noqa: E402
+from dashboard import campaign, events, friendtest, gptstats, green, web, winback  # noqa: E402
 from dashboard.live import Live  # noqa: E402
 from dashboard import paybot  # noqa: E402
 from dashboard.paybot import PayBot  # noqa: E402
@@ -450,6 +450,9 @@ def seed_winback(store, rnd, days=24, sent_from=12):
             rows.append((day, uid, reason, control, stamp, 100, sent, ok, arm, variant))
     store.db.executemany("INSERT OR IGNORE INTO winback(day,user_id,reason,control,at,qty,sent,ok,arm,variant) "
                          "VALUES(?,?,?,?,?,?,?,?,?,?)", rows)
+    store.db.executemany("INSERT OR IGNORE INTO friend_test(user_id,at,arm,added) VALUES(?,?,?,?)", [
+        (uid, at, friendtest.arm_of(uid), at) for uid, at in store.db.execute(
+            "SELECT user_id, MAX(ts) FROM orders WHERE bot='stars' AND state=1 AND user_id>0 GROUP BY user_id LIMIT 700")])
     campaign.learn(store.db, now.strftime("%Y-%m-%d %H:%M:%S"), winback.GROUPS)
     store.db.commit()
 

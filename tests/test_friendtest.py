@@ -1,0 +1,208 @@
+"""Проверка «когда просить»: через 10 минут после покупки, или на следующий день (dashboard/friendtest.py).
+
+Запуск: python3 -m unittest discover -s tests
+"""
+import unittest
+from datetime import datetime, timedelta
+from unittest import mock
+
+from test_reffriend import Base
+
+from dashboard import campaign, friendtest, reffriend, sender, winback
+
+NOW = "2026-12-24 15:00:00"
+T = datetime(2026, 12, 24, 15, 0, 0)
+
+
+def at(minutes=0, days=0):
+    return (T - timedelta(minutes=minutes, days=days)).strftime(friendtest.FMT)
+
+
+class TestBase(Base):
+    def setUp(self):
+        super().setUp()
+        campaign.seed(self.db, winback.GROUPS, at(days=3))
+        self.db.execute("UPDATE wb_variants SET status='active', decided=? WHERE grp='ref_friend'", (at(days=2),))
+        self.db.execute("INSERT INTO meta(key,value) VALUES('wb_send','on') ON CONFLICT(key) DO UPDATE SET value='on'")
+
+    def paid(self, user, ts, product="stars", bot="stars"):
+        self.db.execute(
+            "INSERT INTO orders(kind,id,user_id,ts,seen,product,channel,method,label,rub,profit,qty,title,state,self,bot) "
+            "VALUES(0,?,?,?,?,?,'bot','SBP','',300,10,100,'',1,1,?)", (self.next_id, user, ts, ts, product, bot))
+        self.next_id += 1
+
+    def arms(self, **by_user):
+        """Кого в какую группу — вместо случайного выбора."""
+        return mock.patch.object(friendtest, "arm_of", lambda uid: by_user["u%d" % uid])
+
+    def rows(self):
+        return {u: (r, c, a, v is not None) for u, r, c, a, v in
+                self.db.execute("SELECT user_id, reason, control, arm, variant FROM winback")}
+
+    def enrolled(self):
+        return dict(self.db.execute("SELECT user_id, arm FROM friend_test"))
+
+
+class EnrolTest(TestBase):
+    def test_ten_minutes_after_the_purchase_everyone_gets_a_group(self):
+        for user in (1, 2):
+            self.paid(user, at(12))
+        with self.arms(u1="now", u2="day"):
+            self.assertEqual(winback.assign_after(self.db, NOW, ("stars",)), 1)
+        self.assertEqual(self.enrolled(), {1: "now", 2: "day"})
+        self.assertEqual(self.rows(), {1: ("ref_friend", 0, "now", True)})          # письмо сейчас — только первому
+        self.assertEqual(winback.assign_after(self.db, NOW, ("stars",)), 0)          # второй раз никого не берём
+
+    def test_people_who_are_still_buying_are_left_alone(self):
+        self.paid(1, at(4))                                                          # купил только что
+        self.paid(2, at(15)); self.paid(2, at(3))                                    # докупает
+        self.paid(3, at(15)); self.paid(3, at(2), bot="steam", product="steam")      # пошёл покупать в другой бот
+        self.paid(4, at(90))                                                         # узнали слишком поздно
+        winback.assign_after(self.db, NOW, ("stars",))
+        self.assertEqual(self.enrolled(), {})
+
+    def test_nobody_is_written_twice_a_week_or_after_blocking_the_bot(self):
+        for user in (1, 2, 3, 4):
+            self.paid(user, at(12))
+        put = ("INSERT INTO winback(day,user_id,reason,control,at,sent,ok,variant) VALUES(?,?,?,0,?,?,?,1)")
+        self.db.execute(put, (at(days=5)[:10], 1, "rhythm", at(days=5), at(days=5), 1))        # писали на этой неделе
+        self.db.execute(put, (at(days=20)[:10], 2, "ref_friend", at(days=20), at(days=20), 1))  # про друзей уже просили
+        self.db.execute(put, (at(days=60)[:10], 3, "rhythm", at(days=60), at(days=60), 0))      # заблокировал бота
+        self.db.execute(put, (at(days=60)[:10], 4, "rhythm", at(days=60), at(days=60), 1))      # давно — можно
+        winback.assign_after(self.db, NOW, ("stars",))
+        self.assertEqual(set(self.enrolled()), {4})
+
+    def test_mass_inviters_and_unsuitable_moments_are_skipped(self):
+        self.paid(1, at(12))
+        for n in range(reffriend.MASS_FROM):
+            self.friend(1, 1000 + n, 100)
+        winback.assign_after(self.db, NOW, ("stars",))
+        self.assertEqual(self.enrolled(), {})
+        self.paid(2, at(12))
+        for now in ("2026-12-22 15:00:00", "2026-12-24 09:59:00", "2026-12-24 22:50:00", "2027-01-11 15:00:00"):   # рано, утро, поздно, проверка кончилась
+            self.assertEqual(winback.assign_after(self.db, now, ("stars",)), 0)
+        self.assertEqual(winback.assign_after(self.db, NOW, ("steam",)), 0)                     # у бота звёзд нет токена
+        self.db.execute("UPDATE meta SET value='off' WHERE key='wb_send'")
+        self.assertEqual(winback.assign_after(self.db, NOW, ("stars",)), 0)                     # рассылка выключена
+        self.assertEqual(self.enrolled(), {})
+
+    def test_the_letter_is_about_what_he_has_just_bought(self):
+        self.paid(1, at(12), product="premium")
+        with self.arms(u1="now"):
+            winback.assign_after(self.db, NOW, ("stars",))
+        text = self.db.execute("SELECT params FROM winback").fetchone()[0]
+        self.assertIn("где купить Premium", text)
+        self.assertIn('"fresh"', text)
+
+    def test_the_letter_leaves_at_once(self):
+        self.paid(1, at(12))
+        with self.arms(u1="now"):
+            winback.assign_after(self.db, NOW, ("stars",))
+        self.db.execute("INSERT INTO people(user_id,name,fetched) VALUES(1,'Анна',?)", (NOW,))
+        client = mock.Mock()
+        self.db.commit()
+        later = (T + timedelta(minutes=1)).strftime(friendtest.FMT)
+        s = sender.Sender(self.store.db_path, {"stars": client}, lambda: later)
+        self.assertEqual(s.tick(later), 1)
+        self.assertEqual(client.call.call_count, 1)
+
+
+class NextDayTest(TestBase):
+    def test_next_day_group_goes_first_and_the_others_wait(self):
+        for user in (1, 2):
+            self.paid(user, at(12))
+        self.friend(9, 501, 200); self.paid(9, at(days=5))                           # обычная очередь: уже приводил друга
+        with self.arms(u1="now", u2="day"):
+            winback.assign_after(self.db, NOW, ("stars",))
+        self.db.execute("DELETE FROM winback")                                       # письмо «сейчас» не ушло
+        tomorrow = "2026-12-25 10:00:30"
+        picks = {p[0]: p for p in winback.pick(self.db, tomorrow) if p[1] == "ref_friend"}
+        self.assertEqual(set(picks), {2, 9})                                         # первый — вне очереди до конца проверки
+        self.assertEqual(picks[2][3], "day")
+        order = sorted(picks.values(), key=lambda p: winback.queue_key(p, tomorrow[:10]))
+        self.assertEqual([p[0] for p in order], [2, 9])
+        with mock.patch.object(winback, "in_control", lambda day, uid: True):        # контроль у проверки свой
+            winback.assign(self.db, tomorrow, ("stars",))
+        self.assertEqual(self.rows()[2], ("ref_friend", 0, "day", True))
+        self.assertEqual(self.rows()[9][1], 1)
+
+    def test_regular_star_buyers_wait_for_their_next_purchase(self):
+        self.paid(1, at(days=60)); self.paid(1, at(days=5))                          # постоянный, звёзды — ждёт покупки
+        self.paid(2, at(days=60)); self.paid(2, at(days=5), product="gift")           # подарки — по списку, как раньше
+        self.paid(3, at(days=8))                                                     # купил впервые — тоже по списку
+        ask = lambda now: {p[0] for p in winback.pick(self.db, now) if p[1] == "ref_friend"}   # noqa: E731
+        self.assertEqual(ask("2026-12-25 10:00:30"), {2, 3})
+        self.paid(1, at(12))
+        with self.arms(u1="day"):
+            winback.assign_after(self.db, NOW, ("stars",))
+        self.assertIn(1, ask("2026-12-25 10:00:30"))                                 # купил — попросим на следующий день
+
+    def test_after_the_test_regular_buyers_are_back_in_the_list(self):
+        self.paid(1, at(days=60)); self.paid(1, at(days=5))
+        self.assertEqual({p[0] for p in winback.pick(self.db, "2027-01-11 10:00:30") if p[1] == "ref_friend"}, {1})
+
+    def test_after_the_test_everybody_is_back_in_the_queue(self):
+        self.paid(3, at(12))
+        with self.arms(u3="now"):
+            winback.assign_after(self.db, NOW, ("stars",))
+        self.db.execute("DELETE FROM winback")                                       # письмо не ушло
+        ask = lambda now: {p[0] for p in winback.pick(self.db, now) if p[1] in campaign.REF_GROUPS}   # noqa: E731
+        self.assertEqual(ask("2026-12-30 10:00:30"), set())
+        self.assertEqual(ask("2027-01-02 10:00:30"), {3})
+
+
+class ReportTest(TestBase):
+    def put(self, uid, arm, days):
+        self.db.execute("INSERT INTO friend_test(user_id,at,arm,added) VALUES(?,?,?,?)", (uid, at(days=days), arm, at(days=days)))
+
+    def test_friends_are_counted_from_the_purchase_for_all_groups(self):
+        for uid, arm in ((1, "now"), (2, "now"), (3, "day"), (4, "day")):
+            self.put(uid, arm, 10)
+        self.put(5, "now", 2)                                                        # срок ещё не вышел
+        for owner, ref, days in ((1, 101, 9), (2, 102, 11), (3, 103, 1)):            # вовремя, до покупки, слишком поздно
+            self.db.execute("INSERT INTO ref_pairs(owner,ref) VALUES(?,?)", (owner, ref))
+            self.db.execute("INSERT INTO users(id,user_id,label,lang,reg,is_admin) VALUES(?,?,'','ru',?,0)", (ref, ref, at(days=days)))
+        self.paid(4, at(days=7))
+        got = friendtest.report(self.db, NOW)
+        by = {a["arm"]: a for a in got["arms"]}
+        self.assertEqual((by["now"]["all"], by["now"]["n"], by["now"]["friends"]), (3, 2, 1))
+        self.assertEqual((by["day"]["n"], by["day"]["friends"], by["day"]["again"]), (2, 0, 1))
+        self.assertEqual((got["state"], got["leader"]), ("early", None))
+
+    def test_states(self):
+        self.assertEqual(friendtest.report(self.db, NOW)["state"], "soon")
+        self.put(1, "now", 1)
+        got = friendtest.report(self.db, NOW)
+        self.assertEqual((got["state"], got["first_results"]), ("waiting", at(days=-7)[:10]))
+
+    def test_leader_only_when_it_is_sure(self):
+        uid = 10
+        for arm, friends in (("now", 40), ("day", 10)):
+            for n in range(400):
+                uid += 1
+                self.put(uid, arm, 10)
+                if n < friends:
+                    self.db.execute("INSERT INTO ref_pairs(owner,ref) VALUES(?,?)", (uid, uid + 100000))
+                    self.db.execute("INSERT INTO users(id,user_id,label,lang,reg,is_admin) VALUES(?,?,'','ru',?,0)",
+                                    (uid + 100000, uid + 100000, at(days=9)))
+        got = friendtest.report(self.db, NOW)
+        self.assertEqual((got["state"], got["leader"]), ("sure", "now"))
+
+    def test_the_test_does_not_distort_the_usual_comparison(self):
+        for uid, arm, control in ((1, "now", 0), (2, "day", 0), (3, "1", 0), (4, "1", 1)):
+            when = at(days=10)
+            self.db.execute("INSERT INTO winback(day,user_id,reason,control,at,sent,ok,variant,arm,fresh) VALUES(?,?,?,?,?,?,?,1,?,1)",
+                            (when[:10], uid, "ref_friend", control, when, None if control else when, None if control else 1, arm))
+        group = next(g for g in winback.report(self.db, NOW)["groups"] if g["key"] == "ref_friend")
+        self.assertEqual((group["result"]["send"], group["result"]["control"]), (1, 1))
+        self.assertEqual(group["test"]["state"], "soon")
+        self.assertIsNone(winback.report(self.db, NOW)["total"])                     # общий итог — только про покупки
+
+    def test_shares_are_as_planned(self):
+        got = [friendtest.arm_of(uid) for uid in range(1, 5001)]
+        for arm, share in friendtest.SHARES.items():
+            self.assertAlmostEqual(got.count(arm) / 5000, share, delta=0.03)
+
+
+if __name__ == "__main__":
+    unittest.main()

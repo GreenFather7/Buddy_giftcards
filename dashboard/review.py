@@ -44,6 +44,7 @@ def export(con):
             "variants": [{k: v.get(k) for k in ("id", "status", "source", "product", "text", "button", "why", "sent", "bought",
                                                 "rate", "share", "p_best", "blocked_pct", "created")} for v in mine["variants"]],
             "timing": mine["arms"],
+            "when_to_ask_test": g.get("test"),    # проверка «когда просить» (friendtest.py): свои группы и свой контроль
         })
     return {"now": now, "window_days": rep["window_days"], "control_pct": rep["control_pct"],
             "placeholders": {"{имя}": "имя из профиля Telegram (любая группа; нет имени — обращение убирается само)",

@@ -27,7 +27,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import campaign, gptgroups, gptjourney, reffriend
+from . import campaign, friendtest, gptgroups, gptjourney, reffriend
 from .winback import CART_CAP, NEWBIE_CAP, REF_CAP, REST_DAYS, sending
 
 log = logging.getLogger("sender")
@@ -227,7 +227,7 @@ class Sender:
         for groups, limit in (([g for g in mine if g not in special], cap),
                               ([g for g in mine if g in campaign.FIRST_GROUPS], NEWBIE_CAP),
                               ([g for g in mine if g == campaign.CART], CART_CAP),
-                              ([g for g in mine if g in campaign.REF_GROUPS], REF_CAP)):
+                              ([g for g in mine if g in campaign.REF_GROUPS], REF_CAP + friendtest.CAP)):
             left = limit - self._sent_today(day, groups) if groups else 0
             if groups and left <= 0:
                 capped = True

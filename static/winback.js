@@ -8,6 +8,7 @@
   const NF = new Intl.NumberFormat('ru-RU');
   const int = (n) => NF.format(Math.round(n || 0));
   const rub = (n) => NF.format(Math.round(n || 0)) + ' ₽';
+  const pct = (v) => (v == null ? '—' : new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(v) + '%');
   const share = (part, all) => (all > 0 ? Math.round(part / all * 100) + '%' : '—');
   // Что бот подставит каждому своё: подписи для плашек в тексте
   const SLOTS = { 'звёзды': 'сколько брал', 'дата': 'дата конца', 'имя': 'имя', gram: 'сколько Gram брал',
@@ -180,6 +181,13 @@
     return bubble;
   }
 
+  /** Письма про друзей: успех — приведённый друг, а не покупка (как считает сервер), и доли маленькие — с десятыми. */
+  function friendsLine(res) {
+    const part = (n, all) => (all > 0 ? pct(n / all * 100) : '—');
+    return 'Писали ' + people(res.send) + ', привели друга ' + part(res.bought, res.send)
+      + (res.control ? '; кому не писали — ' + part(res.control_bought, res.control) : '');
+  }
+
   function groupResult(group, sending) {
     const box = el('div', 'wb-result');
     if (group.arrived != null) {                  // боты Steam и Gram: кто кого позвал, не видно, но метка у друзей общая
@@ -187,7 +195,10 @@
       return box;
     }
     const v = verdict(group.result);
-    if (v) {
+    if (v && /^ref_/.test(group.key)) {
+      box.append(el('p', 'wb-line', friendsLine(group.result)));
+      if (v.known && group.result.few) box.append(el('p', 'wb-few', 'Мало людей без письма — цифра пока неточная'));
+    } else if (v) {
       box.append(bar(v.bar), numbers(v, group.result, false), el('p', 'wb-line', v.line));
       if (v.known && group.result.few) box.append(el('p', 'wb-few', 'Мало людей без сообщения — цифра пока неточная'));
       if (v.known && !v.helped) box.append(el('p', 'wb-few', 'Пока не видно пользы: без сообщения покупают не реже'));
@@ -200,6 +211,33 @@
         : 'Итог появится через неделю после выбора'));
     }
     if (group.waiting) box.append(el('p', 'wb-line', 'Ждём неделю: ' + people(group.waiting)));
+    return box;
+  }
+
+  /** Проверка «когда просить»: строка половины — сколько людей, кто привёл друга и кто купил у нас снова. */
+  function testLine(a) {
+    if (!a.n) return a.all ? 'в проверке ' + people(a.all) : 'пока никого';
+    return 'привели друга ' + pct(a.rate) + ' из ' + int(a.n) + ' · купили снова ' + pct(a.again_rate);
+  }
+
+  /** Вывод проверки одной фразой: пока рано — когда ждать, потом — кто лучше. */
+  function testVerdict(t) {
+    if (t.state === 'soon') return 'Начнём ' + dayLabel(t.start);
+    if (t.state === 'waiting') return 'Первые цифры появятся ' + dayLabel(t.first_results);
+    if (t.state === 'early') return 'Рано судить: нужно хотя бы по ' + int(t.min) + ' человек в каждой половине';
+    const best = t.arms.find((a) => a.arm === t.leader);
+    return best ? 'Лучше всего работает: ' + best.title : 'Разницы пока не видно';
+  }
+
+  function testBlock(t) {
+    const box = el('div', 'wb-lab'), list = el('dl', 'wb-arms');
+    t.arms.forEach((a) => {
+      const row = el('div');
+      row.append(el('dt', null, a.title.charAt(0).toUpperCase() + a.title.slice(1)),
+        el('dd', 'wb-arm-share', Math.round(a.share * 100) + '% людей'), el('dd', 'wb-arm-line', testLine(a)));
+      list.append(row);
+    });
+    box.append(el('h4', null, 'Проверка: когда просить'), list, el('p', 'wb-line', testVerdict(t)));
     return box;
   }
 
@@ -322,7 +360,8 @@
     }
     // Варианты текста и сроки (умные рассылки, campaign.js); у старого сервера их нет — один текст группы.
     const lab = window.BuddyCampaign && window.BuddyCampaign.groupBlock(group.key, labData, message);
-    card.append(head, el('p', 'wb-who', group.who), lab || message(group), groupResult(group, sending));
+    card.append(head, el('p', 'wb-who', group.who), lab || message(group), ...(group.test ? [testBlock(group.test)] : []),
+      groupResult(group, sending));
     return card;
   }
 
@@ -420,5 +459,5 @@
     shown = key;                                               // только после удачной отрисовки
   }
 
-  window.BuddyWinback = { mount, show, parts, verdict, dayLabel, message, projectsOf, shortTitle };
+  window.BuddyWinback = { mount, show, parts, verdict, dayLabel, message, projectsOf, shortTitle, testLine, testVerdict, friendsLine };
 })();

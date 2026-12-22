@@ -48,7 +48,7 @@ import zlib
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from . import campaign, gptgroups, gptwinback, reffriend
+from . import campaign, friendtest, gptgroups, gptwinback, reffriend
 from .gptjourney import SCHEMA as JOURNEY_SCHEMA
 from .gptpeople import SCHEMA as GPT_SCHEMA
 
@@ -91,7 +91,7 @@ CREATE INDEX IF NOT EXISTS winback_user ON winback(user_id, at);
 CREATE TABLE IF NOT EXISTS ref_pairs(owner INTEGER NOT NULL, ref INTEGER NOT NULL, PRIMARY KEY(owner, ref)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ref_pairs_ref ON ref_pairs(ref);
 CREATE TABLE IF NOT EXISTS ref_balance(user_id INTEGER PRIMARY KEY, balance REAL, total REAL, status TEXT);
-""" + campaign.SCHEMA + GPT_SCHEMA + JOURNEY_SCHEMA
+""" + campaign.SCHEMA + friendtest.SCHEMA + GPT_SCHEMA + JOURNEY_SCHEMA
 DEFAULT_CAP = 800         # человек в день, кому пишем, когда рассылка включена (вкладка «Возвраты» меняет)
 MONTHS_GEN = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
               "ноября", "декабря")
@@ -156,7 +156,8 @@ GROUPS = (
      "button": "Купить звёзды", "new": True},
     {"key": reffriend.GROUP, "bot": "stars", "tier": 7, "title": "Рефералка: посоветуйте другу",
      "who": "Покупал в боте звёзд за последние 3 месяца, раз в месяц. Первыми — кто уже приводил друзей, потом кто сам "
-            "пришёл от друга, потом новые покупатели, потом кто покупал не один раз. Письмо про то, "
+            "пришёл от друга, потом новые покупатели. Постоянным покупателям звёзд до 10 января пишем только после "
+            "покупки: проверяем, когда лучше просить. Письмо про то, "
             "что он брал: звёзды, Premium, подарки. Кнопка сразу открывает выбор друга, сообщение со ссылкой готово",
      "text": campaign._NOW[reffriend.GROUP],
      "button": reffriend.BUTTON, "new": True},
@@ -443,6 +444,7 @@ def _friends(con, t, histories, past, blocked, arm_weights, allow):
     человеку — не чаще раза в REF_EVERY_DAYS на все боты."""
     owners, came, mass = reffriend.circles(con)
     orders = reffriend.orders_count(con)
+    tested = friendtest.running(con, t)
     out, taken = [], set()
     for group, bot in reffriend.GROUPS.items():
         visits, last, _, _, kind, _, service = histories[bot]
@@ -455,9 +457,16 @@ def _friends(con, t, histories, past, blocked, arm_weights, allow):
                 continue
             age = (t - last[uid]).total_seconds() / 86400
             label, after = campaign.arm_for(uid, group, arm_weights)
+            if uid in tested:                    # проверка «когда просить»: этому — на следующий день, другому уже писали
+                label, bought = tested[uid]
+                if label != friendtest.NEXT_DAY or bought.date() >= t.date():
+                    continue
+                after = 0
             item = reffriend.what(bot, kind[uid], service.get(uid))
             known = (owners, came) if bot == "stars" else ()
             facts = reffriend.letter(uid, orders.get(uid, 0), age, item, *known) if age >= after else None
+            if facts and bot == "stars" and uid not in tested and friendtest.waits(facts, _fmt(t)):
+                continue
             if facts and (allow is None or allow(uid, group, facts)):
                 taken.add(uid)
                 out.append((uid, group, None, label, facts, age - after < FRESH_DAYS))
@@ -480,11 +489,12 @@ def _referrals(con, t, history, past, blocked, arm_weights, allow):
         opened = set()
     # Новая рассылка началась (одобрен хоть один её текст) — прежнюю «Пригласи друзей» постоянным и дарящим не шлём:
     # они приводят хуже всех (967 писем — 8 друзей). Остаются те, кто сам смотрел реферальный раздел.
+    tested = friendtest.running(con, t)
     started = allow is not None and any(allow(0, reffriend.GROUP, {"товар": p, "друзья": "друга", "раз": "2 раза", "где": "где взять звёзды"})
                                         for p in reffriend.ORDER)
     out = []
     for uid in visits:
-        if (uid, "stars") in blocked:
+        if (uid, "stars") in blocked or uid in tested:
             continue
         mine = past.get(uid, ())
         if any((t.date() - at.date()).days < REST_DAYS for _, at in mine) or \
@@ -601,8 +611,10 @@ def sending(db):
 def queue_key(item, day):
     """Очередь дня: сначала «тёплые» группы; у новичков — кто только что дошёл до своего срока, у «Посоветуйте другу» —
     кто приводит чаще (reffriend.ORDER); внутри — случайный порядок дня: лимит отрезает без перекоса, контроль — вместе."""
-    uid, reason, _, _, params, fresh = item
+    uid, reason, _, arm, params, fresh = item
     first = (0 if fresh else 1) if reason in campaign.FIRST_GROUPS else reffriend.rank(params) if reason in reffriend.GROUPS else 1
+    if arm == friendtest.NEXT_DAY:                # проверка «когда просить»: им обещан именно следующий день
+        first = -1
     return TIER[reason], KEYS.index(reason), first, campaign.unit(uid, "order:" + day)
 
 
@@ -638,7 +650,7 @@ def assign(db, now, bots=None):
     rows, treated = [], defaultdict(int)
     for uid, reason, qty, arm, params, fresh in picks:
         bot = campaign.bot_of(reason)
-        control = int(in_control(day, uid))
+        control = int(arm not in friendtest.ARMS and in_control(day, uid))   # у проверки «когда просить» контроль свой
         newbie = "first" if reason in campaign.FIRST_GROUPS else "ref" if reason in campaign.REF_GROUPS else ""
         if on and treated[(bot, newbie)] >= {"first": NEWBIE_CAP, "ref": REF_CAP}.get(newbie, cap):
             continue                                    # у новичков и рефералки — свои лимиты, не в очереди за покупателями
@@ -761,6 +773,52 @@ def assign_carts(db, now, bots=None):
     return len(rows)
 
 
+def assign_after(db, now, bots=None):
+    """В течение дня: кто купил в боте звёзд 10 минут назад и кого можно просить посоветовать нас — в проверку «когда
+    просить» (friendtest.py). Одной половине пишем сейчас, другой — на следующий день (assign). Правила те же: не чаще
+    раза в неделю, про друзей — раза в месяц. Возвращает, скольким пишем сейчас."""
+    if not friendtest.is_open(now) or (bots is not None and "stars" not in bots) or not sending(db)[0]:
+        return 0
+    t, day = _dt(now), now[:10]
+    found = [b for b in friendtest.buyers(db, t, GUEST_ID_BASE) if _may_ask(db, t, b[0])]
+    done = db.execute("SELECT COUNT(*) FROM winback WHERE day=? AND arm=?", (day, friendtest.NOW)).fetchone()[0]
+    if not found or done >= friendtest.CAP:
+        return 0
+    owners, came, mass = reffriend.circles(db)
+    orders = reffriend.orders_count(db)
+    active, learned = campaign.variants(db), campaign.weights(db) or {}
+    rows, people = [], []
+    for uid, ts, product in found:
+        item = reffriend.what("stars", campaign.last_product(product), product if product in campaign.SERVICE_NAMES else None)
+        params = reffriend.letter(uid, orders.get(uid, 0), 0, item, owners, came)
+        variant = campaign.variant_for(uid, day, reffriend.GROUP, params, active, learned.get("variants")) if params else None
+        if uid in mass or variant is None:
+            continue
+        arm = friendtest.arm_of(uid)
+        people.append((uid, ts, arm, now))
+        if arm == friendtest.NOW:
+            rows.append((day, uid, reffriend.GROUP, 0, now, None, arm, variant, json.dumps(params, ensure_ascii=False), 1,
+                         str(int(now[11:13])), None))
+    db.executemany("INSERT OR IGNORE INTO friend_test(user_id,at,arm,added) VALUES(?,?,?,?)", people)
+    db.executemany("INSERT OR IGNORE INTO winback(day,user_id,reason,control,at,qty,arm,variant,params,fresh,hour,hour_arm) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    db.commit()
+    return len(rows)
+
+
+def _may_ask(db, t, uid):
+    """Можно ли сейчас просить этого человека: сегодня не выбран, на этой неделе не писали, про друзей — в этом месяце,
+    бота звёзд не заблокировал. Неделя — от самого письма, как при отправке (sender._hold)."""
+    ago = lambda days: _fmt(t - timedelta(days=days))   # noqa: E731
+    for reason, at, day, ok, written in db.execute(
+            "SELECT reason, COALESCE(sent, at), day, ok, sent IS NOT NULL OR control=1 FROM winback WHERE user_id=?", (uid,)):
+        if day == _fmt(t)[:10] or (ok == 0 and campaign.bot_of(reason) == "stars"):
+            return False
+        if written and at > ago(REF_EVERY_DAYS if reason in campaign.REF_GROUPS else REST_DAYS):
+            return False
+    return True
+
+
 def outcome(send, bought, rub, control, control_bought, control_rub):
     """Итог группы: сколько купили благодаря сообщению, сколько купили бы и так, сколько писали вхолостую."""
     out = {"send": send, "bought": bought, "rub": round(rub), "control": control,
@@ -780,19 +838,19 @@ def report(con, now):
     last_day = (con.execute("SELECT MAX(day) FROM winback").fetchone() or (None,))[0]
     win = "+%d days" % WINDOW_DAYS
     rows = con.execute(
-        "SELECT w.day, w.reason, w.control, w.sent IS NOT NULL, w.ok, w.at, " + campaign.SUCCESS_SQL + ", "
+        "SELECT w.day, w.reason, w.control, w.sent IS NOT NULL, w.ok, w.at, w.arm, " + campaign.SUCCESS_SQL + ", "
         + campaign.RUB_SQL + " FROM winback w WHERE (w.at>=? OR w.day=?) AND COALESCE(w.skipped,0)=0",
         (win, win, win, since, last_day or "")).fetchall()
     sent_days = {r[0] for r in rows if r[3]}
     acc = {k: {"last": [0, 0], "waiting": 0, "res": [0, 0, 0.0, 0, 0, 0.0], "base": [0, 0], "delivered": 0}
            for k in KEYS}
-    for day, reason, control, sent, ok, at, bought, rub in rows:
+    for day, reason, control, sent, ok, at, arm, bought, rub in rows:
         a = acc.get(reason)
         if a is None:
             continue
         if day == last_day:
             a["last"][1 if control else 0] += 1
-        if at < since:
+        if at < since or arm in friendtest.ARMS:      # проверка «когда просить» считается отдельно (friendtest.report)
             continue
         if at >= closed:
             a["waiting"] += 1
@@ -819,12 +877,15 @@ def report(con, now):
             if g["bot"] == gptgroups.BOT and ready else {}
         if g["key"] in arrived:
             extra, res = {"arrived": arrived[g["key"]]}, None
+        if g["key"] == reffriend.GROUP:
+            extra = {"test": friendtest.report(con, now)}
         groups.append(dict(g, last={"send": a["last"][0], "control": a["last"][1]}, waiting=a["waiting"], result=res,
                            baseline={"n": a["base"][0], "bought": a["base"][1]} if a["base"][0] else None, **extra))
-    sums = [sum(acc[k]["res"][i] for k in KEYS) for i in range(6)]
+    buys = [k for k in KEYS if k not in campaign.REF_GROUPS]    # у писем про друзей успех — друг, а не покупка
+    sums = [sum(acc[k]["res"][i] for k in buys) for i in range(6)]
     total = outcome(*sums) if sums[0] or sums[3] else None
     if total:
-        total["delivered"] = sum(acc[k]["delivered"] for k in KEYS)
+        total["delivered"] = sum(acc[k]["delivered"] for k in buys)
     sent_ever = con.execute("SELECT 1 FROM winback WHERE sent IS NOT NULL LIMIT 1").fetchone() is not None
     return {"now": now, "last_day": last_day, "pick_hour": PICK_HOUR, "control_pct": CONTROL_PCT,
             "window_days": WINDOW_DAYS, "result_days": RESULT_DAYS, "sending": sent_ever,

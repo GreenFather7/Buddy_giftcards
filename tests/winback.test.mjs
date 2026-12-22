@@ -66,3 +66,23 @@ test('название группы в блоке проекта — без пр
   assert.equal(shortTitle('Gram-бот: пора пополнить'), 'Пора пополнить');
   assert.equal(shortTitle('Рефералка: пригласи друзей'), 'Рефералка: пригласи друзей');
 });
+
+test('проверка «когда просить»: пока рано — говорим, когда ждать, потом — кто лучше', () => {
+  const { testLine, testVerdict } = load();
+  const plain = (text) => text.replace(/\s/g, ' ');
+  const arms = [{ arm: 'now', title: 'через 10 минут после покупки' }, { arm: 'day', title: 'на следующий день' }];
+  assert.equal(plain(testLine({ all: 0, n: 0 })), 'пока никого');
+  assert.equal(plain(testLine({ all: 21, n: 0 })), 'в проверке 21 человек');
+  assert.equal(plain(testLine({ all: 900, n: 400, rate: 4.25, again_rate: 31 })), 'привели друга 4,3% из 400 · купили снова 31%');
+  assert.match(plain(testVerdict({ state: 'soon', start: '2026-12-23', arms })), /^Начнём .*23/);
+  assert.match(plain(testVerdict({ state: 'waiting', first_results: '2026-12-31', arms })), /31/);
+  assert.equal(plain(testVerdict({ state: 'early', min: 300, arms })), 'Рано судить: нужно хотя бы по 300 человек в каждой половине');
+  assert.equal(testVerdict({ state: 'even', leader: null, arms }), 'Разницы пока не видно');
+  assert.equal(testVerdict({ state: 'sure', leader: 'now', arms }), 'Лучше всего работает: через 10 минут после покупки');
+});
+
+test('письма про друзей: считаем приведённых друзей, а не покупки', () => {
+  const plain = (text) => text.replace(/\s/g, ' ');
+  assert.equal(plain(load().friendsLine({ send: 1000, bought: 14, control: 200, control_bought: 2 })),
+    'Писали 1 000 человек, привели друга 1,4%; кому не писали — 1%');
+});
