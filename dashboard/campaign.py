@@ -279,13 +279,13 @@ OWN_WHERE = {**gptgroups.PLACEHOLDER_WHERE, "дата": "у групп «Кон�
 # покупки; lapsing — дней без покупок; dormant и away — раз в сколько дней пробовать вернуть.
 ARMS = {
     "premium": (("3", 3), ("1", 1)),
-    "premium_gift": (("7", 7), ("14", 14), ("30", 30)),
+    "premium_gift": (("10m", 0), ("3", 3)),       # сразу после покупки (premiumgift.py); 3 дня — кого сразу было нельзя
     "rhythm": (("1.25", 1.25), ("1.5", 1.5), ("2", 2.0)),
     "second": (("10", 10), ("14", 14), ("21", 21)),
     "lapsing": (("60", 60), ("75", 75)),
     "dormant": (("30", 30), ("60", 60)),          # раз в сколько дней пробовать вернуть тех, кто ушёл давно
 }
-CLASSIC = {"premium": "3", "premium_gift": "14", "rhythm": "1.5", "second": "14", "lapsing": "60",
+CLASSIC = {"premium": "3", "premium_gift": "3", "rhythm": "1.5", "second": "14", "lapsing": "60",
            "dormant": "60"}   # без подбора
 ARM_TITLES = {"premium": "за {} дн. до конца Premium", "premium_gift": "через {} дн. после покупки Premium",
               "rhythm": "пауза в {} раза дольше обычной", "second": "через {} дн. после покупки",
@@ -302,7 +302,10 @@ for _bot in ("steam", "gram"):
 ARMS[CART] = (("0.25", 0.25), ("2", 2), ("24", 24))
 CLASSIC[CART] = "2"
 ARM_TITLES[CART] = "через {} ч после брошенной оплаты"
-ARM_NAMES = {(CART, "0.25"): "через 15 мин после брошенной оплаты"}
+ARM_NAMES = {(CART, "0.25"): "через 15 мин после брошенной оплаты",
+             ("premium_gift", "10m"): "через 10 минут после покупки",
+             ("premium_gift", "3"): "через 3 дня, если раньше было нельзя"}
+FIXED_ARMS = ("premium_gift",)      # срок не подбирается по долям: он зависит от того, когда человек купил
 for _key, (_arms, _classic, _title) in gptgroups.ARMS.items():   # группы GPT-бота
     ARMS[_key], CLASSIC[_key], ARM_TITLES[_key] = _arms, _classic, _title
 ARMS["ref_invite"] = (("1", 1), ("3", 3))     # дней после удачной покупки — пока человек доволен
@@ -1214,7 +1217,7 @@ def lab(db, now, groups, sending_state, last_day):
                               p_best=chance.get(str(v["id"])) if v["status"] == "active" else None)
                          for v in all_variants if v["grp"] == key],
             "arms": [{"label": label, "title": ARM_NAMES.get((key, label)) or ARM_TITLES[key].format(label.replace(".", ",")),
-                      "share": ((learned.get("arms") or {}).get(key) or {}).get(label),
+                      "share": None if key in FIXED_ARMS else ((learned.get("arms") or {}).get(key) or {}).get(label),
                       "sent": astats[label][0], "bought": astats[label][1], "rate": _rate(astats[label][1], astats[label][0]),
                       "control": astats[label][2], "control_rate": _rate(astats[label][3], astats[label][2]),
                       "lift": (round(_rate(astats[label][1], astats[label][0]) - _rate(astats[label][3], astats[label][2]), 2)

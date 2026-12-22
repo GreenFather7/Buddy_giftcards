@@ -134,7 +134,7 @@ class PickTest(Base):
 class PremiumGiftTest(Base):
     def test_own_premium_gets_one_gift_offer_and_then_the_renewal(self):
         self.buy(1, ago(20), product="premium", qty=6)                               # 6 месяцев, куплен 20 дней назад
-        self.buy(2, ago(3), product="premium", qty=3)                                # купил 3 дня назад — рано
+        self.buy(2, ago(2), product="premium", qty=3)                                # купил 2 дня назад — рано
         self.buy(3, ago(20), product="premium", qty=6, self_=0)                      # дарил другу — свой не знаем
         got = self.picked()
         self.assertEqual(got[1], ("premium_gift", {"месяцев": 6, "товар": "premium"}))

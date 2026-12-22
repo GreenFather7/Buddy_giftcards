@@ -87,11 +87,11 @@ class EnrolTest(TestBase):
         self.assertEqual(self.enrolled(), {})
 
     def test_the_letter_is_about_what_he_has_just_bought(self):
-        self.paid(1, at(12), product="premium")
+        self.paid(1, at(12), product="gift")
         with self.arms(u1="now"):
             winback.assign_after(self.db, NOW, ("stars",))
         text = self.db.execute("SELECT params FROM winback").fetchone()[0]
-        self.assertIn("где купить Premium", text)
+        self.assertIn("где купить подарок в Telegram", text)
         self.assertIn('"fresh"', text)
 
     def test_the_letter_leaves_at_once(self):

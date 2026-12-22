@@ -155,7 +155,7 @@ class OtherProductsTest(Base):
                                          (3, "topup", "stars", reffriend.ANY[0]), (4, "roblox", "stars", "где пополнить Roblox"),
                                          (5, "steam", "steam", "где пополнить Steam"), (6, "gplay", "steam", "где купить гифт-карту"),
                                          (7, "topup", "gram", "где купить Gram")):
-            self.buy(uid, 40, product=product, bot=bot, qty=1); self.buy(uid, 5, product=product, bot=bot, qty=1)
+            self.buy(uid, 40, product=product, bot=bot, qty=1); self.buy(uid, 5, product=product, bot=bot, qty=1, self_=0)   # Premium себе — письмо про подарок
             reason, params = self.picked()[uid]
             self.assertEqual((params["где"], params["товар"]), (where, "regular"), product)
             self.assertEqual(reffriend.GROUPS[reason], bot)

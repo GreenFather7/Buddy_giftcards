@@ -48,7 +48,7 @@ import zlib
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from . import campaign, friendtest, gptgroups, gptwinback, reffriend
+from . import campaign, friendtest, gptgroups, gptwinback, premiumgift, reffriend
 from .gptjourney import SCHEMA as JOURNEY_SCHEMA
 from .gptpeople import SCHEMA as GPT_SCHEMA
 
@@ -107,8 +107,8 @@ GROUPS = (
      "text": campaign._NOW["premium"],
      "button": "Продлить Premium"},
     {"key": "premium_gift", "bot": "stars", "tier": 1, "title": "Подарить Premium",
-     "who": "Брал Telegram Premium себе, и он ещё долго действует: через 1–4 недели после покупки предлагаем "
-            "подарить Premium другу",
+     "who": "Взял Telegram Premium себе: через 10 минут после покупки предлагаем подарить Premium другу. Купил ночью — "
+            "утром, а кому уже писали на этой неделе — позже",
      "text": campaign._NOW["premium_gift"],
      "button": "Подарить Premium", "new": True},
     {"key": "rhythm", "bot": "stars", "tier": 2, "title": "Пора пополнить",
@@ -276,7 +276,7 @@ def _date_ru(dt):
 
 def _own_premium(now, own, arm):
     """Свой Premium ещё действует: «Кончается Premium» за 1–3 дня до конца, раньше — один раз «Подарить Premium»
-    (через свой срок после покупки и не позже чем за GIFT_QUIET дней до конца), иначе — никого."""
+    (кого не позвали сразу после покупки, — через 3 дня и не позже чем за GIFT_QUIET дней до конца), иначе — никого."""
     end = own[0] + timedelta(days=MONTH_DAYS * own[1])
     label, ahead = arm("premium")
     if now <= end <= now + timedelta(days=ahead):
@@ -284,7 +284,8 @@ def _own_premium(now, own, arm):
         return "premium", own[0], label, {"дата": _date_ru(end), "месяцев": own[1]}, ahead - left < FRESH_DAYS
     if end - now < timedelta(days=GIFT_QUIET):
         return NONE                         # скоро напомним продлить — до этого не пишем
-    label, after = arm("premium_gift")
+    label = campaign.CLASSIC["premium_gift"]             # сразу, через 10 минут, пишет assign_gift; здесь — кого не застали
+    after = dict(campaign.ARMS["premium_gift"])[label]
     age = (now - own[0]).total_seconds() / 86400
     if age < after:
         return NONE
@@ -789,6 +790,31 @@ def assign_carts(db, now, bots=None):
     return len(rows)
 
 
+def assign_gift(db, now, bots=None):
+    """В течение дня: кто взял Premium себе 10 минут назад (ночью — утром) — «Подарить Premium» (premiumgift.py). Контроль —
+    обычный, 15%. Возвращает, скольким пишем."""
+    if not premiumgift.is_open(now) or (bots is not None and "stars" not in bots) or not sending(db)[0]:
+        return 0
+    t, day = _dt(now), now[:10]
+    found = [b for b in premiumgift.buyers(db, t, GUEST_ID_BASE) if _may_write(db, t, b[0], REST_DAYS)]
+    if not found:
+        return 0
+    active, learned = campaign.variants(db), campaign.weights(db) or {}
+    rows = []
+    for uid, months in found:
+        params = dict({"месяцев": months}, **_params("stars", premiumgift.GROUP, months, "premium", None))
+        variant = campaign.variant_for(uid, day, premiumgift.GROUP, params, active, learned.get("variants"))
+        if variant is None:
+            continue
+        control = int(in_control(day, uid))
+        rows.append((day, uid, premiumgift.GROUP, control, now, months, premiumgift.ARM, None if control else variant,
+                     json.dumps(params, ensure_ascii=False), 1, str(int(now[11:13])), None))
+    db.executemany("INSERT OR IGNORE INTO winback(day,user_id,reason,control,at,qty,arm,variant,params,fresh,hour,hour_arm) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    db.commit()
+    return sum(1 for r in rows if not r[3])
+
+
 def assign_after(db, now, bots=None):
     """В течение дня: кто купил в боте звёзд 10 минут назад и кого можно просить посоветовать нас — в проверку «когда
     просить» (friendtest.py). Одной половине пишем сейчас, другой — на следующий день (assign). Правила те же: не чаще
@@ -796,7 +822,7 @@ def assign_after(db, now, bots=None):
     if not friendtest.is_open(now) or (bots is not None and "stars" not in bots) or not sending(db)[0]:
         return 0
     t, day = _dt(now), now[:10]
-    found = [b for b in friendtest.buyers(db, t, GUEST_ID_BASE) if _may_ask(db, t, b[0])]
+    found = [b for b in friendtest.buyers(db, t, GUEST_ID_BASE) if _may_write(db, t, b[0], REF_SILENT_DAYS if _silent(db, b[0]) else REF_EVERY_DAYS)]
     done = db.execute("SELECT COUNT(*) FROM winback WHERE day=? AND arm=?", (day, friendtest.NOW)).fetchone()[0]
     if not found or done >= friendtest.CAP:
         return 0
@@ -822,11 +848,11 @@ def assign_after(db, now, bots=None):
     return len(rows)
 
 
-def _may_ask(db, t, uid):
-    """Можно ли сейчас просить этого человека: сегодня не выбран, на этой неделе не писали, про друзей — в этом месяце
-    (или за три, если просили дважды и без толку), бота звёзд не заблокировал. Неделя — от самого письма, как при отправке (sender._hold)."""
+def _may_write(db, t, uid, friend_rest):
+    """Можно ли сейчас писать этому человеку: сегодня не выбран, на этой неделе не писали, бота звёзд не заблокировал.
+    friend_rest — столько дней молчим после письма про друга (для новой просьбы о друге — месяц или три).
+    Неделя — от самого письма, как при отправке (sender._hold)."""
     ago = lambda days: _fmt(t - timedelta(days=days))   # noqa: E731
-    friend_rest = REF_SILENT_DAYS if _silent(db, uid) else REF_EVERY_DAYS
     for reason, at, day, ok, written in db.execute(
             "SELECT reason, COALESCE(sent, at), day, ok, sent IS NOT NULL OR control=1 FROM winback WHERE user_id=?", (uid,)):
         if day == _fmt(t)[:10] or (ok == 0 and campaign.bot_of(reason) == "stars"):

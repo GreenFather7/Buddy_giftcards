@@ -205,6 +205,7 @@ class Syncer(threading.Thread):
             bots = getattr(sender, "bots", ("stars",)) if sender else ("stars",)
             n = winback.assign(self.store.db, self.store.now(), bots)
             n += winback.assign_carts(self.store.db, self.store.now(), bots)   # бросил оплату — в течение дня
+            n += winback.assign_gift(self.store.db, self.store.now(), bots)    # взял Premium себе — можно и подарить
             n += winback.assign_after(self.store.db, self.store.now(), bots)   # купил 10 минут назад — про друга
         except Exception:  # фоновый поток не должен умирать из-за возвратов
             self.store.db.rollback()
