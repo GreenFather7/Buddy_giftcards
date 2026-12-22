@@ -60,12 +60,12 @@ def running(con, t):
 
 def buyers(con, t, guest_from):
     """Кто купил в боте звёзд WAIT_MIN–LATE_MIN минут назад, с тех пор ничего не купил ни в одном боте и в проверке
-    ещё не был: [(человек, когда, товар)]."""
+    ещё не был: [(человек, когда, товар)]. +o.user_id — чтобы SQLite искал по времени, а не перебирал всех покупателей."""
     ago = lambda minutes: (t - timedelta(minutes=minutes)).strftime(FMT)   # noqa: E731
     return con.execute(
         "SELECT o.user_id, o.ts, o.product FROM orders o WHERE o.bot='stars' AND o.state=1 AND o.ts>? AND o.ts<=? "
         "AND NOT (o.product='premium' AND o.self=1) "         # взял Premium себе — письмо про подарок (premiumgift.py)
-        "AND o.user_id>0 AND o.user_id<? AND o.user_id NOT IN (SELECT user_id FROM friend_test) "
+        "AND +o.user_id>0 AND +o.user_id<? AND o.user_id NOT IN (SELECT user_id FROM friend_test) "
         "AND o.user_id NOT IN (SELECT user_id FROM users WHERE is_admin=1) "
         "AND NOT EXISTS(SELECT 1 FROM orders n WHERE n.user_id=o.user_id AND n.state=1 AND n.ts>o.ts) "
         "GROUP BY o.user_id ORDER BY o.ts", (ago(LATE_MIN), ago(WAIT_MIN), guest_from)).fetchall()

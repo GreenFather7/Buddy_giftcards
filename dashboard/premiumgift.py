@@ -22,12 +22,15 @@ def is_open(now):
 
 
 def buyers(con, t, guest_from):
-    """Кто взял Premium себе и с тех пор ничего не купил ни в одном боте (подарил сам — уже знает): [(человек, месяцев)]."""
+    """Кто взял Premium себе, уже 10 минут ничего не покупает и сам Premium никому не подарил: [(человек, месяцев)].
+    +o.user_id — чтобы SQLite искал по времени, а не перебирал всех покупателей."""
     ago = lambda **gap: (t - timedelta(**gap)).strftime(friendtest.FMT)   # noqa: E731
+    quiet = ago(minutes=friendtest.WAIT_MIN)
     return con.execute(
         "SELECT o.user_id, MAX(o.qty) FROM orders o WHERE o.bot='stars' AND o.state=1 AND " + OWN_PREMIUM +
-        " AND o.ts>? AND o.ts<=? AND o.user_id>0 AND o.user_id<? "
+        " AND o.ts>? AND o.ts<=? AND +o.user_id>0 AND +o.user_id<? "
         "AND o.user_id NOT IN (SELECT user_id FROM users WHERE is_admin=1) "
-        "AND NOT EXISTS(SELECT 1 FROM orders n WHERE n.user_id=o.user_id AND n.state=1 AND n.ts>o.ts) "
+        "AND NOT EXISTS(SELECT 1 FROM orders n WHERE n.user_id=o.user_id AND n.state=1 AND n.ts>o.ts "
+        "AND (n.ts>? OR (n.product='premium' AND n.self=0))) "
         "AND NOT EXISTS(SELECT 1 FROM friend_test f WHERE f.user_id=o.user_id AND f.at>=o.ts) "
-        "GROUP BY o.user_id ORDER BY o.ts", (ago(hours=LATE_HOURS), ago(minutes=friendtest.WAIT_MIN), guest_from)).fetchall()
+        "GROUP BY o.user_id ORDER BY o.ts", (ago(hours=LATE_HOURS), quiet, guest_from, quiet)).fetchall()

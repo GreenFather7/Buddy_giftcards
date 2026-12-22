@@ -38,6 +38,14 @@ class GiftTest(TestBase):
         self.assertEqual(self.rows(), {1: (GIFT, 0, premiumgift.ARM, True)})
         self.assertEqual(self.go(), 0)                                      # второй раз — никому
 
+    def test_stars_bought_along_with_premium_do_not_cancel_the_letter(self):
+        self.premium(1, at(16)); self.paid(1, at(14))                       # взял Premium, потом звёзды
+        self.premium(2, at(16)); self.paid(2, at(4))                        # ещё докупает — ждём
+        self.go()
+        winback.assign_after(self.db, NOW, ("stars",))                      # и про друга в тот же раз не просим
+        self.assertEqual({u: r[0] for u, r in self.rows().items()}, {1: GIFT})
+        self.assertEqual(self.enrolled(), {})
+
     def test_he_is_not_asked_about_a_friend_as_well(self):
         self.premium(1, at(12)); self.premium(2, at(12), own=0)
         winback.assign_after(self.db, NOW, ("stars",))
