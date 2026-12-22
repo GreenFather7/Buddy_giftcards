@@ -228,6 +228,7 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="wave" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="mute" d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
       <span>Звук оплат</span>
     </button>
+    <button class="link" id="widgetBtn" type="button" hidden>Виджет на айфон</button>
     <button class="link" id="partnersBtn" type="button" hidden>Партнёры</button>
     <button class="link" id="logout" type="button" hidden>Выйти</button>
   </footer>
@@ -303,6 +304,34 @@
   </div>
 </dialog>
 
+<dialog class="sheet" id="widget" aria-labelledby="widgetTitle">
+  <div class="drawer-head">
+    <div>
+      <div class="eyebrow">Айфон</div>
+      <h2 id="widgetTitle">Виджет на экран</h2>
+    </div>
+    <button class="icon-btn" id="widgetClose" type="button" aria-label="Закрыть">✕</button>
+  </div>
+  <div class="sheet-body">
+    <p class="muted">Откройте эту страницу на айфоне и пройдите четыре шага.</p>
+    <ol class="steps">
+      <li><strong>Установите Scriptable</strong><span class="muted">Бесплатное приложение, оно показывает виджет.</span>
+        <a class="btn" href="https://apps.apple.com/ru/app/scriptable/id1405459188" target="_blank" rel="noopener noreferrer">Открыть App Store</a></li>
+      <li><strong>Скопируйте виджет</strong><span class="muted">Действует сутки, на один телефон.</span>
+        <button class="btn primary" id="widgetCopy" type="button" disabled>Скопировать виджет</button></li>
+      <li><strong>Вставьте и нажмите ▶</strong><span class="muted">Откроется новый скрипт: вставьте в него скопированное, запустите один раз.</span>
+        <a class="btn" href="scriptable:///add">Открыть Scriptable</a></li>
+      <li><strong>Поставьте на экран</strong><span class="muted">Удерживайте экран «Домой» → «Изменить» → «Добавить виджет» → Scriptable. Потом удерживайте сам виджет → «Изменить виджет» → Script → ваш скрипт.</span></li>
+    </ol>
+    <p class="form-error" id="widgetError" role="alert" hidden></p>
+    <div id="widgetPhones" hidden>
+      <h3 class="phones-title">Подключённые телефоны</h3>
+      <ul class="partner-list" id="widgetList"></ul>
+    </div>
+    <p class="muted">Виджет видит только суммы, без покупателей.</p>
+  </div>
+</dialog>
+
 <div class="tooltip" id="tooltip" hidden role="status"></div>
 
 <!-- Круглая сумма: цифра на весь экран и монеты -->
@@ -327,6 +356,7 @@
 <script src="winback.js"></script>
 <script src="sound.js"></script>
 <script src="partners.js"></script>
+<script src="widget.js"></script>
 <script src="people.js"></script>
 <script src="app.js"></script>
 </body>

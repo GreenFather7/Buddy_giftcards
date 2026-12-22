@@ -422,6 +422,7 @@
   const Projects = window.BuddyProjects;                     // вкладка «Проекты»: smartAIbot и BuddyVPN — в projects.js
   const Sound = window.BuddySound;                           // звон монет и щелчки счётчика — в sound.js
   const Partners = window.BuddyPartners;                     // вход партнёров по ссылке — в partners.js
+  const Widget = window.BuddyWidget;                         // виджет для айфона — в widget.js
   const People = window.BuddyPeople;                         // аватарка, имя и чат покупателя — в people.js
   const AI_EVERY_MS = 60000;                                 // отчёт smartAIbot сервер обновляет раз в 5 минут
   const PROJ_EVERY_MS = 20000;                               // оплаты проектов сервер получает сразу, сводки — раз в 2 минуты
@@ -1674,6 +1675,7 @@
     S.sessionOk = true;
     $('logout').hidden = !session.auth;
     Partners.show(session);
+    Widget.show(session);
     if (!session.ok) showLogin();
   }
 
@@ -1800,6 +1802,8 @@
     add: $('partnerAdd'), error: $('partnerError'), invite: $('invite'), inviteFor: $('inviteFor'), inviteLink: $('inviteLink'),
     copy: $('inviteCopy'), share: $('inviteShare'), list: $('partnerList'), empty: $('partnerEmpty'),
   });
+  Widget.mount({ dialog: $('widget'), open: $('widgetBtn'), close: $('widgetClose'), copy: $('widgetCopy'), error: $('widgetError'),
+    phones: $('widgetPhones'), list: $('widgetList') });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   enterByLink().finally(tick);
 })();

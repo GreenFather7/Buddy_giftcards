@@ -21,7 +21,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import (campaign, events, gptjourney, gptpeople, gptstats, green, insights, live as live_data, paybot, queries,
-               vpnactions, winback, weekdays)
+               vpnactions, winback, weekdays, widget)
 from .sender import SEND_FROM, SEND_UNTIL
 from .partners import INVITE_DAYS, Partners
 
@@ -121,6 +121,10 @@ class Sessions:
         """Сколько секунд ещё действует вход (0 — не действует)."""
         return self.who(token, now).left
 
+    def fingerprint(self, text):
+        """Отпечаток кода или ключа виджета для базы: зависит от пароля, как и подпись входа."""
+        return hmac.new(self._key, b"widget:" + text.encode("utf-8"), hashlib.sha256).hexdigest()
+
 
 class Throttle:
     """Ограничение подбора пароля и ссылок партнёров.
@@ -214,6 +218,9 @@ def make_handler(config, store, syncer):
     partners = Partners(store.db_path) if config.password else None
     sessions = Sessions(config.password, store.secret("session_secret"), partners) if config.password else None
     throttle = Throttle()
+    # Виджеты телефонов — тоже только при пароле. Перебор их ключей считаем отдельно, чтобы не запереть вход владельцу.
+    widgets = widget.Widgets(store.db_path, sessions.fingerprint) if sessions else None
+    widget_throttle = Throttle()
     static_root = os.path.realpath(config.static_dir)
     people = getattr(syncer, "people", None)       # ники, имена и аватарки покупателей (None — выключено)
     live = getattr(syncer, "live", None)           # проекты smartAIbot и BuddyVPN (None — ключа нет)
@@ -463,13 +470,56 @@ def make_handler(config, store, syncer):
         def _owner_only(self):
             """Отказ (код и ответ), если пришёл не владелец; None — владелец, можно."""
             if partners is None:
-                return 404, {"error": "партнёры появляются, когда задан пароль"}
+                return 404, {"error": "это появляется, когда задан пароль"}
             visitor = self._visitor()
             if not visitor.left:
                 return 401, {"error": "нужен вход"}
             if visitor.partner is not None:
-                return 403, {"error": "партнёрами управляет только владелец"}
+                return 403, {"error": "этим управляет только владелец"}
             return None
+
+        def _refused_key(self, error):
+            """Неверный код или ключ виджета: 401, а после многих попыток с одного адреса — «подождите»."""
+            address = self._client()
+            wait = widget_throttle.wait(address)
+            if wait:
+                self._too_many(wait)
+                return
+            widget_throttle.fail(address)
+            self._json(401, {"error": error})
+
+        def _widget_key(self, body):
+            """Телефон впервые запустил виджет: одноразовый код меняем на ключ этого телефона."""
+            key = widgets.exchange((body or {}).get("code")) if widgets else None
+            if widgets is None:
+                self._json(404, {"error": "нет такого адреса"})
+            elif key is None:
+                self._refused_key("Код уже использован или устарел. Скопируйте текст виджета в статистике заново.")
+            else:
+                log.info("подключён виджет, адрес %s", self._client())
+                self._json(200, {"key": key})
+
+        def _widget(self):
+            """Цифры для виджета по ключу телефона: только суммы."""
+            kind, _, key = (self.headers.get("Authorization") or "").partition(" ")
+            if widgets is None:
+                self._json(404, {"error": "нет такого адреса"})
+            elif kind != "Bearer" or not widgets.check(key.strip()):
+                self._refused_key("Виджет отключён. Скопируйте его текст в статистике заново.")
+            elif not store.ready:
+                self._json(503, {"error": "Статистика загружает историю"})
+            else:
+                version = data_version()
+                body = cache.get("widget", version, 30)
+                if body is None:
+                    body = json.dumps(widget.summary(api("/api/live", {})), ensure_ascii=False).encode("utf-8")
+                    cache.put("widget", version, body)
+                self._send(200, body, "application/json; charset=utf-8")
+
+        def _widgets(self, body=None):
+            """Окно «Виджет»: подключённые телефоны, новый код, отключение. Только владелец."""
+            refusal = self._owner_only()
+            self._json(*(refusal or ((200, {"phones": widgets.listing()}) if body is None else widgets.manage(body))))
 
         def _set_cookie(self, token, max_age):
             # Если страница живёт в подпапке сайта (nginx передаёт X-Forwarded-Prefix),
@@ -547,6 +597,12 @@ def make_handler(config, store, syncer):
                 return
             if path == "/api/partners":
                 self._manage(body)
+                return
+            if path == "/api/widgets":
+                self._widgets(body or {})
+                return
+            if path == "/api/widget/key":
+                self._widget_key(body)
                 return
             if path.startswith("/api/winback/"):
                 self._campaign(path, body or {})
@@ -751,6 +807,12 @@ def make_handler(config, store, syncer):
                 if visitor.left and visitor.partner is not None:
                     out["partner"] = partners.name(visitor.partner)
                 self._json(200, out, extra)
+                return
+            if path == "/api/widget":
+                self._widget()
+                return
+            if path == "/api/widgets":
+                self._widgets()
                 return
             if path == "/api/partners":
                 refusal = self._owner_only()
