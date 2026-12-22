@@ -635,7 +635,7 @@ def rich_message(text, group, label, months=None, product=None, gift=None, card=
     bot = bot_of(group)
     # Анимированные эмодзи — из набора бота звёзд; у GPT-бота значки обычные (значок — в начале заголовка текста).
     table = {} if bot == gptgroups.BOT else dict(TEXT_EMOJI, **{"👑": premium})
-    if group in reffriend.GROUPS:               # про людей: сердце руками, рукопожатие…, а не звезда или сервис
+    if group in reffriend.GROUPS:               # про людей: свои утки (reffriend.ICONS), а не звезда или сервис
         head = _emoji(*reffriend.ICONS.get(product, reffriend.ICONS["regular"]))
     elif bot == "steam" or product == "games":   # значок сервиса: App Store, Steam, PlayStation, Roblox, Google Play…
         head = service_icon(product, card)

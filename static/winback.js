@@ -126,9 +126,9 @@
     const img = el('img', 'wb-head-emoji');
     img.src = 'icons/friend-' + (['inviter', 'came', 'fresh'].includes(product) ? product : 'regular') + '.webp';
     img.alt = '';
-    img.width = 26;
-    img.height = 26;
-    img.title = 'В Telegram этот значок анимированный';
+    img.width = 30;
+    img.height = 30;
+    img.loading = 'lazy';
     return img;
   }
 
