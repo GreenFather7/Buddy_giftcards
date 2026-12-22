@@ -11,7 +11,8 @@
   const share = (part, all) => (all > 0 ? Math.round(part / all * 100) + '%' : '—');
   // Что бот подставит каждому своё: подписи для плашек в тексте
   const SLOTS = { 'звёзды': 'сколько брал', 'дата': 'дата конца', 'имя': 'имя', gram: 'сколько Gram брал',
-    'сервис': 'что пополнял', 'что': 'что выбирал', 'баланс': 'баланс в USDT', 'тариф': 'Plus или Pro',
+    'сервис': 'что пополнял', 'что': 'что выбирал', 'баланс': 'баланс в USDT',
+    'друзья': 'сколько друзей привёл', 'раз': 'сколько раз покупал', 'тариф': 'Plus или Pro',
     'покупка': 'что брал последним', 'остаток': 'что осталось' };
 
   function plural(n, one, few, many) {
@@ -89,7 +90,7 @@
   }
 
   const HEAD_EMOJI = { premium: '⭐', premium_gift: '⭐', rhythm: '⭐', second: '⭐', first: '⭐', cart: '⭐',
-    ref_friend: '⭐', ref_invite: '🎁', ref_active: '🎁' };   // как campaign.HEAD_EMOJI
+    ref_invite: '🎁', ref_active: '🎁' };   // как campaign.HEAD_EMOJI
   const PRODUCT_HEAD = { gift: '🎁', topup: '💰' };   // у подарков в Telegram — значок того подарка, что человек дарил
   // Steam-бот — значок раздела товара (campaign.STEAM_HEAD), Gram-бот — значок Gram (campaign.GRAM_HEAD).
   const STEAM_HEAD = { appstore: '🍏', steam: '🎮', playstation: '🎮', roblox: '🎮' };
@@ -98,6 +99,7 @@
     if (grp.startsWith('steam_') || product === 'games') return '';   // у игр и карт — логотип сервиса (serviceLogo)
     if (grp.startsWith('gram_')) return '💎';
     if (grp === 'cart' && product === 'bear') return '🧸';      // медведя ещё не дарили: медведь в подарок
+    if (grp === 'ref_friend') return product === 'inviter' || product === 'came' ? '🤝' : '💛';   // как reffriend.ICONS
     return PRODUCT_HEAD[product] || HEAD_EMOJI[grp] || '';
   }
 

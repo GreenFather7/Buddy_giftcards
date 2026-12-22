@@ -57,8 +57,11 @@ class WhoTest(Base):
         self.buy(3, 1.5)                                                # только что купил впервые
         self.buy(4, 40); self.buy(4, 5)                                 # просто покупатель
         self.buy(5, 0.2)                                                # купил только что — подождём хотя бы день
+        self.buy(6, 8)                                                  # купил один раз и не вернулся — не просим
         got = self.picked()
-        self.assertEqual({u: p["товар"] for u, (_, p) in got.items()}, {1: "inviter", 2: "came", 3: "fresh", 4: "regular"})
+        self.assertEqual({u: p for u, (_, p) in got.items()},
+                         {1: {"товар": "inviter", "друзья": "друга"}, 2: {"товар": "came"}, 3: {"товар": "fresh"},
+                          4: {"товар": "regular", "раз": "2 раза"}})
         self.assertEqual({r for r, _ in got.values()}, {reffriend.GROUP})
 
     def test_mass_inviters_are_not_asked(self):
@@ -97,24 +100,36 @@ class WhoTest(Base):
         items.sort(key=lambda p: winback.queue_key(p, "2026-12-18"))
         self.assertEqual([p[0] for p in items if p[1] == reffriend.GROUP], [1, 3, 4])
 
-    def test_texts_wait_for_approval_and_promise_only_what_is_true(self):
+    def test_numbers_are_in_plain_russian(self):
+        self.assertEqual([reffriend.friends_text(n) for n in (1, 2, 5, 12, 21)],
+                         ["друга", "двух друзей", "пять друзей", "12 друзей", "21 друга"])
+        self.assertEqual([reffriend.times_text(n) for n in (2, 5, 12, 21, 23)], ["2 раза", "5 раз", "12 раз", "21 раз", "23 раза"])
+
+    def test_letters_wait_for_approval_and_sound_like_people(self):
         campaign.seed(self.db, winback.GROUPS, NOW)
         rows = self.db.execute("SELECT product, text, button, status FROM wb_variants WHERE grp=? ORDER BY id",
                                (reffriend.GROUP,)).fetchall()
         self.assertEqual({r[0] for r in rows}, set(reffriend.PRODUCTS))
         self.assertEqual({r[3] for r in rows}, {"pending"})
+        facts = {"друзья": "двух друзей", "раз": "5 раз"}
         for product, text, button, _ in rows:
             self.assertIsNone(campaign.check_variant(reffriend.GROUP, text, button), product)
-            self.assertIn("40% нашей прибыли", text)
-            self.assertNotRegex(text.lower(), "мишк|медвед|подар")      # бот дарит его только каждому второму новому
-            self.assertNotIn("  ", campaign.fill(text, {}))            # без имени текст остаётся целым
-            msg = campaign.rich_message(campaign.fill(text, {"имя": "Аня"}), reffriend.GROUP, button, product=product)
-            self.assertEqual(msg["blocks"][0]["type"], "heading")
-            head, body = text.split("\n")
-            self.assertEqual(head, "Привет, {имя}!")
-            self.assertLessEqual(len(body), 140)
-            self.assertEqual(msg["blocks"][0]["text"][0], campaign._emoji(*campaign.BUY_STAR))
+            self.assertNotRegex(text.lower(), "мишк|медвед|подар|—")       # мишку бот дарит только каждому второму новому
+            self.assertEqual("40%" in text, product == "inviter")          # про деньги — только кто уже знает про баланс
+            self.assertEqual(text.split("\n")[0], "Привет, {имя}!")
+            self.assertLessEqual(len(text), 260)
+            self.assertNotIn("  ", campaign.fill(text, facts))              # без имени текст остаётся целым
+            msg = campaign.rich_message(campaign.fill(text, dict(facts, имя="Аня")), reffriend.GROUP, button, product=product)
+            self.assertEqual([b["type"] for b in msg["blocks"]], ["heading", "paragraph", "paragraph", "buttons"])
+            self.assertEqual(msg["blocks"][0]["text"][0], reffriend.ICONS[product])      # про людей, а не звезда
             self.assertEqual(msg["blocks"][-1]["buttons"][0]["callback_data"], "MENU_REFERRAL")   # кому — не сказано
+
+    def test_the_first_weak_texts_are_replaced_while_nobody_got_them(self):
+        campaign.seed(self.db, winback.GROUPS, NOW)
+        for product, (old,) in reffriend.EARLIER.items():
+            self.db.execute("UPDATE wb_variants SET text=? WHERE grp=? AND product=?", (old, reffriend.GROUP, product))
+        campaign.seed(self.db, winback.GROUPS, NOW)
+        self.assertEqual(dict(self.db.execute("SELECT product, text FROM wb_variants WHERE grp=?", (reffriend.GROUP,))), reffriend.TEXTS)
 
 
 class ButtonTest(Base):
@@ -131,7 +146,7 @@ class ButtonTest(Base):
 
     def test_everyone_gets_his_own_link(self):
         variant = {"grp": reffriend.GROUP, "text": reffriend.TEXTS["regular"], "button": reffriend.BUTTON, "product": "regular"}
-        links = [sender.message(variant, {"имя": "Аня"}, uid)["rich_message"]["blocks"][-1]["buttons"][0]["url"] for uid in (5, 6)]
+        links = [sender.message(variant, {"имя": "Аня", "раз": "5 раз"}, uid)["rich_message"]["blocks"][-1]["buttons"][0]["url"] for uid in (5, 6)]
         self.assertIn("start%3D5&", links[0])
         self.assertIn("start%3D6&", links[1])
 

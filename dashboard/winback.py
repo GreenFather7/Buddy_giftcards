@@ -156,7 +156,7 @@ GROUPS = (
      "button": "Купить звёзды", "new": True},
     {"key": reffriend.GROUP, "bot": "stars", "tier": 7, "title": "Рефералка: посоветуйте другу",
      "who": "Покупал в боте звёзд за последние 3 месяца, раз в месяц. Первыми — кто уже приводил друзей, потом кто сам "
-            "пришёл от друга, потом новые покупатели, потом остальные. Кнопка сразу открывает выбор друга, сообщение со ссылкой готово",
+            "пришёл от друга, потом новые покупатели, потом кто покупал не один раз. Кнопка сразу открывает выбор друга, сообщение со ссылкой готово",
      "text": campaign._NOW[reffriend.GROUP],
      "button": reffriend.BUTTON, "new": True},
     {"key": "ref_invite", "bot": "stars", "tier": 7, "title": "Рефералка: пригласи друзей",
@@ -440,9 +440,11 @@ def _referrals(con, t, history, past, blocked, arm_weights, allow):
     except Exception:  # журнала действий нет — без этого признака
         opened = set()
     inviters, came, mass = reffriend.circles(con)
+    orders = reffriend.orders_count(con)
     # Новая рассылка началась (одобрен хоть один её текст) — прежнюю «Пригласи друзей» постоянным и дарящим не шлём:
     # они приводят хуже всех (967 писем — 8 друзей). Остаются те, кто сам смотрел реферальный раздел.
-    started = allow is not None and any(allow(0, reffriend.GROUP, {"товар": p}) for p in reffriend.ORDER)
+    started = allow is not None and any(allow(0, reffriend.GROUP, {"товар": p, "друзья": "друга", "раз": "2 раза"})
+                                        for p in reffriend.ORDER)
     out = []
     for uid in visits:
         if (uid, "stars") in blocked:
@@ -453,9 +455,9 @@ def _referrals(con, t, history, past, blocked, arm_weights, allow):
             continue
         age = (t - last[uid]).total_seconds() / 86400
         label, after = campaign.arm_for(uid, reffriend.GROUP, arm_weights)
-        product = reffriend.kind(uid, len(visits[uid]), age, inviters, came) if uid not in mass and age >= after else None
-        if product and (allow is None or allow(uid, reffriend.GROUP, {"товар": product})):
-            out.append((uid, reffriend.GROUP, None, label, {"товар": product}, age - after < FRESH_DAYS))
+        facts = reffriend.letter(uid, orders.get(uid, 0), age, inviters, came) if uid not in mass and age >= after else None
+        if facts and (allow is None or allow(uid, reffriend.GROUP, facts)):
+            out.append((uid, reffriend.GROUP, None, label, facts, age - after < FRESH_DAYS))
             continue
         if uid in owners:
             money = balance.get(uid) or 0

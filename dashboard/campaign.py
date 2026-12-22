@@ -239,6 +239,7 @@ PRODUCT_EARLIER = {
                                "прибыли с его покупок и шанс выиграть медведя.",),   # в игре — ещё и NFT-подарки
 }
 PRODUCT_EARLIER.update(gptgroups.PRODUCT_EARLIER)
+PRODUCT_EARLIER.update({(reffriend.GROUP, product): texts for product, texts in reffriend.EARLIER.items()})
 
 
 def last_product(product, bot="stars"):
@@ -257,19 +258,20 @@ def last_product(product, bot="stars"):
 BUY_STAR = ("6005661956931850799", "⭐")
 PREMIUM_STAR = ("6136464120779638846", "⭐")
 HEAD_EMOJI = {"premium": PREMIUM_STAR, "premium_gift": PREMIUM_STAR, "rhythm": BUY_STAR, "second": BUY_STAR,
-              "first": BUY_STAR, "ref_invite": (TEXT_EMOJI["🎁"], "🎁"), "ref_active": (TEXT_EMOJI["🎁"], "🎁"),
-              reffriend.GROUP: BUY_STAR}
+              "first": BUY_STAR, "ref_invite": (TEXT_EMOJI["🎁"], "🎁"), "ref_active": (TEXT_EMOJI["🎁"], "🎁")}
 HEAD_ONLY = {"rhythm": "⭐", "second": "⭐"}
 NAME_MAX = 24
 NAME_OK = re.compile(r"[^\W\d_]", re.U)  # в имени должна быть хоть одна буква
 NAME_SAFE = re.compile(r"[^\w\s'’-]", re.U)
-KNOWN = ("звёзды", "дата", "имя", "gram", "сервис", "что", "баланс") + tuple(gptgroups.PLACEHOLDERS)
+KNOWN = ("звёзды", "дата", "имя", "gram", "сервис", "что", "баланс", "друзья", "раз") + tuple(gptgroups.PLACEHOLDERS)
 OWN_PLACEHOLDER = dict({"дата": ("premium", "gpt_plan"), "звёзды": ("rhythm", "second"),   # чья подстановка: у других групп её нет
                         "сервис": ("rhythm", "second"), "gram": ("gram_rhythm", "gram_second", "gram_away"),
-                        "что": ("cart",), "баланс": ("ref_active",)}, **gptgroups.PLACEHOLDERS)
+                        "что": ("cart",), "баланс": ("ref_active",), "друзья": (reffriend.GROUP,), "раз": (reffriend.GROUP,)},
+                       **gptgroups.PLACEHOLDERS)
 OWN_WHERE = {**gptgroups.PLACEHOLDER_WHERE, "дата": "у групп «Кончается Premium» и «GPT: кончается тариф»", "звёзды": "у групп «Пора пополнить» и «Вторая покупка» бота звёзд",
              "сервис": "у групп «Пора пополнить» и «Вторая покупка» бота звёзд (для игр и карт)",
-             "gram": "у групп Gram-бота", "что": "у группы «Бросил оплату»", "баланс": "у группы «Уже приглашает»"}
+             "gram": "у групп Gram-бота", "что": "у группы «Бросил оплату»", "баланс": "у группы «Уже приглашает»",
+             "друзья": "у группы «Посоветуйте другу»", "раз": "у группы «Посоветуйте другу»"}
 
 # Сроки по группам: (метка, значение). premium — за сколько дней до конца Premium; premium_gift — дней после
 # покупки своего Premium; rhythm — во сколько раз пауза длиннее обычной; second — дней после единственной
@@ -638,6 +640,8 @@ def rich_message(text, group, label, months=None, product=None, gift=None, card=
             _emoji(*(PREMIUM_STAR if product == "premium" else BUY_STAR))
     elif bot == "gram":
         head = _emoji(*GRAM_HEAD)
+    elif group == reffriend.GROUP:              # про людей: рукопожатие или сердце, а не звезда
+        head = reffriend.ICONS.get(product, "💛")
     else:
         head = head_icon(product, gift) if product in PRODUCT_ACTIONS else \
             (_emoji(*HEAD_EMOJI[group]) if group in HEAD_EMOJI else None)

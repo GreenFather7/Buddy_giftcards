@@ -143,7 +143,7 @@
   const FOR_STEAM = { appstore: 'для App Store', steam: 'для Steam', playstation: 'для PlayStation', roblox: 'для Roblox',
     other: 'для других карт' };
   const FOR_REF = { loyal: 'для постоянных', opened: 'смотрели рефералку', gifter: 'дарят другим' };
-  const FOR_FRIEND = { inviter: 'уже приводили друзей', came: 'пришли от друга', fresh: 'первая покупка', regular: 'остальные покупатели' };
+  const FOR_FRIEND = { inviter: 'уже приводили друзей', came: 'пришли от друга', fresh: 'первая покупка', regular: 'покупали не один раз' };
   const FOR_CART = { stars_regular: 'для обычной цены звёзд', stars: 'для цены подписчика', premium: 'для Premium',
     gift: 'для подарков', bear: 'медведя ещё не дарили' };
   // GPT-бот (gptgroups.py): во что упёрся, упирался ли затихший в лимит, пользовался ли новичок ботом.
