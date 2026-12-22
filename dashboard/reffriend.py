@@ -151,6 +151,8 @@ def arrived(con):
 
 
 def rank(params):
-    """Место в очереди дня: меньше — раньше."""
-    product = (params or {}).get("товар")
-    return ORDER.index(product) if product in ORDER else len(ORDER)
+    """Место в очереди дня: меньше — раньше. Среди остальных сначала те, кто брал не звёзды: Premium, подарки, Steam, Gram
+    (замер 22.12.2026, купивших друзей на 1000 за месяц: Premium — 23, подарки — 19, Gram — 30, звёзды — 13)."""
+    product, item = (params or {}).get("товар"), (params or {}).get("брал")
+    place = ORDER.index(product) if product in ORDER else len(ORDER)
+    return place + (0.5 if product == "regular" and item == "stars" else 0)

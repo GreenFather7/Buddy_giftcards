@@ -104,6 +104,12 @@ class WhoTest(Base):
         items.sort(key=lambda p: winback.queue_key(p, "2026-12-18"))
         self.assertEqual([p[0] for p in items if p[1] == reffriend.GROUP], [1, 3, 4])
 
+    def test_premium_and_gift_buyers_go_before_star_buyers(self):
+        for uid, product in ((1, "stars"), (2, "premium"), (3, "stars"), (4, "gift"), (5, "stars")):
+            self.buy(uid, 40, product=product, qty=1); self.buy(uid, 5, product=product, qty=1)
+        items = sorted(winback.pick(self.db, NOW), key=lambda p: winback.queue_key(p, "2026-12-18"))
+        self.assertEqual({p[0] for p in items[:2]}, {2, 4})
+
     def test_numbers_are_in_plain_russian(self):
         self.assertEqual([reffriend.friends_text(n) for n in (1, 2, 5, 12, 21)],
                          ["друга", "двух друзей", "пять друзей", "12 друзей", "21 друга"])
