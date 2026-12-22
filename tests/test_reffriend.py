@@ -60,11 +60,12 @@ class WhoTest(Base):
         self.buy(3, 1.5)                                                # только что купил впервые
         self.buy(4, 40); self.buy(4, 5)                                 # просто покупатель
         self.buy(5, 0.2)                                                # купил только что — подождём хотя бы день
-        self.buy(6, 8)                                                  # купил один раз и не вернулся — не просим
+        self.buy(6, 8)                                                  # купил один раз на прошлой неделе — тоже просим
+        self.buy(7, 40)                                                 # один раз и больше месяца назад — уже не просим
         got = self.picked()
         same = {"где": "где взять звёзды", "брал": "stars"}
         self.assertEqual({u: p for u, (_, p) in got.items()},
-                         {1: dict(same, товар="inviter", друзья="друга"), 2: dict(same, товар="came"), 3: dict(same, товар="fresh"),
+                         {1: dict(same, товар="inviter", друзья="друга"), 2: dict(same, товар="came"), 3: dict(same, товар="fresh"), 6: dict(same, товар="fresh"),
                           4: dict(same, товар="regular", раз="2 раза")})
         self.assertEqual({r for r, _ in got.values()}, {reffriend.GROUP})
 
