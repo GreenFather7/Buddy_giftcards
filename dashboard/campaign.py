@@ -42,7 +42,7 @@ BOLD = re.compile(r"\*\*(.+?)\*\*", re.S)
 # от имени бота, поэтому нажатие обрабатывает сам бот и сразу открывает раздел.
 ACTIONS = {"premium": "premium", "premium_gift": "premium_gift", "rhythm": "stars", "second": "stars",
            "lapsing": "shop", "dormant": "shop", "first": "stars", "ref_invite": "ref", "ref_active": "ref_mine",
-           reffriend.GROUP: "ref"}
+           reffriend.GROUP: "ref", "steam_friend": "shop", "gram_friend": "shop"}
 # Новички: запустили бота и ничего не купили ни в одном из ботов — один раз, через 1 или 3 дня после запуска.
 FIRST_GROUPS = ("first", "steam_first", "gram_first", "gpt_first")
 # Бросил оплату: открыл экран оплаты в боте звёзд и не оплатил (pay_screens) — через 2 или 24 часа, ровно про то,
@@ -51,7 +51,7 @@ CART = "cart"
 # Реферальная программа бота звёзд: 40% прибыли (после эквайринга) с покупок приглашённых — в USDT на баланс, вывод
 # в CryptoBot; за приглашённого — ещё и попытка в игре (медведи и NFT-подарки). Успех этих групп — новый приглашённый за неделю
 # после сообщения (а не покупка самого человека).
-REF_GROUPS = ("ref_invite", "ref_active", reffriend.GROUP)
+REF_GROUPS = ("ref_invite", "ref_active") + tuple(reffriend.GROUPS)
 REF_PRODUCTS = {"loyal": "постоянные покупатели", "opened": "смотрели реферальную программу",
                 "gifter": "покупают подарки другим"}
 CART_PRODUCTS = {"stars_regular": "звёзды по обычной цене", "stars": "звёзды по цене подписчика",
@@ -148,8 +148,8 @@ def products_for(group):
         return CART_PRODUCTS
     if group == "ref_invite":
         return REF_PRODUCTS
-    if group == reffriend.GROUP:
-        return reffriend.PRODUCTS
+    if group in reffriend.GROUPS:
+        return {p: title for p, title in reffriend.PRODUCTS.items() if group == reffriend.GROUP or p in reffriend.BOT_PRODUCTS}
     if group in gptgroups.PRODUCTS:
         return gptgroups.PRODUCTS[group]
     return PRODUCTS if group in PRODUCT_GROUPS else STEAM_PRODUCTS if group in STEAM_PRODUCT_GROUPS else {}
@@ -224,7 +224,8 @@ PRODUCT_TEXTS = {   # тем, кто брал подарки или Gram, — н
                                  "пополнить Steam, App Store, PlayStation, Xbox и Google Play.", "Открыть Buddy"),
 }
 PRODUCT_TEXTS.update(gptgroups.PRODUCT_TEXTS)
-PRODUCT_TEXTS.update({(reffriend.GROUP, product): (text, reffriend.BUTTON) for product, text in reffriend.TEXTS.items()})
+PRODUCT_TEXTS.update({(group, product): (text, reffriend.BUTTON) for group in reffriend.GROUPS
+                      for product, text in reffriend.TEXTS.items() if group == reffriend.GROUP or product in reffriend.BOT_PRODUCTS})
 GPT_WHY = {"gpt_limit": "упёрся: ", "gpt_quiet": "затих, ", "gpt_first": "новичок: "}
 # Прошлые версии этих текстов → нынешние (с надписью кнопки), пока они никому не уходили.
 PRODUCT_EARLIER = {
@@ -263,15 +264,15 @@ HEAD_ONLY = {"rhythm": "⭐", "second": "⭐"}
 NAME_MAX = 24
 NAME_OK = re.compile(r"[^\W\d_]", re.U)  # в имени должна быть хоть одна буква
 NAME_SAFE = re.compile(r"[^\w\s'’-]", re.U)
-KNOWN = ("звёзды", "дата", "имя", "gram", "сервис", "что", "баланс", "друзья", "раз") + tuple(gptgroups.PLACEHOLDERS)
+KNOWN = ("звёзды", "дата", "имя", "gram", "сервис", "что", "баланс", "друзья", "раз", "где") + tuple(gptgroups.PLACEHOLDERS)
 OWN_PLACEHOLDER = dict({"дата": ("premium", "gpt_plan"), "звёзды": ("rhythm", "second"),   # чья подстановка: у других групп её нет
                         "сервис": ("rhythm", "second"), "gram": ("gram_rhythm", "gram_second", "gram_away"),
-                        "что": ("cart",), "баланс": ("ref_active",), "друзья": (reffriend.GROUP,), "раз": (reffriend.GROUP,)},
+                        "что": ("cart",), "баланс": ("ref_active",), "друзья": (reffriend.GROUP,), "раз": tuple(reffriend.GROUPS), "где": tuple(reffriend.GROUPS)},
                        **gptgroups.PLACEHOLDERS)
 OWN_WHERE = {**gptgroups.PLACEHOLDER_WHERE, "дата": "у групп «Кончается Premium» и «GPT: кончается тариф»", "звёзды": "у групп «Пора пополнить» и «Вторая покупка» бота звёзд",
              "сервис": "у групп «Пора пополнить» и «Вторая покупка» бота звёзд (для игр и карт)",
              "gram": "у групп Gram-бота", "что": "у группы «Бросил оплату»", "баланс": "у группы «Уже приглашает»",
-             "друзья": "у группы «Посоветуйте другу»", "раз": "у группы «Посоветуйте другу»"}
+             "друзья": "у группы «Посоветуйте другу»", "раз": "у групп «Посоветуйте другу»", "где": "у групп «Посоветуйте другу»"}
 
 # Сроки по группам: (метка, значение). premium — за сколько дней до конца Premium; premium_gift — дней после
 # покупки своего Premium; rhythm — во сколько раз пауза длиннее обычной; second — дней после единственной
@@ -307,8 +308,9 @@ for _key, (_arms, _classic, _title) in gptgroups.ARMS.items():   # группы 
 ARMS["ref_invite"] = (("1", 1), ("3", 3))     # дней после удачной покупки — пока человек доволен
 CLASSIC["ref_invite"] = "1"
 ARM_TITLES["ref_invite"] = "через {} дн. после покупки"
-ARMS[reffriend.GROUP], CLASSIC[reffriend.GROUP] = ARMS["ref_invite"], CLASSIC["ref_invite"]
-ARM_TITLES[reffriend.GROUP] = "не раньше {} дн. после покупки"
+for _key in reffriend.GROUPS:
+    ARMS[_key], CLASSIC[_key] = ARMS["ref_invite"], CLASSIC["ref_invite"]
+    ARM_TITLES[_key] = "не раньше {} дн. после покупки"
 ARMS["ref_active"] = (("30", 30), ("60", 60))  # раз в сколько дней тем, кто уже приглашает
 CLASSIC["ref_active"] = "30"
 ARM_TITLES["ref_active"] = "раз в {} дней"   # где «0,25 ч» читается хуже
@@ -393,7 +395,7 @@ _NOW = {
     # Бросил оплату, видел обычную цену: с подпиской на канал дешевле (кнопка подписки — сама, см. rich_message).
     "cart": "Привет, {имя}!\nВы выбирали **{что}**, но не оплатили. Подпишитесь на наш канал, и звёзды будут дешевле.",
 }
-_NOW[reffriend.GROUP] = reffriend.TEXTS["regular"]
+_NOW.update({_key: reffriend.TEXTS["regular"] for _key in reffriend.GROUPS})
 # Ещё варианты новых групп сразу на проверку: сравнивать есть с чем с первого дня.
 EXTRA = {
     "premium_gift": (("Привет, {имя}!\nКому из друзей пригодился бы Premium? Подарить его можно прямо в Buddy.",
@@ -623,25 +625,25 @@ def service_icon(product, card):
     return _emoji(*SERVICE_HEAD[key]) if key in SERVICE_HEAD else None
 
 
-def rich_message(text, group, label, months=None, product=None, gift=None, card=None, uid=None):
+def rich_message(text, group, label, months=None, product=None, gift=None, card=None, share=None):
     """InputRichMessage: первая строка — заголовок («Привет, Аня!»), если строк больше одной; остальные —
     абзацы; в конце — кнопка раздела в самом сообщении. У группы со своим значком (HEAD_EMOJI) он стоит
     в начале заголовка, а такой же эмодзи из текста убирается (HEAD_ONLY). Анимированный эмодзи есть в тексте
-    (или в заголовке) — кнопка без значка. months — срок Premium человека: от него значок 👑 в тексте и на кнопке. uid — кому пишем: у «Посоветуйте другу» кнопка
-    открывает выбор друга с его личной ссылкой (без uid — раздел «Реферальная программа»)."""
+    (или в заголовке) — кнопка без значка. months — срок Premium человека: от него значок 👑 в тексте и на кнопке. share — ссылка кнопки
+    «Отправить другу» (reffriend.share_url); без неё — раздел «Реферальная программа» или меню бота."""
     premium = premium_icon(months)
     bot = bot_of(group)
     # Анимированные эмодзи — из набора бота звёзд; у GPT-бота значки обычные (значок — в начале заголовка текста).
     table = {} if bot == gptgroups.BOT else dict(TEXT_EMOJI, **{"👑": premium})
-    if bot == "steam" or product == "games":   # значок сервиса: App Store, Steam, PlayStation, Roblox, Google Play…
+    if group in reffriend.GROUPS:               # про людей: сердце руками, рукопожатие…, а не звезда или сервис
+        head = _emoji(*reffriend.ICONS.get(product, reffriend.ICONS["regular"]))
+    elif bot == "steam" or product == "games":   # значок сервиса: App Store, Steam, PlayStation, Roblox, Google Play…
         head = service_icon(product, card)
     elif group == CART:                         # бросил оплату: медведь, звезда, звезда Premium или значок подарка
         head = _emoji(*BEAR_HEAD) if product == "bear" else head_icon("gift", gift) if product == "gift" else \
             _emoji(*(PREMIUM_STAR if product == "premium" else BUY_STAR))
     elif bot == "gram":
         head = _emoji(*GRAM_HEAD)
-    elif group == reffriend.GROUP:              # про людей: рукопожатие или сердце, а не звезда
-        head = reffriend.ICONS.get(product, "💛")
     else:
         head = head_icon(product, gift) if product in PRODUCT_ACTIONS else \
             (_emoji(*HEAD_EMOJI[group]) if group in HEAD_EMOJI else None)
@@ -656,8 +658,8 @@ def rich_message(text, group, label, months=None, product=None, gift=None, card=
     buttons = [button(group, label, premium, bare=bool(head or emoji_ids(blocks)), product=product)]
     if group == CART and product == "bear" and label.strip() != "Открыть Buddy":   # раздел того, что выбирал
         buttons[0] = dict(buttons[0], callback_data=CART_ACTIONS.get(card, "MENU_BUY_SELF"))
-    if group == reffriend.GROUP and uid:
-        buttons[0] = {"text": label, "style": BUTTON_STYLE, "url": reffriend.share_url(uid)}
+    if share:
+        buttons[0] = {"text": label, "style": BUTTON_STYLE, "url": share}
     if group == CART and product == "stars_regular":     # сначала подписаться (звёзды дешевле), потом купить заново
         buttons.insert(0, {"text": CHANNEL_BUTTON, "style": "primary", "url": CHANNEL_URL})
     blocks.append({"type": "buttons", "buttons": buttons})
@@ -716,7 +718,8 @@ def seed(db, groups, now):
                % ",".join("?" * len(PRODUCT_GROUPS)), PRODUCT_GROUPS)
     db.execute("UPDATE wb_variants SET product='stars_regular' WHERE source='base' AND product IS NULL AND grp=?", (CART,))
     db.execute("UPDATE wb_variants SET product='loyal' WHERE source='base' AND product IS NULL AND grp='ref_invite'")
-    db.execute("UPDATE wb_variants SET product='regular' WHERE source='base' AND product IS NULL AND grp=?", (reffriend.GROUP,))
+    db.execute("UPDATE wb_variants SET product='regular' WHERE source='base' AND product IS NULL AND grp IN (%s)"
+               % ",".join("?" * len(reffriend.GROUPS)), tuple(reffriend.GROUPS))
     # У Steam-бота первый текст групп «пора пополнить» и «вторая покупка» — для «других карт».
     db.execute("UPDATE wb_variants SET product='other' WHERE source='base' AND product IS NULL AND grp IN (%s)"
                % ",".join("?" * len(STEAM_PRODUCT_GROUPS)), STEAM_PRODUCT_GROUPS)
@@ -725,7 +728,7 @@ def seed(db, groups, now):
     for (grp, product), (text, label) in PRODUCT_TEXTS.items():
         why = (("бросил оплату: " + CART_PRODUCTS[product]) if grp == CART
                else ("пригласить друзей: " + REF_PRODUCTS[product]) if grp == "ref_invite"
-               else ("посоветовать другу: " + reffriend.PRODUCTS[product]) if grp == reffriend.GROUP
+               else ("посоветовать другу: " + reffriend.PRODUCTS[product]) if grp in reffriend.GROUPS
                else (GPT_WHY[grp] + PRODUCT_LABELS[product]) if grp in GPT_WHY
                else "для тех, кто в последний раз брал " + PRODUCT_LABELS[product])
         for old in PRODUCT_EARLIER.get((grp, product), ()):

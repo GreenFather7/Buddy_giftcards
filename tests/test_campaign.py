@@ -167,7 +167,7 @@ class VariantsTest(Base):
         texts = [t for (t,) in self.db.execute("SELECT text FROM wb_variants WHERE grp='premium'")]
         self.assertEqual(set(texts), {campaign._NOW["premium"]})                # старый текст обновлён
         self.assertEqual(campaign._NOW["premium"], "Привет, {имя}!\nВаш Premium закончится **{дата}**. Продлим?")
-        short = [t for g, t in campaign._NOW.items() if g != "ref_friend"]        # «Посоветуйте другу» — теплее и длиннее
+        short = [t for g, t in campaign._NOW.items() if not g.endswith("_friend")]        # «Посоветуйте другу» — теплее и длиннее
         for text in short + [g[0] for g in campaign.GENERIC.values()]:
             self.assertNotIn("—", text)                                  # обычными предложениями, без тире
             self.assertNotIn("касани", text)                             # и без «в пару касаний»

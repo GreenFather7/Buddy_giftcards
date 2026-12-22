@@ -17,7 +17,7 @@ from dashboard.store import Store  # noqa: E402
 
 NOW = "2026-12-16 17:30:00"          # среда
 T = datetime(2026, 12, 16, 17, 30)
-NOT_FRIEND = {"allow": lambda uid, group, params: group != "ref_friend"}   # «Посоветуйте другу» — своя проверка (test_reffriend.py)
+NOT_FRIEND = {"allow": lambda uid, group, params: not group.endswith("_friend")}   # «Посоветуйте другу» — своя проверка (test_reffriend.py)
 
 
 def ago(days, hours=0):

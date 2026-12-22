@@ -79,6 +79,8 @@ class LoginTest(WebTest):
         for path in ("/sw.js", "/app.js", "/icons/icon-192.png", "/icons/apple-touch-icon.png"):
             self.assertEqual(self.call("GET", path)[0], 200, path)
 
+        self.assertEqual(self.call("GET", "/icons/friend-came.webp")[1].getheader("Content-Type"), "image/webp")
+
         for path in ("/api/live", "/api/meta", "/api/buyers?from=2026-01-01&to=2026-02-01", "/api/user?id=1",
                      "/api/replay", "/api/missed?since=2026-01-01", "/api/ai", "/api/weekdays"):
             status, resp, body = self.call("GET", path)

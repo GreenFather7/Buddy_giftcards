@@ -159,6 +159,7 @@
     if (groupKey === 'cart') return FOR_CART;
     if (groupKey === 'ref_invite') return FOR_REF;
     if (groupKey === 'ref_friend') return FOR_FRIEND;
+    if (groupKey === 'steam_friend' || groupKey === 'gram_friend') return { fresh: FOR_FRIEND.fresh, regular: FOR_FRIEND.regular };
     if (groupKey === 'gpt_limit') return FOR_GPT_LIMIT;
     if (groupKey === 'gpt_quiet') return FOR_GPT_QUIET;
     if (groupKey === 'gpt_first') return FOR_GPT_FIRST;

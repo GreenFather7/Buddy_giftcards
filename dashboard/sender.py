@@ -27,7 +27,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import campaign, gptgroups, gptjourney
+from . import campaign, gptgroups, gptjourney, reffriend
 from .winback import CART_CAP, NEWBIE_CAP, REF_CAP, REST_DAYS, sending
 
 log = logging.getLogger("sender")
@@ -44,7 +44,7 @@ WAIT_MAX = 120                     # дольше по просьбе Telegram (
 RETRY_BAD = 600                    # Telegram отклонил само сообщение — пауза, чтобы не слать вслепую
 SEND = "sendRichMessage"
 # Проба: имя — настоящее, из профиля получателя; Premium — на 12 месяцев; подарок — медведь (№1 каталога бота).
-TEST_EXAMPLE = dict({"друзья": "двух друзей", "раз": "5 раз", "звёзды": "500\u00a0звёзд", "дата": "20 декабря", "месяцев": 12, "подарок": 1,   # подарок — медведь
+TEST_EXAMPLE = dict({"друзья": "двух друзей", "раз": "5 раз", "где": "где взять звёзды", "брал": "stars", "звёзды": "500\u00a0звёзд", "дата": "20 декабря", "месяцев": 12, "подарок": 1,   # подарок — медведь
                      "gram": "25 Gram", "сервис": "Steam", "что": "500\u00a0звёзд", "баланс": "12,50 USDT"},
                     **gptgroups.EXAMPLE)   # GPT: тариф, что брал, что осталось
 
@@ -57,6 +57,9 @@ def example_for(variant):
         premium = variant["product"] == "premium"
         example.update(что="Premium на 3 месяца" if premium else TEST_EXAMPLE["что"], карта="premium" if premium else "stars",
                        месяцев=3 if premium else TEST_EXAMPLE["месяцев"])
+    if variant["grp"] in reffriend.GROUPS and variant["grp"] != reffriend.GROUP:      # пример — про товар этого бота
+        item = reffriend.GROUPS[variant["grp"]]
+        example.update({"где": reffriend.WHAT[item][0], "брал": item})
     return example
 
 
@@ -130,8 +133,9 @@ def message(variant, params, uid=None):
     if text is None:
         return None
     params = params or {}
+    share = reffriend.share_url(uid, variant["grp"], params.get("брал")) if uid and variant["grp"] in reffriend.GROUPS else None
     return {"rich_message": campaign.rich_message(text, variant["grp"], variant["button"], params.get("месяцев"),
-                                                  variant.get("product"), params.get("подарок"), params.get("карта"), uid)}
+                                                  variant.get("product"), params.get("подарок"), params.get("карта"), share)}
 
 
 def emoji_note(wanted, sent):

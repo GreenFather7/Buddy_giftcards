@@ -156,8 +156,19 @@ GROUPS = (
      "button": "Купить звёзды", "new": True},
     {"key": reffriend.GROUP, "bot": "stars", "tier": 7, "title": "Рефералка: посоветуйте другу",
      "who": "Покупал в боте звёзд за последние 3 месяца, раз в месяц. Первыми — кто уже приводил друзей, потом кто сам "
-            "пришёл от друга, потом новые покупатели, потом кто покупал не один раз. Кнопка сразу открывает выбор друга, сообщение со ссылкой готово",
+            "пришёл от друга, потом новые покупатели, потом кто покупал не один раз. Письмо про то, "
+            "что он брал: звёзды, Premium, подарки. Кнопка сразу открывает выбор друга, сообщение со ссылкой готово",
      "text": campaign._NOW[reffriend.GROUP],
+     "button": reffriend.BUTTON, "new": True},
+    {"key": "steam_friend", "bot": "steam", "tier": 7, "title": "Steam-бот: посоветуйте другу",
+     "who": "Покупал в Steam-боте за последние 3 месяца не один раз или только что впервые, раз в месяц. Письмо про то, что "
+            "он пополнял. Реферальной программы в этом боте нет, поэтому про 40% не пишем",
+     "text": campaign._NOW["steam_friend"],
+     "button": reffriend.BUTTON, "new": True},
+    {"key": "gram_friend", "bot": "gram", "tier": 7, "title": "Gram-бот: посоветуйте другу",
+     "who": "Покупал в Gram-боте за последние 3 месяца не один раз или только что впервые, раз в месяц. Реферальной "
+            "программы в этом боте нет, поэтому про 40% не пишем",
+     "text": campaign._NOW["gram_friend"],
      "button": reffriend.BUTTON, "new": True},
     {"key": "ref_invite", "bot": "stars", "tier": 7, "title": "Рефералка: пригласи друзей",
      "who": "Купил 2 раза и больше или дарит подарки другим, а друзей ещё не приглашал: через 1–3 дня после покупки, "
@@ -419,14 +430,42 @@ def pick(con, now, arm_weights=None, sending_on=False, allow=None):
     for item in gpt:
         if item[1] in campaign.FIRST_GROUPS:
             best.setdefault(item[0], item)
+    for item in _friends(con, t, histories, past, blocked, arm_weights, allow):
+        best.setdefault(item[0], item)
     for item in _referrals(con, t, histories["stars"], past, blocked, arm_weights, allow):
         best.setdefault(item[0], item)            # рефералка — только кому сегодня не пишем про покупки
     return list(best.values())
 
 
+def _friends(con, t, histories, past, blocked, arm_weights, allow):
+    """«Посоветуйте другу» (reffriend.py): недавние покупатели ботов звёзд, Steam и Gram; письмо — про то, что человек
+    брал последним, пишет тот бот, где покупал (подходит нескольким — бот звёзд: там есть 40%). Про друзей одному
+    человеку — не чаще раза в REF_EVERY_DAYS на все боты."""
+    owners, came, mass = reffriend.circles(con)
+    orders = reffriend.orders_count(con)
+    out, taken = [], set()
+    for group, bot in reffriend.GROUPS.items():
+        visits, last, _, _, kind, _, service = histories[bot]
+        for uid in visits:
+            if uid in taken or uid in mass or (uid, bot) in blocked:
+                continue
+            mine = past.get(uid, ())
+            if any((t.date() - at.date()).days < REST_DAYS for _, at in mine) or \
+                    any(r in campaign.REF_GROUPS and (t - at).days < REF_EVERY_DAYS for r, at in mine):
+                continue
+            age = (t - last[uid]).total_seconds() / 86400
+            label, after = campaign.arm_for(uid, group, arm_weights)
+            item = reffriend.what(bot, kind[uid], service.get(uid))
+            known = (owners, came) if bot == "stars" else ()
+            facts = reffriend.letter(uid, orders.get(uid, 0), age, item, *known) if age >= after else None
+            if facts and (allow is None or allow(uid, group, facts)):
+                taken.add(uid)
+                out.append((uid, group, None, label, facts, age - after < FRESH_DAYS))
+    return out
+
+
 def _referrals(con, t, history, past, blocked, arm_weights, allow):
-    """Рефералка бота звёзд: «Посоветуйте другу» (reffriend.py), а кому её писать нельзя (текст ещё не одобрен) — прежние
-    группы. «Пригласи друзей» — кто купил 2 раза и больше или дарит подарки другим, а друзей ещё не
+    """Прежняя рефералка бота звёзд — кому не пишем «Посоветуйте другу» (_friends). «Пригласи друзей» — кто купил 2 раза и больше или дарит подарки другим, а друзей ещё не
     приглашал: через 1 или 3 дня после покупки (не позже REF_RECENT_DAYS); текст — для смотревших реферальный раздел,
     для дарящих или постоянных. «Уже приглашает» — есть приглашённые и на балансе от REF_MIN_BALANCE USDT: раз в 30
     или 60 дней. Про рефералку одному человеку — не чаще раза в REF_EVERY_DAYS."""
@@ -439,11 +478,9 @@ def _referrals(con, t, history, past, blocked, arm_weights, allow):
                                             "AND detail IN ('MENU_REFERRAL','MY_REFERRALS')")}
     except Exception:  # журнала действий нет — без этого признака
         opened = set()
-    inviters, came, mass = reffriend.circles(con)
-    orders = reffriend.orders_count(con)
     # Новая рассылка началась (одобрен хоть один её текст) — прежнюю «Пригласи друзей» постоянным и дарящим не шлём:
     # они приводят хуже всех (967 писем — 8 друзей). Остаются те, кто сам смотрел реферальный раздел.
-    started = allow is not None and any(allow(0, reffriend.GROUP, {"товар": p, "друзья": "друга", "раз": "2 раза"})
+    started = allow is not None and any(allow(0, reffriend.GROUP, {"товар": p, "друзья": "друга", "раз": "2 раза", "где": "где взять звёзды"})
                                         for p in reffriend.ORDER)
     out = []
     for uid in visits:
@@ -454,11 +491,6 @@ def _referrals(con, t, history, past, blocked, arm_weights, allow):
                 any(r in campaign.REF_GROUPS and (t - at).days < REF_EVERY_DAYS for r, at in mine):
             continue
         age = (t - last[uid]).total_seconds() / 86400
-        label, after = campaign.arm_for(uid, reffriend.GROUP, arm_weights)
-        facts = reffriend.letter(uid, orders.get(uid, 0), age, inviters, came) if uid not in mass and age >= after else None
-        if facts and (allow is None or allow(uid, reffriend.GROUP, facts)):
-            out.append((uid, reffriend.GROUP, None, label, facts, age - after < FRESH_DAYS))
-            continue
         if uid in owners:
             money = balance.get(uid) or 0
             if money < REF_MIN_BALANCE:
@@ -570,7 +602,7 @@ def queue_key(item, day):
     """Очередь дня: сначала «тёплые» группы; у новичков — кто только что дошёл до своего срока, у «Посоветуйте другу» —
     кто приводит чаще (reffriend.ORDER); внутри — случайный порядок дня: лимит отрезает без перекоса, контроль — вместе."""
     uid, reason, _, _, params, fresh = item
-    first = (0 if fresh else 1) if reason in campaign.FIRST_GROUPS else reffriend.rank(params) if reason == reffriend.GROUP else 1
+    first = (0 if fresh else 1) if reason in campaign.FIRST_GROUPS else reffriend.rank(params) if reason in reffriend.GROUPS else 1
     return TIER[reason], KEYS.index(reason), first, campaign.unit(uid, "order:" + day)
 
 
@@ -777,6 +809,7 @@ def report(con, now):
             a["base"][1] += 1 if bought else 0
     groups = []
     ready = _meta_json(con, "gpt_ready") or {}
+    arrived = reffriend.arrived(con)              # у ботов Steam и Gram — сколько друзей пришло по ссылке из письма
     for g in GROUPS:
         a = acc[g["key"]]
         res = outcome(*a["res"]) if a["res"][0] or a["res"][3] else None
@@ -784,6 +817,8 @@ def report(con, now):
             res["delivered"] = a["delivered"]
         extra = {"ready": (ready.get("groups") or {}).get(g["key"], 0), "ready_at": ready.get("at")} \
             if g["bot"] == gptgroups.BOT and ready else {}
+        if g["key"] in arrived:
+            extra, res = {"arrived": arrived[g["key"]]}, None
         groups.append(dict(g, last={"send": a["last"][0], "control": a["last"][1]}, waiting=a["waiting"], result=res,
                            baseline={"n": a["base"][0], "bought": a["base"][1]} if a["base"][0] else None, **extra))
     sums = [sum(acc[k]["res"][i] for k in KEYS) for i in range(6)]

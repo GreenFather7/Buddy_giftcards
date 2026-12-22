@@ -12,7 +12,7 @@
   // Что бот подставит каждому своё: подписи для плашек в тексте
   const SLOTS = { 'звёзды': 'сколько брал', 'дата': 'дата конца', 'имя': 'имя', gram: 'сколько Gram брал',
     'сервис': 'что пополнял', 'что': 'что выбирал', 'баланс': 'баланс в USDT',
-    'друзья': 'сколько друзей привёл', 'раз': 'сколько раз покупал', 'тариф': 'Plus или Pro',
+    'друзья': 'сколько друзей привёл', 'где': 'где взять звёзды или Premium…', 'раз': 'сколько раз покупал', 'тариф': 'Plus или Pro',
     'покупка': 'что брал последним', 'остаток': 'что осталось' };
 
   function plural(n, one, few, many) {
@@ -95,11 +95,13 @@
   // Steam-бот — значок раздела товара (campaign.STEAM_HEAD), Gram-бот — значок Gram (campaign.GRAM_HEAD).
   const STEAM_HEAD = { appstore: '🍏', steam: '🎮', playstation: '🎮', roblox: '🎮' };
 
+  const isFriend = (grp) => /_friend$/.test(grp);            // «Посоветуйте другу» трёх ботов (reffriend.GROUPS)
+
   function headIcon(grp, product) {
     if (grp.startsWith('steam_') || product === 'games') return '';   // у игр и карт — логотип сервиса (serviceLogo)
     if (grp.startsWith('gram_')) return '💎';
     if (grp === 'cart' && product === 'bear') return '🧸';      // медведя ещё не дарили: медведь в подарок
-    if (grp === 'ref_friend') return product === 'inviter' || product === 'came' ? '🤝' : '💛';   // как reffriend.ICONS
+    if (isFriend(grp)) return '';                          // анимированный значок картинкой (friendIcon)
     return PRODUCT_HEAD[product] || HEAD_EMOJI[grp] || '';
   }
 
@@ -116,6 +118,18 @@
       : 'В Telegram — анимированный значок сервиса';
     tile.append(Logos.svg(Logos.kind(name)));
     return tile;
+  }
+
+  /** «Посоветуйте другу»: в Telegram перед заголовком анимированный значок (reffriend.ICONS), здесь — он же картинкой. */
+  function friendIcon(grp, product) {
+    if (!isFriend(grp)) return null;
+    const img = el('img', 'wb-head-emoji');
+    img.src = 'icons/friend-' + (['inviter', 'came', 'fresh'].includes(product) ? product : 'regular') + '.webp';
+    img.alt = '';
+    img.width = 26;
+    img.height = 26;
+    img.title = 'В Telegram этот значок анимированный';
+    return img;
   }
 
   /** Одна строка сообщения: **так** — жирным, подстановки — плашками ({имя} — имя из профиля). */
@@ -151,7 +165,7 @@
       lines[0] = head + ' ' + lines[0];
     }
     lines.forEach((source, i) => bubble.append(line(source, i === 0 && lines.length > 1 ? 'wb-msg-head' : 'wb-msg-text')));
-    const logo = serviceLogo(grp, group.product);
+    const logo = friendIcon(grp, group.product) || serviceLogo(grp, group.product);
     if (logo && bubble.firstChild) bubble.firstChild.prepend(logo);
     if (grp === 'cart' && group.product === 'stars_regular') {   // сначала — подписка на канал скидки
       const sub = el('span', 'wb-msg-btn', 'Подписаться на канал');
@@ -159,7 +173,7 @@
       bubble.append(sub);
     }
     const btn = el('span', 'wb-msg-btn', group.button);
-    btn.title = grp === 'ref_friend' ? 'Кнопка открывает выбор друга: сообщение с личной ссылкой уже готово'
+    btn.title = isFriend(grp) ? 'Кнопка открывает выбор друга: сообщение со ссылкой уже готово'
       : grp.startsWith('gpt_') ? 'Кнопка открывает GPT-бота (он получит /start и покажет своё меню)'
       : 'Кнопка как в меню бота: сразу открывает раздел';
     bubble.append(btn);
@@ -168,6 +182,10 @@
 
   function groupResult(group, sending) {
     const box = el('div', 'wb-result');
+    if (group.arrived != null) {                  // боты Steam и Gram: кто кого позвал, не видно, но метка у друзей общая
+      box.append(el('p', 'wb-base', 'Друзей пришло по ссылке: '), el('p', 'wb-base-num', int(group.arrived)));
+      return box;
+    }
     const v = verdict(group.result);
     if (v) {
       box.append(bar(v.bar), numbers(v, group.result, false), el('p', 'wb-line', v.line));

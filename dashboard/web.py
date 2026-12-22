@@ -60,6 +60,7 @@ PREFIX_RE = re.compile(r"^/[A-Za-z0-9._~/-]{0,80}$")
 DIGITS_RE = re.compile(r"[0-9]{1,12}")       # срок и номер в куке: только ASCII-цифры (у «²» isdigit() тоже правда)
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
+mimetypes.add_type("image/webp", ".webp")    # Python 3.10 на сервере этого типа не знает
 
 
 class Visitor(typing.NamedTuple):
