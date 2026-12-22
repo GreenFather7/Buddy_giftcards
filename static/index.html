@@ -118,6 +118,28 @@
     <div id="chartTable" class="table-wrap" hidden></div>
   </section>
 
+  <!-- Дни недели: сколько обычно приносит каждый и все такие же дни подряд — «сегодня против всех вторников» -->
+  <section class="card" id="weekCard" data-v="trend" aria-labelledby="weekTitle" hidden>
+    <div class="card-head wrap">
+      <div>
+        <h2 id="weekTitle">Дни недели</h2>
+        <p class="muted" id="weekHint"></p>
+      </div>
+      <div class="controls">
+        <div class="seg small" id="weekSpan" role="group" aria-label="Сколько дней показать"></div>
+      </div>
+    </div>
+    <div class="week-body">
+      <div class="week-days" id="weekDays" role="group" aria-label="День недели"></div>
+      <div class="week-one">
+        <p class="week-say" id="weekSay"></p>
+        <p class="week-rank muted" id="weekRank"></p>
+        <p class="week-legend muted" id="weekLegend"></p>
+        <div class="chart" id="weekChart"></div>
+      </div>
+    </div>
+  </section>
+
   <section class="card" id="breakCard" data-v="split">
     <div class="card-head wrap">
       <div>
@@ -291,6 +313,7 @@
 <canvas class="party" id="party" aria-hidden="true" hidden></canvas>
 
 <script src="weekday.js"></script>
+<script src="weekcard.js"></script>
 <script src="land.js"></script>
 <script src="wall.js"></script>
 <script src="replay.js"></script>

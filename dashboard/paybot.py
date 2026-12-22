@@ -187,6 +187,12 @@ def bot_history(con, limit=BOT_HISTORY_DAYS):
 MOSCOW = dt.timezone(dt.timedelta(hours=3))
 
 
+def day_stars(con, day):
+    """Звёзды Pro за сутки по Москве; дня нет в базе — 0."""
+    row = con.execute("SELECT stars FROM pay_days WHERE day=?", (day,)).fetchone()
+    return row[0] if row else 0
+
+
 def pulse(con, rate, now=None):
     """Pro (Buddy Pay) для главного экрана: звёзды сегодня, вчера, неделю назад и за всё время — и в рублях по курсу звезды.
     Время оплат вход не отдаёт (только день), поэтому «к этому часу» — звёзды того дня в той же доле суток."""

@@ -80,7 +80,7 @@ class LoginTest(WebTest):
             self.assertEqual(self.call("GET", path)[0], 200, path)
 
         for path in ("/api/live", "/api/meta", "/api/buyers?from=2026-01-01&to=2026-02-01", "/api/user?id=1",
-                     "/api/replay", "/api/missed?since=2026-01-01", "/api/ai"):
+                     "/api/replay", "/api/missed?since=2026-01-01", "/api/ai", "/api/weekdays"):
             status, resp, body = self.call("GET", path)
             self.assertEqual(status, 401, path)
             self.assertIsNone(resp.getheader("WWW-Authenticate"))   # без окна браузера
@@ -190,6 +190,12 @@ class OpenTest(WebTest):
         self.assertEqual(self.call("GET", "/api/missed?since=2026-06-01%2009:00:00")[2]["orders"], [])
         self.assertEqual(self.call("GET", "/api/missed?since=yesterday")[0], 400)
         self.assertEqual(self.call("GET", "/api/missed")[0], 400)
+
+    def test_weekdays_and_the_usual_day_are_served(self):
+        self.store.ready = True
+        out = self.call("GET", "/api/weekdays?dim=product&val=stars")
+        self.assertEqual((out[0], out[2]["days"], out[2]["weeks"]), (200, [], 8))
+        self.assertIsNone(self.call("GET", "/api/live")[2]["usual"])              # истории ещё нет
 
     def test_smartaibot_section_is_off_without_a_key_and_shows_the_saved_report(self):
         # Без ключа раздел выключен

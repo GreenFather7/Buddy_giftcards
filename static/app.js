@@ -124,7 +124,7 @@
     trail: [{ preset: '30d' }], filter: null,
     metric: 'rub', grain: 'auto', view: 'chart', against: 'day', by: 'product', bsort: 'rub',
     tab: 'buyers', sort: 'rub', dir: 'desc', q: '', rows: [], total: 0,
-    ov: null, bd: null, seq: 0, feedIds: null, away: true, hold: false, catching: false, mark: null, caught: new Set(), touch: null, sessionOk: false, metaOk: false, pending: null, aiAt: 0, wbAt: 0, projAt: 0, aiOn: false, projOn: false,
+    ov: null, bd: null, week: null, seq: 0, feedIds: null, away: true, hold: false, catching: false, mark: null, caught: new Set(), touch: null, sessionOk: false, metaOk: false, pending: null, aiAt: 0, wbAt: 0, projAt: 0, aiOn: false, projOn: false,
     projSeen: null,                                          // оплаты проектов, уже прилетевшие кометой (null — ещё не загружали)
     projRows: null,                                          // оплаты проектов, уже стоявшие в ленте (null — лента ещё пуста)
     tilePrev: {}, tilesKey: null, chartKey: null, breakKey: null,
@@ -275,8 +275,9 @@
   }
 
   /* items: [{value|null, partial, axis}], o: {height, axis(v), cap(v), whole, strip, stripTitle, against,
-     stripFmt(v), tip(i) -> [nodes], pick(i), label, minLabel}
-     against — с чем сравнить каждый столбик (числа или null); нет — с предыдущим столбиком */
+     stripFmt(v), tip(i) -> [nodes], pick(i), label, minLabel, line}
+     against — с чем сравнить каждый столбик (числа или null); нет — с предыдущим столбиком
+     line — уровень для сравнения: пунктир через весь график */
   function drawBars(host, items, o) {
     const n = items.length;
     const W = Math.max(300, Math.floor(host.clientWidth || 600));
@@ -291,7 +292,7 @@
     const stagger = (el, i) => { if (o.animate) el.style.animationDelay = Math.round(i / Math.max(1, items.length) * 420) + 'ms'; };
     const pw = W - m.l - m.r, band = pw / Math.max(n, 1), bw = Math.max(1, Math.min(24, band - 2));
     const vals = items.map((it) => (it.value == null ? 0 : it.value));
-    const scale = niceScale(Math.max(0, ...vals), o.whole);
+    const scale = niceScale(Math.max(o.line || 0, ...vals), o.whole);
     const base = m.t + mainH;
     const y = (v) => base - (scale.max ? (v / scale.max) * mainH : 0);
 
@@ -394,6 +395,7 @@
       }
       root.append(g);
     });
+    if (o.line) root.append(s('line', { class: 'level', x1: m.l, x2: W - m.r, y1: y(o.line), y2: y(o.line), 'pointer-events': 'none' }));
     host.replaceChildren(root);
   }
 
@@ -411,6 +413,7 @@
 
   // ---------- живой экран: счётчик дня, плитки, темп, лента ----------
   const Weekday = window.BuddyWeekday;                       // «в прошлый вторник» — в weekday.js
+  const WeekCard = window.BuddyWeekCard;                     // блок «Дни недели» — в weekcard.js
   const Wall = window.BuddyWall;                             // глобус, кометы, монеты — в wall.js
   const Replay = window.BuddyReplay;                         // «звездопад за день» — в replay.js
   const Logos = window.BuddyLogos;                           // логотипы товаров — в logos.js
@@ -458,7 +461,8 @@
     };
   }
 
-  /** Строка под счётчиком: «▲ +12% вчера в это время 21 400 ₽» или «▼ −8% в прошлый вторник в это время 25 900 ₽». */
+  /** Строка под счётчиком: «▲ +12% вчера в это время 21 400 ₽», «▼ −8% в прошлый вторник в это время 25 900 ₽»
+   *  или «▲ +5% обычно по вторникам в это время 20 100 ₽» (середина последних восьми вторников, считает сервер). */
   const againstLine = (now, before, when) => h('span', { class: 'vs' }, deltaNode(delta(now, before)),
     h('span', { text: before ? when + ' в это время ' + rub(before) : when + ' к этому часу оплат не было' }));
 
@@ -471,7 +475,8 @@
     if (!Replay.running && !S.hold) {                         // пока летят оплаты дня или пропущенные, большим счётчиком управляет Replay
       Wall.odometer($('heroNum'), all.today);
       $('today').replaceChildren(...[againstLine(all.today, all.before, 'вчера'),
-        all.week && againstLine(all.today, all.week.before, Weekday.at(all.week.day))].filter(Boolean));
+        all.week && againstLine(all.today, all.week.before, Weekday.at(all.week.day)),
+        live.usual && againstLine(all.today, live.usual.same, Weekday.usually(live.now))].filter(Boolean));
     }
 
     // Во время обновления страница может минуту говорить со старым сервером: плиток дня и темпа у него ещё нет.
@@ -912,7 +917,17 @@
     document.querySelector('.filters').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
+  const weekKit = {
+    h, seg, drawBars, delta, deltaNode, ttRow, metrics: METRICS,
+    brief: (v, metric) => short(v) + (metric === 'rub' || metric === 'profit' ? ' ₽' : ''),
+    dayMonth: (day) => dm(ts(day + ' 00:00:00')),
+    dayFull: (day) => bucketTitle({ from: day + ' 00:00:00' }, 'day'),
+    open: (day) => drill({ from: day + ' 00:00:00', to: iso(plusDays(ts(day + ' 00:00:00'), 1)) }, 'day'),
+  };
+  const renderWeek = () => WeekCard.render(S.week, S.metric, S.filter ? ' · ' + S.filter.label : '', weekKit);
+
   function renderChart() {
+    renderWeek();
     const ov = S.ov, grain = ov.grain, meta = METRICS[S.metric];
     const g = GRAINS.find((x) => x[0] === grain);
     const p = period();
@@ -1434,22 +1449,23 @@
   async function reload() {
     const seq = ++S.seq;
     renderFilters();
-    for (const id of ['tiles', 'chartCard', 'breakCard', 'listCard']) $(id).classList.add('loadingfade');
+    for (const id of ['tiles', 'chartCard', 'weekCard', 'breakCard', 'listCard']) $(id).classList.add('loadingfade');
     try {
       const sc = scope();
-      const [ov, bd] = await Promise.all([
+      const [ov, bd, week] = await Promise.all([
         get('overview', Object.assign({ g: S.grain }, sc)),
         get('breakdown', Object.assign({ by: S.by }, sc)),
+        get('weekdays', { dim: sc.dim, val: sc.val }).catch(() => null),   // не ответил — без этого блока, остальное показываем
       ]);
       if (seq !== S.seq) return;
-      S.ov = ov; S.bd = bd;
+      S.ov = ov; S.bd = bd; S.week = week;
       if (METRICS[S.metric] == null) S.metric = 'rub';
       renderTiles(); renderChart(); renderBreakdown();
       await loadList(false);
     } catch (err) {
       if (seq === S.seq) setSync('err', 'Не получилось загрузить данные — пробую ещё раз');
     } finally {
-      if (seq === S.seq) for (const id of ['tiles', 'chartCard', 'breakCard', 'listCard']) $(id).classList.remove('loadingfade');
+      if (seq === S.seq) for (const id of ['tiles', 'chartCard', 'weekCard', 'breakCard', 'listCard']) $(id).classList.remove('loadingfade');
     }
   }
 

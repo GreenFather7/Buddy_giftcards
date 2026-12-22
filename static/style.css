@@ -701,6 +701,7 @@ button.tile:hover { border-color: rgba(255, 255, 255, .24); transform: translate
 .chart .gridline { stroke: var(--grid); stroke-width: 1; }
 .chart .baseline { stroke: var(--axis); stroke-width: 1; }
 .chart .bar.partial { fill-opacity: .4; }
+.chart .level { stroke: #fff; stroke-width: 1.5; stroke-dasharray: 5 4; }          /* белый: виден и на янтарных столбиках */
 .chart .up { fill: var(--good); }
 .chart .down { fill: var(--bad); }
 .chart .bar, .chart .up, .chart .down { transform-box: fill-box; transform-origin: 50% 100%; }
@@ -713,6 +714,26 @@ button.tile:hover { border-color: rgba(255, 255, 255, .24); transform: translate
 .chart .band:focus { outline: none; }
 .chart g.hot .band { fill: #fff; fill-opacity: .07; }
 .chart .bar.hot { filter: brightness(1.25); }
+
+/* ── Дни недели: слева семь дней с обычной суммой, справа все такие же дни подряд ── */
+.week-body { display: grid; grid-template-columns: minmax(270px, 360px) minmax(0, 1fr); gap: 28px; align-items: start; }
+.week-days { display: grid; gap: 2px; }
+.week-day { display: grid; grid-template-columns: 104px minmax(0, 1fr) 92px; align-items: center; gap: 10px; min-height: 40px; padding: 4px 10px;
+  border: 1px solid transparent; border-radius: var(--r-row); background: none; color: var(--text-2); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.week-day:hover { background: rgba(255, 255, 255, .04); color: var(--text); }
+.week-day:disabled { opacity: .5; cursor: default; }
+.week-day:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+.week-day[aria-pressed="true"] { border-color: rgba(247, 169, 40, .4); background: var(--series-soft); color: var(--text); font-weight: 650; }
+.week-day:not([aria-pressed="true"]) .track > i { opacity: .45; }
+.week-name small { display: block; color: var(--amber-hi); font-size: 11px; font-weight: 600; line-height: 1.1; }
+.week-sum { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.week-say { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 0; font-size: 14.5px; }
+.week-say b { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.week-rank { margin: 4px 0 0; font-size: 13.5px; }
+.week-legend { display: flex; align-items: center; gap: 7px; margin: 14px 0 0; font-size: 12.5px; }
+.week-legend i { width: 18px; border-top: 1.5px dashed #fff; }
+.week-legend b { color: var(--text); font-weight: 650; }
+@media (max-width: 900px) { .week-body { grid-template-columns: minmax(0, 1fr); gap: 18px; } }
 
 .tooltip {
   position: fixed; z-index: 50; pointer-events: none; max-width: 280px;
@@ -1208,6 +1229,8 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 }
 @media (max-width: 640px) {
   .hero-num { font-size: 60px; }
+  .wall-sub { font-size: 12.5px; }                           /* «обычно по понедельникам в это время…» — в одну строку */
+  .wall-sub .vs { gap: 0 7px; }
   .wall-proj { flex-wrap: wrap; gap: 0; }                    /* четыре проекта с шестизначной суммой не шире экрана */
   .wall-proj .wp { padding: 8px 6px; }
   .wall-proj .wp-sum { font-size: 19px; }

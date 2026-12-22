@@ -21,7 +21,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import (campaign, events, gptjourney, gptpeople, gptstats, green, insights, live as live_data, paybot, queries,
-               vpnactions, winback)
+               vpnactions, winback, weekdays)
 from .sender import SEND_FROM, SEND_UNTIL
 from .partners import INVITE_DAYS, Partners
 
@@ -46,8 +46,8 @@ LABELS = {
 }
 
 
-DATA_PATHS = ("/api/overview", "/api/breakdown", "/api/buyers", "/api/payments", "/api/user", "/api/replay", "/api/missed",
-              "/api/winback")
+DATA_PATHS = ("/api/overview", "/api/breakdown", "/api/weekdays", "/api/buyers", "/api/payments", "/api/user",
+              "/api/replay", "/api/missed", "/api/winback")
 
 TEST_PER_HOUR = 60       # пробных сообщений себе в час — не больше (одобрение пачки текстов — десятки проб подряд)
 SESSION_COOKIE = "buddy_session"
@@ -318,8 +318,9 @@ def make_handler(config, store, syncer):
                 try:
                     out.update(queries.live(with_con, store.now()))
                     out["feed"] = winback.mark_returns(with_con, out["feed"])   # купил после нашего сообщения
+                    rate = queries.star_rub(with_con, store.now()) if live is not None else None
+                    out["usual"] = weekdays.usual(with_con, out["now"], rate, pay is not None)   # обычный такой же день недели
                     if live is not None:                 # оплаты smartAIbot и VPN — своими кометами на том же глобусе
-                        rate = queries.star_rub(with_con, store.now())
                         out["projects"] = live_data.pulse(with_con, rate)
                         if pay is not None:              # Pro (Buddy Pay) — в общую сумму и своим столбиком
                             paybot.add_to_pulse(out["projects"], paybot.pulse(with_con, rate))
@@ -362,6 +363,8 @@ def make_handler(config, store, syncer):
             if path == "/api/overview":
                 a, b = period(q)
                 return queries.overview(con, a, b, q.get("g", "auto"), now, dim, val)
+            if path == "/api/weekdays":                    # все дни истории: «обычный вторник» и вторники подряд
+                return weekdays.report(con, now, dim, val)
             if path == "/api/breakdown":
                 a, b = period(q)
                 return queries.breakdown(con, q.get("by", "product"), a, b, now, dim, val)

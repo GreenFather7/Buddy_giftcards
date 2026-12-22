@@ -710,6 +710,11 @@ def _all_rub(con, rate, where="", args=()):
         " GROUP BY currency", args)}, rate)
 
 
+def day_rub(con, day, rate, until=None):
+    """Выручка обоих проектов за сутки по Москве, ₽; until (время UTC) — только до этого момента."""
+    return _all_rub(con, rate, " AND day=?" + (" AND paid_at<=?" if until else ""), (day, until) if until else (day,))
+
+
 def day_orders(con, day, rate, until=None):
     """Оплаты обоих проектов за сутки по Москве для «звездопада»: [секунда от начала суток, ₽] по порядку.
     until — только первые столько секунд суток (сегодня — до текущей минуты)."""
