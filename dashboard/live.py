@@ -154,6 +154,15 @@ def clean_subscriptions(rows):
     return out[:30]
 
 
+def clean_retention(rows):
+    """Сводка своей системы возврата бота: режим («shadow» — в тени), доля тех, кому пишет, и сколько подходят."""
+    row = next((r for r in rows if isinstance(r, dict) and r.get("kind") == "summary"), None) if isinstance(rows, list) else None
+    if row is None:
+        return {}
+    return {"mode": _text(row.get("mode"), 20), "share": _number(row.get("share")), "eligible": _count(row.get("eligible")),
+            "day": row["day"] if isinstance(row.get("day"), str) and DAY.match(row["day"]) else None}
+
+
 # ---- вход ----
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -204,7 +213,8 @@ class Live:
         self.db.executescript(SCHEMA)
         from .gptjourney import SCHEMA as JOURNEY_SCHEMA
         from .gptpeople import SCHEMA as PEOPLE_SCHEMA     # люди GPT для рассылок (создаёт и Store — на всякий случай)
-        self.db.executescript(PEOPLE_SCHEMA + JOURNEY_SCHEMA)
+        from .vpnwinback import SCHEMA as VPN_SCHEMA
+        self.db.executescript(PEOPLE_SCHEMA + JOURNEY_SCHEMA + VPN_SCHEMA)
         self.db.commit()
         self.client = client
         self.version = 0
@@ -297,7 +307,7 @@ class Live:
                 self.db.rollback()
                 raise
             try:                                  # «сейчас подходят» — отдельно: его сбой не отменяет профили
-                winback.gpt_ready(self.db, now)
+                winback.ready_now(self.db, now)
                 self.db.commit()
             except Exception as exc:
                 self.db.rollback()
@@ -402,6 +412,9 @@ class Live:
             try:
                 if time.time() >= full_at:
                     revision = self._load_all(product)
+                    if product == "vpn":
+                        self._vpn_pays()
+                        self.vpn_ready()
                     full_at = time.time() + FULL_EVERY
                 if time.time() >= agg_at:
                     self._aggregates(product)
@@ -460,6 +473,8 @@ class Live:
         if changed:
             if product == "ai":
                 self._gpt_pays()                  # рассылки GPT должны сразу видеть покупку («уже купил — не пишем»)
+            elif product == "vpn":
+                self._vpn_pays()                  # и рассылки VPN тоже
             self.version += 1
         return changed
 
@@ -476,7 +491,30 @@ class Live:
                 self.db.rollback()
                 log.warning("ai: оплаты GPT для рассылок: %s", exc)
 
-    def save_aggregates(self, product, daily, overview, subscriptions=None):
+    def _vpn_pays(self):
+        """Оплаты VPN для рассылок (vpn_pays) — заново из сохранённых оплат. Сбой не мешает оплатам."""
+        from . import gptpeople, queries, vpnwinback
+        with self._lock:
+            try:
+                now = self._bot_now_locked().strftime(FMT)
+                vpnwinback.sync_pays(self.db, gptpeople.shift_of(self.db), queries.star_rub(self.db, now))
+                self.db.commit()
+            except Exception as exc:              # иначе цикл проекта заново читал бы все оплаты на каждой попытке
+                self.db.rollback()
+                log.warning("vpn: оплаты VPN для рассылок: %s", exc)
+
+    def vpn_ready(self):
+        """Сколько людей сейчас подходит в каждую группу рассылок VPN — для вкладки «Возвраты»."""
+        from . import winback
+        with self._lock:
+            try:
+                winback.ready_now(self.db, self._bot_now_locked().strftime(FMT), "vpn")
+                self.db.commit()
+            except Exception as exc:              # подсчёт для вкладки: его сбой не должен останавливать оплаты
+                self.db.rollback()
+                log.warning("vpn: сколько подходит в группы VPN: %s", exc)
+
+    def save_aggregates(self, product, daily, overview, subscriptions=None, retention=None):
         with self._lock:
             for day, data in (d for d in (clean_daily(r) for r in daily or ()) if d):
                 self.db.execute("INSERT INTO live_daily(product,day,data) VALUES(?,?,?) "
@@ -485,17 +523,34 @@ class Live:
             extra = {"overview": clean_overview(overview)}
             if subscriptions is not None:
                 extra["subscriptions"] = clean_subscriptions(subscriptions)
+            if product == "vpn":
+                extra["retention"] = clean_retention(retention) or self._extra("vpn").get("retention")   # сводки нет — прежняя
             self.db.execute("INSERT INTO live_meta(key,value) VALUES(?,?) "
                             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                             ("extra_" + product, json.dumps(extra, ensure_ascii=False)))
             self.db.commit()
         self.version += 1
 
+    def _extra(self, product):
+        row = self.db.execute("SELECT value FROM live_meta WHERE key=?", ("extra_" + product,)).fetchone()
+        return json.loads(row[0]) if row else {}
+
+    def _own_mail(self):
+        """Своя система возврата VPN-бота: включат её — наши письма тем, кто не платил, замолчат (vpnwinback.own_mail).
+        Сбой раздела не мешает оплатам и сводкам: остаётся прошлое состояние."""
+        try:
+            return self.client.read("vpn", "retention", limit=PAGE).get("rows")
+        except AuthError:
+            raise
+        except ApiError as exc:
+            log.warning("vpn: своя система возврата бота: %s", exc)
+            return None
+
     def _aggregates(self, product):
         daily = self.client.read(product, "daily", limit=DAILY_DAYS).get("rows")
         overview = (self.client.read(product, "overview").get("rows") or [None])[0]
         subs = self.client.read(product, "subscriptions", limit=PAGE).get("rows") if product == "vpn" else None
-        self.save_aggregates(product, daily, overview, subs)
+        self.save_aggregates(product, daily, overview, subs, self._own_mail() if product == "vpn" else None)
         if product == "ai":                       # лимиты и модели есть только у GPT
             try:
                 self.save_gpt(product, *self._gpt_fetch(product))

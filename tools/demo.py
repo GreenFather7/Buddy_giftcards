@@ -542,6 +542,7 @@ def seed_vpn_actions(live, rnd, now):
     live.db.executescript(vpnactions.SCHEMA)
     vpnactions.save(live.db, [t for t in (vpnactions.clean(r) for r in rows) if t])
     live.db.commit()
+    live.vpn_ready()                              # «Сейчас подходят» у групп рассылок VPN
 
 
 DEMO_MODELS = (("chat", "gpt-luna", 4000), ("chat", "or:anthropic/claude-haiku-5.5", 60), ("chat", "or:openai/gpt-5.5", 300),

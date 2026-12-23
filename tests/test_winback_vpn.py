@@ -1,0 +1,262 @@
+"""Рассылки VPN-бота: когда кончается подписка, кто в какую группу попадает, тексты, отправка и итог по оплатам VPN.
+
+Запуск: python3 -m unittest discover -s tests
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from dashboard import campaign, live, sender, vpngroups as vg, vpnwinback as vw, winback  # noqa: E402
+from dashboard.store import Store  # noqa: E402
+
+NOW = "2026-12-23 17:30:00"          # среда, часы бота = Москва
+T = datetime(2026, 12, 23, 17, 30)
+
+
+def ago(days, hours=0):
+    return (T - timedelta(days=days, hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def utc_ago(days, hours=0):
+    return (T - timedelta(days=days, hours=hours + 3)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+class FakeBot:
+    def __init__(self, name=None):
+        self.sent, self.name = [], name
+
+    def call(self, method, payload=None):
+        if method == "getChat":
+            if not self.name:
+                raise sender.TelegramError(400, "Bad Request: chat not found")
+            return {"first_name": self.name}
+        self.sent.append(payload)
+        return {"message_id": len(self.sent), "rich_message": payload.get("rich_message")}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.store = Store(os.path.join(self.dir.name, "t.db"))
+        self.db = self.store.db
+        self.n = 0
+        self.db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('time_offset','10800')")
+        campaign.seed(self.db, winback.GROUPS, ago(100))
+
+    def tearDown(self):
+        self.db.close()
+        self.dir.cleanup()
+
+    def pay(self, uid, ts, title="1 мес.", units=None, no=1, rub=100, name="Аня"):
+        self.n += 1
+        self.db.execute("INSERT INTO vpn_pays(id,user_id,ts,rub,title,units,no,name) VALUES(?,?,?,?,?,?,?,?)",
+                        ("p%d" % self.n, uid, ts, rub, title, units, no, name))
+
+    def act(self, uid, action, days=0, hours=0, channel="bot", kind="sent"):
+        self.n += 1
+        at = utc_ago(days, hours)
+        self.db.execute("INSERT INTO vpn_actions(event_id,at,day,telegram_id,channel,kind,action) VALUES(?,?,?,?,?,?,?)",
+                        ("e%d" % self.n, at, at[:10], str(uid), channel, kind, action))
+
+    def picked(self, **kw):
+        return {uid: (group, params) for uid, group, _, _, params, _ in winback.pick(self.db, NOW, **kw)}
+
+
+class TermTest(unittest.TestCase):
+    def test_months_come_from_title_or_old_units(self):
+        for title, units, want in (("1 мес.", None, 1), ("12 мес. · 2 устройства", None, 12), ("+1 device", 130, 0),
+                                   ("basic / monthly", 70, 1), ("basic / monthly", 210, 1), ("basic", 420, None), ("basic / quarterly", 210, None), (None, None, None)):
+            self.assertEqual(vw.months_of(title, units), want, (title, units))
+
+    def test_early_renewal_adds_up_and_break_starts_again(self):
+        day = lambda d: datetime(2026, 1, 1) + timedelta(days=d)  # noqa: E731
+        self.assertEqual(vw.term_end([(day(0), 1)]), day(30))
+        self.assertEqual(vw.term_end([(day(0), 1), (day(20), 1)]), day(60))          # продлил заранее
+        self.assertEqual(vw.term_end([(day(0), 1), (day(50), 1)]), day(80))          # был перерыв
+        self.assertEqual(vw.term_end([(day(0), 1), (day(5), 0)]), day(30))           # ещё одно устройство срока не даёт
+
+    def test_unknown_term_waits_for_the_bot_to_say_it_ended(self):
+        start, told = datetime(2026, 10, 1), datetime(2026, 12, 10)
+        self.assertIsNone(vw.term_end([(start, None)]))
+        self.assertEqual(vw.term_end([(start, None)], told), told)
+        self.assertIsNone(vw.term_end([(told, None)], start))                         # показал до этой покупки
+
+    def test_outage_days(self):
+        self.assertTrue(vw.in_outage(datetime(2026, 12, 7)))
+        self.assertTrue(vw.in_outage(datetime(2026, 12, 18, 23, 59)))
+        self.assertFalse(vw.in_outage(datetime(2026, 12, 19, 12)))
+
+
+class GroupsTest(Base):
+    def test_ended_subscription_by_reason(self):
+        self.pay(1, ago(38))                                                          # кончилась 15.12 — оплата лежала
+        self.pay(2, ago(70), no=1), self.pay(2, ago(55), no=2)                        # продлил заранее, кончилась 13.12
+        self.pay(3, ago(60), no=5)                                                    # кончилась 23.11, пятая покупка
+        self.pay(4, ago(60), no=1)
+        got = self.picked()
+        self.assertEqual(got[1], (vg.BACK, {"товар": "outage", "имя": "Аня"}))
+        self.assertEqual(got[2], (vg.BACK, {"товар": "outage", "раз": "2 раза", "имя": "Аня"}))
+        self.assertEqual(got[3][1], {"товар": "many", "раз": "5 раз", "имя": "Аня"})
+        self.assertEqual(got[4][1]["товар"], "once")
+
+    def test_active_just_ended_and_long_gone_are_left_alone(self):
+        self.pay(1, ago(10))                                                          # действует
+        self.pay(2, ago(32))                                                          # кончилась 2 дня назад — рано
+        self.pay(3, ago(130))                                                         # кончилась больше 3 месяцев назад
+        self.pay(4, ago(100), title="basic", units=420)                               # срока не знаем
+        self.pay(5, ago(5), title="+1 device", units=130)                             # только устройство
+        self.pay(6, ago(60)), self.act(6, "payment_success", 1)                        # заплатил, оплата ещё не дошла
+        self.pay(7, ago(60)), self.act(7, "tribute_active", 2)                         # автопродление работает
+        self.assertEqual(self.picked(), {})
+
+    def test_cart_needs_an_unpaid_invoice_and_no_live_term(self):
+        self.act(1, "tribute_checkout", 1, 2, "api", "success")
+        self.act(2, "tribute_checkout", 1, 2, "api", "success"), self.act(2, "payment_success", 1, 1)
+        self.act(3, "payment_methods", 1, 2), self.pay(3, ago(10))                     # впереди ещё 20 дней
+        self.act(4, "payment_methods", 1, 2), self.pay(4, ago(29))                     # кончается завтра
+        self.act(5, "payment_methods", 0, 3)                                           # сегодня — рано
+        got = self.picked()
+        self.assertEqual({u: g for u, (g, _) in got.items()}, {1: vg.CART, 4: vg.CART})
+
+    def test_people_without_payments(self):
+        self.act(1, "app_question", 5), self.act(1, "ready", 5)                        # получил ключ
+        self.act(2, "app_question", 2)                                                 # не ответил
+        self.act(3, "app_question", 2), self.act(3, "app_no", 2, kind="tap")           # нет приложения
+        self.act(4, "app_question", 5), self.act(4, "ready", 5), self.act(4, "paid", 5, channel="ledger", kind="receipt")
+        self.act(5, "app_question", 0, 5)                                              # сегодня
+        self.act(6, "expired", 4)                                                      # бот показал: закончилась
+        got = self.picked()
+        self.assertEqual({u: (g, p.get("товар")) for u, (g, p) in got.items()},
+                         {1: (vg.TRIAL, None), 2: (vg.SETUP, "silent"), 3: (vg.SETUP, "noapp"), 6: (vg.BACK, "once")})
+
+    def test_own_mail_of_the_bot_silences_letters_to_non_payers(self):
+        self.act(2, "app_question", 2)
+        self.pay(3, ago(60))
+        self.db.execute("INSERT INTO live_meta(key,value) VALUES('extra_vpn',?)",
+                        (json.dumps({"retention": {"mode": "shadow", "share": 0}}),))
+        self.assertEqual(set(self.picked()), {2, 3})                                   # «в тени» — бот не пишет
+        self.db.execute("UPDATE live_meta SET value=? WHERE key='extra_vpn'",
+                        (json.dumps({"retention": {"mode": "live", "share": 0.5}}),))
+        self.assertEqual(set(self.picked()), {3})
+
+    def test_common_rules_hold(self):
+        for uid in (1, 2, 3, 4, 5):
+            self.pay(uid, ago(60))
+        add = "INSERT INTO winback(day,user_id,reason,control,at,sent,ok,error) VALUES(?,?,?,0,?,?,?,?)"
+        self.db.execute(add, (ago(3)[:10], 1, "rhythm", ago(3), ago(3), 1, None))      # другой бот писал на этой неделе
+        self.db.execute(add, (ago(20)[:10], 2, vg.BACK, ago(20), ago(20), 1, None))    # про это уже писали в этом месяце
+        self.db.execute(add, (ago(40)[:10], 3, vg.BACK, ago(40), ago(40), 0, "заблокировал бота"))
+        self.db.execute("INSERT INTO orders(kind,id,user_id,ts,seen,product,channel,method,label,rub,profit,qty,title,state,self,bot) "
+                        "VALUES(0,1,4,?,?,'stars','bot','SBP','',500,10,100,'',1,1,'stars')", (ago(1), ago(1)))
+        self.assertEqual({u for u, (group, _) in self.picked().items() if group == vg.BACK}, {5})
+
+    def test_hour_is_when_a_person_pays_or_comes(self):
+        self.pay(1, "2026-11-01 20:10:00"), self.act(2, "app_question", 2, 5)
+        self.assertEqual(vw.hours(self.db, [1, 2]), {1: campaign.send_hour({20: 1}, 20), 2: campaign.send_hour({12: 1})})
+
+
+class TextsTest(Base):
+    def test_every_text_waits_for_approval_and_reads_well(self):
+        rows = [v for v in campaign.variants(self.db, ("pending", "active", "off")) if v["grp"].startswith("vpn_")]
+        self.assertEqual({(v["grp"], v["product"]) for v in rows}, set(vg.base_texts()))
+        for v in rows:
+            self.assertEqual(v["status"], "pending")
+            self.assertIsNone(campaign.check_variant(v["grp"], v["text"], v["button"]))
+            head, body = v["text"].split("\n")
+            self.assertEqual(head, "Привет, {имя}!")
+            for bad in ("—", "магазин", "блокиров", "бесплатн", "Buddy", "пробный"):
+                self.assertNotIn(bad, body.lower() if bad != "Buddy" else body)
+            self.assertLessEqual(len(body), 170)
+        self.assertEqual(len({v["text"] for v in rows}), len(rows))
+        self.assertEqual({v["product"] for v in rows if v["note"]}, {"noapp"})          # подсказка — только у одного
+
+    def test_letter_has_own_icon_and_opens_renewal(self):
+        icons = set()
+        for (group, product), (text, label) in vg.base_texts().items():
+            blocks = campaign.rich_message(text.replace("{имя}", "Аня").replace("{раз}", "5 раз"), group, label, product=product)["blocks"]
+            self.assertEqual(blocks[0]["text"][0]["type"], "custom_emoji")
+            icons.add(blocks[0]["text"][0]["custom_emoji_id"])
+            url = blocks[-1]["buttons"][0]["url"]
+            self.assertEqual(url, "https://t.me/Buddy_vpnbot?start=" + ("buddy_return" if group == vg.SETUP else "renew"))
+        self.assertEqual(len(icons), len(vg.base_texts()))
+
+
+class FlowTest(Base):
+    def approve(self, group, product=None):
+        vid = next(v["id"] for v in campaign.variants(self.db, ("pending",)) if v["grp"] == group and v["product"] == product)
+        campaign.decide(self.db, vid, "approve", ago(1))
+        return vid
+
+    def test_only_approved_letters_go_and_payment_cancels_them(self):
+        self.approve(vg.BACK, "outage")
+        for uid in range(1, 41):
+            self.pay(uid, ago(38), name=None if uid == 1 else "Аня")
+        self.pay(90, ago(60))                                                           # его текст не одобрен
+        self.db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('wb_send','on')")
+        winback.assign(self.db, NOW, bots=("vpn",))
+        rows = self.db.execute("SELECT user_id, control FROM winback WHERE reason=?", (vg.BACK,)).fetchall()
+        self.assertEqual({u for u, _ in rows}, set(range(1, 41)))
+        treated = [u for u, control in rows if not control]
+        self.assertTrue(0 < len(treated) < 40)                                          # часть — без письма, для сравнения
+        self.db.execute("UPDATE winback SET hour='17'")
+        paid = max(treated)
+        self.pay(paid, "2026-12-23 17:35:00")                                           # заплатил сам до письма
+        self.db.commit()
+        bot, now = FakeBot("Олег"), "2026-12-23 17:40:00"
+        s = sender.Sender(self.store.db_path, {"vpn": bot}, lambda: now)
+        s.stop_event.wait = lambda *_: False                                            # без пауз между сообщениями
+        for _ in range(5):                                                               # уходят пачками
+            s.tick(now)
+        s.db.close()
+        self.assertEqual(len(bot.sent), len({p["chat_id"] for p in bot.sent}))           # каждому — одно письмо
+        self.assertEqual({p["chat_id"] for p in bot.sent}, set(treated) - {paid})
+        heads = {p["chat_id"]: json.dumps(p["rich_message"]["blocks"][0], ensure_ascii=False) for p in bot.sent}
+        self.assertTrue(all("Аня" in h for uid, h in heads.items() if uid != 1))
+        if 1 in heads:
+            self.assertIn("Олег", heads[1])                                             # имени нет среди оплат — из Telegram
+
+    def test_name_from_telegram_only_for_the_vpn_bot(self):
+        self.db.commit()
+        s = sender.Sender(self.store.db_path, {"vpn": FakeBot()}, lambda: NOW)
+        self.assertEqual(s._vpn_name("vpn", FakeBot("Олег"), 7), "Олег")
+        self.assertIsNone(s._vpn_name("vpn", FakeBot(), 7))                              # Telegram не ответил — без имени
+        self.assertIsNone(s._vpn_name("gpt", FakeBot("Олег"), 7))
+        s.db.close()
+
+    def test_vpn_payment_after_letter_counts_as_return(self):
+        for uid, control in ((1, 0), (2, 1)):
+            self.db.execute("INSERT INTO winback(day,user_id,reason,control,at,sent,ok,variant) VALUES(?,?,?,?,?,?,?,?)",
+                            (ago(10)[:10], uid, vg.BACK, control, ago(10), None if control else ago(10), 1, 1))
+        self.pay(1, ago(8), rub=100)
+        got = {r[1]: (r[5], r[6]) for r in campaign.outcomes(self.db, NOW) if r[0] == vg.BACK}
+        self.assertEqual(got, {0: (1, 100), 1: (0, 0)})
+        self.assertEqual(winback.person_messages(self.db, 1)[0]["bought"], 1)
+
+    def test_payments_from_the_feed_reach_checks_and_counts(self):
+        self.db.commit()
+        lv = live.Live(self.store.db_path, None)
+        row = {"id": "x1", "paid_at": "2026-11-15T10:00:00Z", "day": "2026-11-15", "refunded": False, "title": "1 мес.",
+               "amount": "100", "currency": "RUB", "telegram_id": "42", "first_name": "Аня", "purchase_no": 3}
+        lv.save_payments("vpn", [row, dict(row, id="x2", refunded=True, telegram_id="43")])
+        self.assertEqual(self.db.execute("SELECT user_id, ts, rub, title, no, name FROM vpn_pays").fetchall(),
+                         [(42, "2026-11-15 13:00:00", 100, "1 мес.", 3, "Аня")])
+        lv.save_aggregates("vpn", [], {}, [], [{"kind": "summary", "mode": "shadow", "share": 0, "eligible": 413, "day": "2026-12-23"}])
+        self.assertFalse(vw.own_mail(self.db))
+        lv.save_aggregates("vpn", [], {}, [], None)                                     # раздел не ответил — прошлое состояние
+        lv.save_aggregates("vpn", [], {}, [], [{"kind": "preview"}])                    # и без строки со сводкой — тоже
+        self.assertIn('"eligible": 413', self.db.execute("SELECT value FROM live_meta WHERE key='extra_vpn'").fetchone()[0])
+        lv.db.close()
+        out = winback.ready_now(self.db, NOW, "vpn")
+        self.assertEqual(out["groups"], {vg.BACK: 1})
+        rep = {g["key"]: g for g in winback.report(self.db, NOW)["groups"]}
+        self.assertEqual((rep[vg.BACK]["ready"], rep[vg.CART]["ready"]), (1, 0))
+        self.assertNotIn("ready", rep["rhythm"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -48,7 +48,8 @@ class Config:
         # Токены ботов — для рассылок возврата (необязательно): бот без токена не пишет своим покупателям.
         self.bot_token = env.get("STARS_BOT_TOKEN", "").strip()
         self.bot_tokens = {"stars": self.bot_token, "steam": env.get("STEAM_BOT_TOKEN", "").strip(),
-                           "gram": env.get("GRAM_BOT_TOKEN", "").strip(), "gpt": env.get("GPT_BOT_TOKEN", "").strip()}
+                           "gram": env.get("GRAM_BOT_TOKEN", "").strip(), "gpt": env.get("GPT_BOT_TOKEN", "").strip(),
+                           "vpn": env.get("VPN_BOT_TOKEN", "").strip()}
         # Кошельки TON, чей остаток USDT показать в углу главного экрана (необязательно): адреса через запятую.
         self.usdt_wallets = env.get("USDT_WALLETS", "").strip()
         self.host = env.get("DASH_HOST", "127.0.0.1").strip()

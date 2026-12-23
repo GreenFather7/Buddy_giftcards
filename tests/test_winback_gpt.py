@@ -369,7 +369,7 @@ class FlowTest(Base):
     def test_ready_counts_show_in_the_tab(self):
         self.person(1, hit=1, image=2, last_hit=ago(1, 2), photo_out=1)
         self.person(2, registered=ago(2), seen=ago(2))
-        out = winback.gpt_ready(self.db, NOW)
+        out = winback.ready_now(self.db, NOW)
         self.assertEqual(out["groups"], {"gpt_limit": 1, "gpt_first": 1})
         rep = {g["key"]: g for g in winback.report(self.db, NOW)["groups"]}
         self.assertEqual((rep["gpt_limit"]["ready"], rep["gpt_quiet"]["ready"]), (1, 0))

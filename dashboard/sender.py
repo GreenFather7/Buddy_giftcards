@@ -1,8 +1,8 @@
-"""Отправка сообщений возврата от имени ботов звёзд, Steam, Gram и GPT (Telegram Bot API: только sendRichMessage
+"""Отправка сообщений возврата от имени ботов звёзд, Steam, Gram, GPT и VPN (Telegram Bot API: только sendRichMessage
 и getChat). Каждое сообщение уходит от того бота, чья группа (campaign.bot_of): где человек покупал.
 
-Бот пишет, только если на сервере задан его токен (STARS_BOT_TOKEN, STEAM_BOT_TOKEN, GRAM_BOT_TOKEN, GPT_BOT_TOKEN —
-`install.sh bot-token [stars|steam|gram|gpt]`) и рассылка включена во вкладке «Возвраты» (meta wb_send='on').
+Бот пишет, только если на сервере задан его токен (STARS_BOT_TOKEN, STEAM_BOT_TOKEN, GRAM_BOT_TOKEN, GPT_BOT_TOKEN,
+VPN_BOT_TOKEN — `install.sh bot-token [stars|steam|gram|gpt|vpn]`) и рассылка включена во вкладке «Возвраты» (meta wb_send='on').
 Токен — только в адресе запроса к api.telegram.org; в журнал, ответы страницы и ошибки он не попадает,
 перенаправления не выполняем. Дневной лимит и паузы после отказов — у каждого бота свои.
 
@@ -27,7 +27,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import campaign, friendtest, gptgroups, gptjourney, premiumgift, reffriend
+from . import campaign, friendtest, gptgroups, gptjourney, premiumgift, reffriend, vpngroups
 from .winback import CART_CAP, NEWBIE_CAP, REF_CAP, REST_DAYS, sending
 
 log = logging.getLogger("sender")
@@ -270,21 +270,22 @@ class Sender:
         ждёт, пока письма бота прочитают); иначе — считаем (skipped=0). Так сравнение с контролем остаётся честным.
         Письма про друга покупка не отменяет — и их контроль считаем всегда."""
         refs = ",".join("'%s'" % g for g in campaign.REF_GROUPS)
-        gpt = "reason LIKE 'gpt\\_%' ESCAPE '\\'"
+        gpt, vpn = "reason LIKE 'gpt\\_%' ESCAPE '\\'", "reason LIKE 'vpn\\_%' ESCAPE '\\'"
         self.db.execute(
             "UPDATE winback SET skipped=CASE WHEN (reason NOT IN (" + refs + ") AND EXISTS("
             "SELECT 1 FROM orders o WHERE o.user_id=winback.user_id AND o.state=1 AND o.ts>winback.at AND o.ts<=?)) OR (" + gpt + " AND (EXISTS("
             "SELECT 1 FROM gpt_pays g WHERE g.user_id=winback.user_id AND g.ts>winback.at AND g.ts<=?) OR "
-            + gptjourney.BOT_WROTE_SQL + ")) THEN 1 ELSE 0 END "
+            + gptjourney.BOT_WROTE_SQL + ")) OR (" + vpn + " AND EXISTS(SELECT 1 FROM vpn_pays v WHERE "
+            "v.user_id=winback.user_id AND v.ts>winback.at AND v.ts<=?)) THEN 1 ELSE 0 END "
             "WHERE day=? AND control=1 AND skipped IS NULL AND CAST(COALESCE(hour, ?) AS INTEGER)<=? "
             "AND (NOT " + gpt + " OR " + gptjourney.CHECKED_SQL + ")",
-            (now[:19], now[:19], now[:10], campaign.HOUR_DEFAULT, int(now[11:13])))
+            (now[:19], now[:19], now[:19], now[:10], campaign.HOUR_DEFAULT, int(now[11:13])))
         self.db.commit()
 
     def _hold(self, uid, at, now, reason=None):
         """Почему этому человеку сейчас писать нельзя (последняя проверка перед отправкой) или None:
         письмо про друга — купил только что («wait»): новая покупка ему не мешает, но минут десять человека не трогаем;
-        остальные письма — уже купил после выбора — сам вернулся (у групп GPT — и в самом GPT-боте); у групп GPT — письма GPT-бота
+        остальные письма — уже купил после выбора — сам вернулся (у групп GPT и VPN — и в самом проекте); у групп GPT — письма GPT-бота
         этому человеку ещё не прочитали («wait») или бот сам писал ему на этой неделе («bot»); уже писали ему на этой
         неделе от любого бота — защита от повторов."""
         friend = reason in campaign.REF_GROUPS
@@ -292,10 +293,11 @@ class Sender:
         if self.db.execute("SELECT 1 FROM orders WHERE user_id=? AND state=1 AND ts>? AND ts<=? LIMIT 1",
                            (uid, since, now[:19])).fetchone():
             return "wait" if friend else "bought"
+        table = campaign.PROJECT_PAYS.get(campaign.bot_of(reason))
+        if table and self.db.execute("SELECT 1 FROM " + table + " WHERE user_id=? AND ts>? AND ts<=? LIMIT 1",
+                                     (uid, at, now[:19])).fetchone():
+            return "bought"
         if campaign.bot_of(reason) == gptgroups.BOT:
-            if self.db.execute("SELECT 1 FROM gpt_pays WHERE user_id=? AND ts>? AND ts<=? LIMIT 1",
-                               (uid, at, now[:19])).fetchone():
-                return "bought"
             if not gptjourney.checked(self.db, uid, now[:10]):
                 return "wait"                     # письма GPT-бота этому человеку ещё не прочитали со входа
             if gptjourney.bot_letter(self.db, uid, now[:10]):
@@ -326,8 +328,9 @@ class Sender:
                 log.warning("рассылка: человеку уже писали на этой неделе — пропускаю (%s)", reason)
                 continue
             params = json.loads(params_json) if params_json else {}
-            if campaign.clean_name(name):
-                params = dict(params, имя=campaign.clean_name(name))
+            name = campaign.clean_name(name) or params.get("имя") or self._vpn_name(bot, client, uid)
+            if name:
+                params = dict(params, имя=name)
             variant = by_id.get(vid)
             if variant is None:       # вариант выключили после выбора — берём действующий по тем же долям
                 vid = campaign.variant_for(uid, day, reason, params, active, learned.get("variants"))
@@ -374,6 +377,16 @@ class Sender:
         if sent:
             self._set(bot, state="sending", error=None)
         return sent
+
+    def _vpn_name(self, bot, client, uid):
+        """Имя человека VPN-бота, которого нет среди покупателей: вход его не отдаёт, спрашиваем Telegram (getChat).
+        Не вышло — пишем без имени: что не так с ботом, покажет сама отправка."""
+        if bot != vpngroups.BOT:
+            return None
+        try:
+            return self._name(client, uid)
+        except TelegramError:
+            return None
 
     def _mark(self, day, uid, now, ok, error):
         """Отметка «отправлено» — сразу на диск: перезапуск посреди пачки не пошлёт этому человеку второй раз."""

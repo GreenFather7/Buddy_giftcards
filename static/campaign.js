@@ -150,7 +150,10 @@
   const FOR_GPT_LIMIT = { image: 'для картинок', video: 'для видео', music: 'для музыки', voice: 'для голоса', chat: 'для чата' };
   const FOR_GPT_QUIET = { hit: 'упирались в лимит', plain: 'в лимит не упирались' };
   const FOR_GPT_FIRST = { used: 'пользовались ботом', idle: 'ничего не спросили' };
-  const FOR = Object.assign({}, FOR_STARS, FOR_STEAM, { stars_regular: FOR_CART.stars_regular, premium: FOR_CART.premium,
+  // VPN-бот (vpngroups.py): когда вышел срок и сколько раз платил; на чём остановился новичок.
+  const FOR_VPN_BACK = { outage: 'не работала оплата', many: 'платили 2+ раза', once: 'платили один раз' };
+  const FOR_VPN_SETUP = { silent: 'не ответили боту', noapp: 'нет приложения' };
+  const FOR = Object.assign({}, FOR_VPN_BACK, FOR_VPN_SETUP, FOR_STARS, FOR_STEAM, { stars_regular: FOR_CART.stars_regular, premium: FOR_CART.premium,
     bear: FOR_CART.bear }, FOR_REF, FOR_FRIEND, FOR_GPT_LIMIT, FOR_GPT_QUIET, FOR_GPT_FIRST);
 
   function forOptions(groupKey) {
@@ -163,6 +166,8 @@
     if (groupKey === 'gpt_limit') return FOR_GPT_LIMIT;
     if (groupKey === 'gpt_quiet') return FOR_GPT_QUIET;
     if (groupKey === 'gpt_first') return FOR_GPT_FIRST;
+    if (groupKey === 'vpn_back') return FOR_VPN_BACK;
+    if (groupKey === 'vpn_setup') return FOR_VPN_SETUP;
     return null;
   }
 
@@ -175,6 +180,7 @@
     meta.append(el('span', 'wb-var-src', SOURCE[v.source] || v.source));
     card.append(meta, message({ text: v.text, button: v.button, grp: v.grp, product: v.product }), el('p', 'wb-line', variantLine(v)));
     if (v.why && v.source !== 'base') card.append(el('p', 'wb-why', v.why));
+    if (v.note) card.append(el('p', 'wb-few', v.note));
     const acts = el('div', 'wb-var-acts');
     if (v.status === 'pending') {
       acts.append(button('primary', 'Одобрить', () => act('variant', { id: v.id, action: 'approve' }, 'Одобрен — пойдёт со следующего выбора')),

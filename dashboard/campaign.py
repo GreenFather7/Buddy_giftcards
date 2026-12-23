@@ -22,7 +22,7 @@ import random
 import re
 from datetime import datetime, timedelta
 
-from . import gptgroups, reffriend
+from . import gptgroups, reffriend, vpngroups
 
 FMT = "%Y-%m-%d %H:%M:%S"
 LEARN_DAYS = 60            # учимся на выборах за столько дней (у кого неделя после выбора уже прошла)
@@ -77,14 +77,16 @@ BUTTONS = {"premium": "MENU_BUY_PREMIUM",   # выбор срока Premium
 # уходит от имени того бота, где человек покупал, и кнопка — из меню этого бота.
 # GPT-бот (ChatGPT Buddy) — свои группы gpt_… (gptgroups.py): люди и покупки — со входа GPT, а не из заказов ботов.
 ORDER_BOTS = ("stars", "steam", "gram")   # у этих ботов покупки — в заказах (orders), по ним считаются группы покупателей
-BOTS = ORDER_BOTS + (gptgroups.BOT,)
-BOT_TITLES = {"stars": "бот звёзд", "steam": "Steam-бот", "gram": "Gram-бот", gptgroups.BOT: gptgroups.TITLE}
+# VPN-бот — тоже свои, vpn_… (vpngroups.py): по оплатам VPN и журналу действий.
+BOTS = ORDER_BOTS + (gptgroups.BOT, vpngroups.BOT)
+BOT_TITLES = {"stars": "бот звёзд", "steam": "Steam-бот", "gram": "Gram-бот", gptgroups.BOT: gptgroups.TITLE,
+              vpngroups.BOT: vpngroups.TITLE}
 
 
 def bot_of(group):
-    """Бот группы: steam_…, gram_… и gpt_… — свои боты, остальные группы — бот звёзд."""
+    """Бот группы: steam_…, gram_…, gpt_… и vpn_… — свои боты, остальные группы — бот звёзд."""
     head = str(group).split("_", 1)[0]
-    return head if head in ("steam", "gram", gptgroups.BOT) else "stars"
+    return head if head in ("steam", "gram", gptgroups.BOT, vpngroups.BOT) else "stars"
 
 
 # Steam-бот (BUDDY_STEAM: telegram_bot/callbacks.py, constans.py): кнопки разделов меню и их значки.
@@ -139,7 +141,7 @@ GRAM_BOT_URL = "https://t.me/Gram_buddy_bot"
 STEAM_PRODUCTS = {"appstore": "App Store", "steam": "Steam", "playstation": "PlayStation", "roblox": "Roblox",
                   "other": "другие карты"}
 STEAM_PRODUCT_GROUPS = ("steam_rhythm", "steam_second")
-PRODUCT_LABELS = dict(PRODUCTS, **STEAM_PRODUCTS, **gptgroups.LABELS)
+PRODUCT_LABELS = dict(PRODUCTS, **STEAM_PRODUCTS, **gptgroups.LABELS, **vpngroups.LABELS)
 
 
 def products_for(group):
@@ -152,6 +154,8 @@ def products_for(group):
         return {p: title for p, title in reffriend.PRODUCTS.items() if group == reffriend.GROUP or p in reffriend.BOT_PRODUCTS}
     if group in gptgroups.PRODUCTS:
         return gptgroups.PRODUCTS[group]
+    if group in vpngroups.PRODUCTS:
+        return vpngroups.PRODUCTS[group]
     return PRODUCTS if group in PRODUCT_GROUPS else STEAM_PRODUCTS if group in STEAM_PRODUCT_GROUPS else {}
 PRODUCT_ACTIONS = {"gift": ("GIFTS", ("6032937473162614352", "🎁")),          # кнопка «Подарки» в меню бота
                    "topup": (GRAM_BOT_URL, ("5771755323572359189", "💎")),     # Gram — теперь отдельный бот (ссылка)
@@ -224,9 +228,10 @@ PRODUCT_TEXTS = {   # тем, кто брал подарки или Gram, — н
                                  "пополнить Steam, App Store, PlayStation, Xbox и Google Play.", "Открыть Buddy"),
 }
 PRODUCT_TEXTS.update(gptgroups.PRODUCT_TEXTS)
+PRODUCT_TEXTS.update(vpngroups.PRODUCT_TEXTS)
 PRODUCT_TEXTS.update({(group, product): (text, reffriend.BUTTON) for group in reffriend.GROUPS
                       for product, text in reffriend.TEXTS.items() if group == reffriend.GROUP or product in reffriend.BOT_PRODUCTS})
-GPT_WHY = {"gpt_limit": "упёрся: ", "gpt_quiet": "затих, ", "gpt_first": "новичок: "}
+GPT_WHY = {"gpt_limit": "упёрся: ", "gpt_quiet": "затих, ", "gpt_first": "новичок: ", **vpngroups.WHY}
 # Прошлые версии этих текстов → нынешние (с надписью кнопки), пока они никому не уходили.
 PRODUCT_EARLIER = {
     ("rhythm", "gift"): ("Привет, {имя}!\nВ прошлый раз вы дарили подарок. Подарим ещё один?",),
@@ -267,12 +272,12 @@ NAME_SAFE = re.compile(r"[^\w\s'’-]", re.U)
 KNOWN = ("звёзды", "дата", "имя", "gram", "сервис", "что", "баланс", "друзья", "раз", "где") + tuple(gptgroups.PLACEHOLDERS)
 OWN_PLACEHOLDER = dict({"дата": ("premium", "gpt_plan"), "звёзды": ("rhythm", "second"),   # чья подстановка: у других групп её нет
                         "сервис": ("rhythm", "second"), "gram": ("gram_rhythm", "gram_second", "gram_away"),
-                        "что": ("cart",), "баланс": ("ref_active",), "друзья": (reffriend.GROUP,), "раз": tuple(reffriend.GROUPS), "где": tuple(reffriend.GROUPS)},
+                        "что": ("cart",), "баланс": ("ref_active",), "друзья": (reffriend.GROUP,), "раз": tuple(reffriend.GROUPS) + (vpngroups.BACK,), "где": tuple(reffriend.GROUPS)},
                        **gptgroups.PLACEHOLDERS)
 OWN_WHERE = {**gptgroups.PLACEHOLDER_WHERE, "дата": "у групп «Кончается Premium» и «GPT: кончается тариф»", "звёзды": "у групп «Пора пополнить» и «Вторая покупка» бота звёзд",
              "сервис": "у групп «Пора пополнить» и «Вторая покупка» бота звёзд (для игр и карт)",
              "gram": "у групп Gram-бота", "что": "у группы «Бросил оплату»", "баланс": "у группы «Уже приглашает»",
-             "друзья": "у группы «Посоветуйте другу»", "раз": "у групп «Посоветуйте другу»", "где": "у групп «Посоветуйте другу»"}
+             "друзья": "у группы «Посоветуйте другу»", "раз": "у групп «Посоветуйте другу» и «VPN: подписка закончилась»", "где": "у групп «Посоветуйте другу»"}
 
 # Сроки по группам: (метка, значение). premium — за сколько дней до конца Premium; premium_gift — дней после
 # покупки своего Premium; rhythm — во сколько раз пауза длиннее обычной; second — дней после единственной
@@ -306,7 +311,7 @@ ARM_NAMES = {(CART, "0.25"): "через 15 мин после брошенной
              ("premium_gift", "10m"): "через 10 минут после покупки",
              ("premium_gift", "3"): "через 3 дня, если раньше было нельзя"}
 FIXED_ARMS = ("premium_gift",)      # срок не подбирается по долям: он зависит от того, когда человек купил
-for _key, (_arms, _classic, _title) in gptgroups.ARMS.items():   # группы GPT-бота
+for _key, (_arms, _classic, _title) in {**gptgroups.ARMS, **vpngroups.ARMS}.items():   # группы GPT- и VPN-бота
     ARMS[_key], CLASSIC[_key], ARM_TITLES[_key] = _arms, _classic, _title
 ARMS["ref_invite"] = (("1", 1), ("3", 3))     # дней после удачной покупки — пока человек доволен
 CLASSIC["ref_invite"] = "1"
@@ -595,6 +600,8 @@ def button(group, label, premium=PREMIUM_EMOJI, bare=False, product=None):
     bot = bot_of(group)
     if bot == gptgroups.BOT:                       # разделов GPT-бота не знаем: ссылка на него (бот получит /start)
         return {"text": label, "style": BUTTON_STYLE, "url": gptgroups.BOT_URL}
+    if bot == vpngroups.BOT:                       # ссылка с меткой: бот сразу открывает продление (или меню)
+        return {"text": label, "style": BUTTON_STYLE, "url": vpngroups.button_url(group)}
     if bot != "stars":
         return {"text": label, "style": BUTTON_STYLE, "callback_data": bot_callback(bot, label, product)}
     if group == CART and label.strip() != "Открыть Buddy":
@@ -638,7 +645,7 @@ def rich_message(text, group, label, months=None, product=None, gift=None, card=
     premium = premium_icon(months)
     bot = bot_of(group)
     # Анимированные эмодзи — из набора бота звёзд; у GPT-бота значки обычные (значок — в начале заголовка текста).
-    table = {} if bot == gptgroups.BOT else dict(TEXT_EMOJI, **{"👑": premium})
+    table = {} if bot in (gptgroups.BOT, vpngroups.BOT) else dict(TEXT_EMOJI, **{"👑": premium})
     if group in reffriend.GROUPS:               # про людей: свои утки (reffriend.ICONS), а не звезда или сервис
         head = _emoji(*reffriend.ICONS.get(product, reffriend.ICONS["regular"]))
     elif bot == "steam" or product == "games":   # значок сервиса: App Store, Steam, PlayStation, Roblox, Google Play…
@@ -648,6 +655,8 @@ def rich_message(text, group, label, months=None, product=None, gift=None, card=
             _emoji(*(PREMIUM_STAR if product == "premium" else BUY_STAR))
     elif bot == "gram":
         head = _emoji(*GRAM_HEAD)
+    elif bot == vpngroups.BOT:
+        head = _emoji(*vpngroups.head(group, product))
     else:
         head = head_icon(product, gift) if product in PRODUCT_ACTIONS else \
             (_emoji(*HEAD_EMOJI[group]) if group in HEAD_EMOJI else None)
@@ -728,7 +737,7 @@ def seed(db, groups, now):
     # У Steam-бота первый текст групп «пора пополнить» и «вторая покупка» — для «других карт».
     db.execute("UPDATE wb_variants SET product='other' WHERE source='base' AND product IS NULL AND grp IN (%s)"
                % ",".join("?" * len(STEAM_PRODUCT_GROUPS)), STEAM_PRODUCT_GROUPS)
-    for grp, product in gptgroups.BASE_PRODUCT.items():   # у групп GPT первый текст — для одного «товара»
+    for grp, product in {**gptgroups.BASE_PRODUCT, **vpngroups.BASE_PRODUCT}.items():   # первый текст — для одного «товара»
         db.execute("UPDATE wb_variants SET product=? WHERE source='base' AND product IS NULL AND grp=?", (product, grp))
     for (grp, product), (text, label) in PRODUCT_TEXTS.items():
         why = (("бросил оплату: " + CART_PRODUCTS[product]) if grp == CART
@@ -743,25 +752,26 @@ def seed(db, groups, now):
         if not db.execute("SELECT 1 FROM wb_variants WHERE grp=? AND product=? LIMIT 1", (grp, product)).fetchone():
             db.execute("INSERT INTO wb_variants(grp,text,button,status,source,why,created,product) "
                        "VALUES(?,?,?,'pending','base',?,?,?)", (grp, text, label, why, now, product))
-    _sync_gpt(db, now)
+    _sync_texts(db, now, gptgroups)
+    _sync_texts(db, now, vpngroups)
 
 
 _UNSENT = "id NOT IN (SELECT variant FROM winback WHERE variant IS NOT NULL AND sent IS NOT NULL)"
 
 
-def _sync_gpt(db, now):
-    """Наши тексты GPT, пока они никому не уходили, — как в gptgroups сейчас: первые тексты групп и «товаров»
-    (текст и кнопка) и вторые варианты (gptgroups.EXTRA; свой узнаём по пояснению). Поменялся текст или кнопка —
+def _sync_texts(db, now, source):
+    """Наши тексты GPT и VPN, пока они никому не уходили, — как в коде сейчас (source — gptgroups или vpngroups): первые
+    тексты групп и «товаров» (текст и кнопка) и вторые варианты (EXTRA; свой узнаём по пояснению). Поменялся текст или кнопка —
     снова ждёт «Одобрить»: людям уходит только одобренное."""
     changed = "(text<>? OR button<>?)"
     reset = "status='pending', decided=NULL"
-    extra = [why for *_, why in gptgroups.EXTRA]
+    extra = [why for *_, why in source.EXTRA]
     not_extra = "COALESCE(why,'') NOT IN (%s)" % ",".join("?" * len(extra))
-    for (grp, product), (text, button) in gptgroups.base_texts().items():
+    for (grp, product), (text, button) in source.base_texts().items():
         db.execute("UPDATE wb_variants SET text=?, button=?, " + reset + " WHERE source='base' AND grp=? AND product IS ? "
                    "AND " + not_extra + " AND " + changed + " AND " + _UNSENT,
                    (text, button, grp, product, *extra, text, button))
-    for grp, product, text, button, why in gptgroups.EXTRA:
+    for grp, product, text, button, why in source.EXTRA:
         found = db.execute("SELECT id FROM wb_variants WHERE source='base' AND grp=? AND product IS ? AND why=? LIMIT 1",
                            (grp, product, why)).fetchone()
         if found:
@@ -774,9 +784,10 @@ def _sync_gpt(db, now):
 
 def variants(db, statuses=("active",)):
     marks = ",".join("?" * len(statuses))
-    return [dict(zip(("id", "grp", "text", "button", "status", "source", "why", "created", "decided", "product"), r))
-            for r in db.execute("SELECT id, grp, text, button, status, source, why, created, decided, product FROM wb_variants "
-                                "WHERE status IN (%s) ORDER BY id" % marks, statuses)]
+    cols = ("id", "grp", "text", "button", "status", "source", "why", "created", "decided", "product")
+    rows = [dict(zip(cols, r)) for r in db.execute("SELECT " + ", ".join(cols) + " FROM wb_variants WHERE status IN (%s) "
+                                                   "ORDER BY id" % marks, statuses)]
+    return [dict(v, note=vpngroups.NOTES.get((v["grp"], v["product"])) if v["status"] == "pending" else None) for v in rows]
 
 
 def propose(db, group, text, button, why, source, now, product=None):
@@ -849,19 +860,24 @@ def outcomes(db, now, days=LEARN_DAYS):
 _REF_IN = "(%s)" % ",".join("'%s'" % g for g in REF_GROUPS)
 # Успех выбора за неделю: у реферальных групп — сколько новых приглашённых (запустили бота по его ссылке),
 # у остальных — сколько покупок; рубли — только у покупок. Параметры: окно (дважды для успеха, раз для рублей).
-# У групп GPT-бота в покупки идут и оплаты GPT (gpt_pays — во времени бота звёзд, в рублях).
-_GPT = "w.reason LIKE 'gpt\\_%' ESCAPE '\\'"
-_GPT_PAYS = ("(SELECT COUNT(*) FROM gpt_pays g WHERE g.user_id=w.user_id AND g.ts>w.at AND g.ts<=datetime(w.at, '+%d days'))"
-             % WINDOW_DAYS)
-_GPT_RUB = ("(SELECT COALESCE(SUM(g.rub),0) FROM gpt_pays g WHERE g.user_id=w.user_id AND g.ts>w.at "
-            "AND g.ts<=datetime(w.at, '+%d days'))" % WINDOW_DAYS)
+# У групп GPT- и VPN-бота в покупки идут и оплаты самого проекта (gpt_pays, vpn_pays — во времени бота звёзд, в рублях).
+PROJECT_PAYS = {gptgroups.BOT: "gpt_pays", vpngroups.BOT: "vpn_pays"}
+
+
+def _project_sql(what):
+    """Сколько (what) оплатил человек в самом проекте за неделю после выбора: у групп GPT и VPN, у остальных — 0."""
+    return "CASE substr(w.reason, 1, 4) " + " ".join(
+        "WHEN '%s_' THEN (SELECT %s FROM %s g WHERE g.user_id=w.user_id AND g.ts>w.at AND g.ts<=datetime(w.at, '+%d days'))"
+        % (bot, what, table, WINDOW_DAYS) for bot, table in PROJECT_PAYS.items()) + " ELSE 0 END"
+
+
 SUCCESS_SQL = ("CASE WHEN w.reason IN " + _REF_IN + " THEN (SELECT COUNT(*) FROM ref_pairs rp JOIN users u "
                "ON u.user_id=rp.ref WHERE rp.owner=w.user_id AND u.reg>w.at AND u.reg<=datetime(w.at, ?)) "
                "ELSE (SELECT COUNT(*) FROM orders o WHERE o.user_id=w.user_id AND o.state=1 AND o.ts>w.at "
-               "AND o.ts<=datetime(w.at, ?)) + CASE WHEN " + _GPT + " THEN " + _GPT_PAYS + " ELSE 0 END END")
+               "AND o.ts<=datetime(w.at, ?)) + " + _project_sql("COUNT(*)") + " END")
 RUB_SQL = ("CASE WHEN w.reason IN " + _REF_IN + " THEN 0 ELSE (SELECT COALESCE(SUM(o.rub),0) FROM orders o "
            "WHERE o.user_id=w.user_id AND o.state=1 AND o.ts>w.at AND o.ts<=datetime(w.at, ?)) "
-           "+ CASE WHEN " + _GPT + " THEN " + _GPT_RUB + " ELSE 0 END END")
+           "+ " + _project_sql("COALESCE(SUM(g.rub),0)") + " END")
 
 
 def hour_outcomes(db, now, days=LEARN_DAYS):

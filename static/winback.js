@@ -96,11 +96,15 @@
   // Steam-бот — значок раздела товара (campaign.STEAM_HEAD), Gram-бот — значок Gram (campaign.GRAM_HEAD).
   const STEAM_HEAD = { appstore: '🍏', steam: '🎮', playstation: '🎮', roblox: '🎮' };
 
+  // VPN-бот — значок по смыслу письма (vpngroups.HEAD)
+  const VPN_HEAD = { outage: '⚡', many: '🤝', once: '👋', silent: '🚀', noapp: '📲', vpn_cart: '⏳', vpn_trial: '🔑' };
+
   const isFriend = (grp) => /_friend$/.test(grp);            // «Посоветуйте другу» трёх ботов (reffriend.GROUPS)
 
   function headIcon(grp, product) {
     if (grp.startsWith('steam_') || product === 'games') return '';   // у игр и карт — логотип сервиса (serviceLogo)
     if (grp.startsWith('gram_')) return '💎';
+    if (grp.startsWith('vpn_')) return VPN_HEAD[product] || VPN_HEAD[grp] || '👋';
     if (grp === 'cart' && product === 'bear') return '🧸';      // медведя ещё не дарили: медведь в подарок
     if (isFriend(grp)) return '';                          // анимированный значок картинкой (friendIcon)
     return PRODUCT_HEAD[product] || HEAD_EMOJI[grp] || '';
@@ -176,6 +180,7 @@
     const btn = el('span', 'wb-msg-btn', group.button);
     btn.title = isFriend(grp) ? 'Кнопка открывает выбор друга: сообщение со ссылкой уже готово'
       : grp.startsWith('gpt_') ? 'Кнопка открывает GPT-бота (он получит /start и покажет своё меню)'
+      : grp.startsWith('vpn_') ? 'Кнопка открывает VPN-бота: ' + (grp === 'vpn_setup' ? 'он покажет, как подключиться' : 'выбор срока и оплату')
       : 'Кнопка как в меню бота: сразу открывает раздел';
     bubble.append(btn);
     return bubble;
@@ -247,8 +252,9 @@
     { bot: 'steam', title: 'Steam-бот', logo: 'steam' },
     { bot: 'gram', title: 'Gram-бот', logo: 'gram' },
     { bot: 'gpt', title: 'GPT-бот', logo: null },
+    { bot: 'vpn', title: 'VPN-бот', logo: null },
   ];
-  const TITLE_PREFIX = /^(Steam-бот|Gram-бот|GPT):\s*/;
+  const TITLE_PREFIX = /^(Steam-бот|Gram-бот|GPT|VPN):\s*/;
 
   /** Группы по проектам: [{bot, title, logo, groups}] в порядке PROJECTS, незнакомые боты — в конце
    *  (подпись — из titles). Группа без bot — бота звёзд. */
@@ -279,7 +285,7 @@
       tile.append(Logos.svg(p.logo));
     } else {
       tile.setAttribute('data-logo', 'ai');
-      tile.append(el('b', 'wb-project-glyph', p.bot === 'gpt' ? 'AI' : String(p.title).charAt(0)));
+      tile.append(el('b', 'wb-project-glyph', { gpt: 'AI', vpn: 'VPN' }[p.bot] || String(p.title).charAt(0)));
     }
     return tile;
   }
