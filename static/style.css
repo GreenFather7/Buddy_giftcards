@@ -28,6 +28,7 @@
   --good-text: #30d158;                     /* тот же для текста: прибыль, «▲ рост» — контраст 7,7–9,7:1 */
   --bad: #fb7185;
   --bad-text: #fda4af;
+  --low: #ff453a;                           /* красный iPhone в тёмной теме: на кошельке мало денег */
   --warn-bg: rgba(251, 191, 36, .16);
   --glow: 0 0 22px rgba(247, 169, 40, .3);
   --shadow: inset 0 1px 0 rgba(255, 255, 255, .05), 0 22px 44px -26px rgba(0, 0, 0, .85);
@@ -1203,12 +1204,16 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wall .who-name { font-weight: 400; color: rgba(255, 255, 255, .7); }
 .wall .feed-open:focus-visible::after { display: none; }
 
-/* баланс USDT — в правом верхнем углу, вполголоса: значок и сумма; остаток по кошелькам — по нажатию */
+/* баланс USDT — в правом верхнем углу, вполголоса: значок и остаток каждого кошелька, меньше 300 — красным;
+   где какой кошелёк и сколько всего — по нажатию */
 .wallet { position: absolute; right: 0; top: 0; z-index: 3; color: rgba(255, 255, 255, .5); font-size: 12px; text-align: right; }
-.wallet summary { display: inline-flex; align-items: center; gap: 6px; padding: 8px 6px; border-radius: 8px; list-style: none; cursor: pointer;
+.wallet summary { display: inline-block; padding: 8px 6px; border-radius: 8px; list-style: none; cursor: pointer;
   font-variant-numeric: tabular-nums; white-space: nowrap; transition: color var(--duration-fast, .15s) ease; }
 .wallet summary::-webkit-details-marker { display: none; }
+.wallet-sums { display: flex; gap: 14px; }
+.wallet-one { display: inline-flex; align-items: center; gap: 6px; }
 .wallet summary img { width: 16px; height: 16px; opacity: .75; }
+.wallet .low { color: var(--low); font-weight: 600; }
 .wallet summary:hover, .wallet[open] summary { color: var(--text); }
 .wallet summary:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
 .wallet.stale summary { opacity: .6; }

@@ -634,7 +634,7 @@ class DemoWallet:
     """Остаток USDT на двух выдуманных кошельках."""
 
     def state(self):
-        return {"usdt": 1845.5, "age": 90, "rows": [{"name": "…AbCd", "usdt": 1200.25}, {"name": "…EfGh", "usdt": 645.25}]}
+        return {"usdt": 1486.01, "age": 90, "rows": [{"name": "…AbCd", "usdt": 1200.25}, {"name": "…EfGh", "usdt": 285.76}]}
 
 
 def feed_forever(store, feeder, syncer, every, stop):
