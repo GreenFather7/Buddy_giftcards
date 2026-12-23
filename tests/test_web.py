@@ -218,6 +218,21 @@ class OpenTest(WebTest):
         self.assertEqual(self.call("POST", "/api/login", {"password": "что угодно"})[0], 200)
 
 
+class WalletOnPageTest(WebTest):
+    """Остаток USDT на кошельках: приходит вместе с живым экраном и только после входа."""
+
+    def test_balance_comes_with_the_live_screen_after_login(self):
+        self.assertIsNone(self.live_with_cookie()["wallet"])                      # кошельки не заданы
+        saved = {"usdt": 10.5, "age": 5, "rows": [{"name": "…abcd", "usdt": 10.5}]}
+        self.syncer.wallet = type("FakeWallet", (), {"state": lambda self: saved})()
+        self.server.RequestHandlerClass = web.make_handler(Config(self.password), self.store, self.syncer)
+        self.assertEqual(self.live_with_cookie()["wallet"], saved)
+        self.assertEqual(self.call("GET", "/api/live")[0], 401)
+
+    def live_with_cookie(self):
+        return self.call("GET", "/api/live", headers={"Cookie": self.login()[3]})[2]
+
+
 class HardeningTest(WebTest):
     """Найдено проверкой безопасности: чужой перебор не запирает владельца, странные запросы не роняют сервер."""
 

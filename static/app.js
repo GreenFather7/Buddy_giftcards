@@ -424,6 +424,7 @@
   const Partners = window.BuddyPartners;                     // вход партнёров по ссылке — в partners.js
   const Widget = window.BuddyWidget;                         // виджет для айфона — в widget.js
   const People = window.BuddyPeople;                         // аватарка, имя и чат покупателя — в people.js
+  const Wallet = window.BuddyWallet;                         // баланс USDT в углу главного экрана — в wallet.js
   const AI_EVERY_MS = 60000;                                 // отчёт smartAIbot сервер обновляет раз в 5 минут
   const PROJ_EVERY_MS = 20000;                               // оплаты проектов сервер получает сразу, сводки — раз в 2 минуты
   const WB_EVERY_MS = 5 * 60000;                             // возвраты: выбор раз в день, итоги — с новыми оплатами
@@ -1517,6 +1518,7 @@
     else if (back) S.hold = false;
     renderHero(live);
     renderFeed(live.feed, back);
+    Wallet.render($('wallet'), live.wallet);
     projectComets(live.projects, live.today.rub);
     if (unseen) catchUp(live, mark);
     else if (!document.hidden && !S.catching) saveMark(live.feed);   // пока летят пропущенные, отметку двигает только endCatchUp

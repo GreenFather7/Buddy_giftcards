@@ -16,6 +16,7 @@ from .people import People
 from .sender import BotClient, Sender
 from .store import Store
 from .sync import Syncer
+from .wallet import Wallet, parse as parse_wallets
 from .web import serve
 
 
@@ -28,6 +29,16 @@ def seed_texts(store):
     except sqlite3.Error:
         logging.getLogger(__name__).exception("тексты рассылок не обновились — обновятся при выборе людей")
         store.db.rollback()
+
+
+def open_wallet(text):
+    """Остаток USDT на кошельках из настройки. Нет адресов или в них опечатка — без него, остальное работает."""
+    try:
+        wallets = parse_wallets(text)
+    except ValueError as exc:
+        logging.getLogger(__name__).error("USDT_WALLETS: %s — баланс не показываем", exc)
+        return None
+    return Wallet(wallets) if wallets else None
 
 
 def main():
@@ -53,6 +64,7 @@ def main():
     # рассылка включена во вкладке «Возвраты»
     clients = {bot: BotClient(token) for bot, token in config.bot_tokens.items() if token}
     syncer.sender = Sender(config.db_path, clients, store.now) if clients else None
+    syncer.wallet = open_wallet(config.usdt_wallets)
     server = serve(config, store, syncer)
     syncer.start()
     if syncer.live:
@@ -61,6 +73,8 @@ def main():
         syncer.pay.start()
     if syncer.sender:
         syncer.sender.start()
+    if syncer.wallet:
+        syncer.wallet.start()
 
     def stop(*_):
         syncer.stop_event.set()
@@ -70,6 +84,8 @@ def main():
             syncer.pay.stop_event.set()
         if syncer.sender:
             syncer.sender.stop_event.set()
+        if syncer.wallet:
+            syncer.wallet.stop_event.set()
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, stop)

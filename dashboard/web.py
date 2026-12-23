@@ -227,6 +227,7 @@ def make_handler(config, store, syncer):
     live = getattr(syncer, "live", None)           # проекты smartAIbot и BuddyVPN (None — ключа нет)
     pay = getattr(syncer, "pay", None)             # Buddy Pay (None — ключа нет)
     sender = getattr(syncer, "sender", None)       # рассылки возврата (None — нет токена бота)
+    wallet = getattr(syncer, "wallet", None)       # остаток USDT на кошельках (None — адресов нет)
     campaign_version = [0]                         # решения по рассылкам со страницы: одобрили, включили — пересчитать
     send_hours = (SEND_FROM, SEND_UNTIL)
     test_sends = []                                # когда отправляли пробные сообщения (не чаще TEST_PER_HOUR в час)
@@ -320,7 +321,7 @@ def make_handler(config, store, syncer):
             finally:
                 con.close()
         if path == "/api/live":
-            out = {"sync": sync_state()}
+            out = {"sync": sync_state(), "wallet": wallet.state() if wallet else None}
             if store.ready:
                 with_con = store.reader()
                 try:

@@ -630,6 +630,13 @@ def seed_pay(syncer, store, rnd, days=30):
     syncer.pay.status = {"state": "live", "error": None}
 
 
+class DemoWallet:
+    """Остаток USDT на двух выдуманных кошельках."""
+
+    def state(self):
+        return {"usdt": 1845.5, "age": 90, "rows": [{"name": "…AbCd", "usdt": 1200.25}, {"name": "…EfGh", "usdt": 645.25}]}
+
+
 def feed_forever(store, feeder, syncer, every, stop):
     """Новые оплаты приходят по одной-две раз в несколько секунд; имена покупателей — как от настоящих ботов."""
     rnd, n = feeder.rnd, 10**6
@@ -664,6 +671,7 @@ def main():
         seed_gif_buyer(store, bot_now(store))             # купил после гифки про username — пометка в журнале
         seed_friend_pick(store, bot_now(store))           # подарил через «Выбрать друга» — пометка в журнале
         syncer.sender = DemoSender()
+        syncer.wallet = DemoWallet()
         store.set_green(demo_green(store, feeder.rnd))
         server = web.serve(DemoConfig(args.port), store, syncer)
         threading.Thread(target=feed_forever, args=(store, feeder, syncer, args.every, stop), daemon=True).start()

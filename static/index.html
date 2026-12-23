@@ -90,6 +90,11 @@
       <ol id="feed" class="feed-list"></ol>
       <p class="feed-more" id="feedMore" hidden></p>
     </div>
+    <!-- Баланс USDT на кошельках TON: в углу, вполголоса; нажатие — остаток по каждому -->
+    <details class="wallet" id="wallet" hidden>
+      <summary title="USDT в сети TON"><img src="icons/usdt-ton.svg" alt="Баланс USDT в сети TON" width="16" height="16"><span class="wallet-sum"></span></summary>
+      <div class="wallet-box"><dl class="wallet-rows"></dl><p class="wallet-note"></p></div>
+    </details>
     <div class="glow-line" id="glowLine" aria-hidden="true"></div>
   </section>
 
@@ -358,6 +363,7 @@
 <script src="partners.js"></script>
 <script src="widget.js"></script>
 <script src="people.js"></script>
+<script src="wallet.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

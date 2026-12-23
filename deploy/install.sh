@@ -9,6 +9,7 @@
 #   bash install.sh            установить или обновить (настройки и данные сохраняются)
 #   bash install.sh secrets    ввести или сменить ключ API и пароль входа
 #   bash install.sh green-key  ввести или сменить ключ статистики smartAIbot (раздел на странице)
+#   bash install.sh wallets АДРЕС [АДРЕС…]  кошельки TON, чей остаток USDT показать (без адресов — убрать)
 #   bash install.sh status     состояние службы и последние строки журнала
 #   bash install.sh remove     удалить всё, что поставил этот скрипт
 set -euo pipefail
@@ -283,6 +284,17 @@ cmd_pay_key() {
   say "Ключ сохранён. Данные Buddy Pay появятся на странице, когда раздел будет готов."
 }
 
+cmd_wallets() {   # адреса TON открытые, поэтому — параметрами, а не скрытым вводом
+  need_root
+  [ -e "$MARK" ] || fail "сначала установите: bash install.sh"
+  local list; list=$(IFS=,; printf '%s' "$*")
+  (cd "$DIR/app" && PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; from dashboard.wallet import parse; parse(sys.argv[1])' "$list" 2>/dev/null) \
+    || fail "в адресах опечатка — ничего не изменено"
+  set_env USDT_WALLETS "$list"
+  start_service
+  say "Кошельков: $#. Остаток USDT появится в углу главного экрана в течение минуты."
+}
+
 cmd_bot_token() {
   need_root
   [ -e "$MARK" ] || fail "сначала установите: bash install.sh"
@@ -340,9 +352,10 @@ case "${1:-install}" in
   live-key) cmd_live_key ;;
   pay-key) cmd_pay_key ;;
   bot-token) cmd_bot_token "${2:-stars}" ;;
+  wallets) shift; cmd_wallets "$@" ;;
   review-export) review_run export ;;
   review-propose) review_run propose ;;
   status)  cmd_status ;;
   remove)  cmd_remove ;;
-  *) fail "неизвестная команда: $1 (install, secrets, green-key, live-key, pay-key, bot-token, review-export, review-propose, status, remove)" ;;
+  *) fail "неизвестная команда: $1 (install, secrets, green-key, live-key, pay-key, bot-token, wallets, review-export, review-propose, status, remove)" ;;
 esac

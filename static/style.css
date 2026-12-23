@@ -1203,6 +1203,20 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wall .who-name { font-weight: 400; color: rgba(255, 255, 255, .7); }
 .wall .feed-open:focus-visible::after { display: none; }
 
+/* баланс USDT — в правом верхнем углу, вполголоса: значок и сумма; остаток по кошелькам — по нажатию */
+.wallet { position: absolute; right: 0; top: 0; z-index: 3; color: rgba(255, 255, 255, .5); font-size: 12px; text-align: right; }
+.wallet summary { display: inline-flex; align-items: center; gap: 6px; padding: 8px 6px; border-radius: 8px; list-style: none; cursor: pointer;
+  font-variant-numeric: tabular-nums; white-space: nowrap; transition: color var(--duration-fast, .15s) ease; }
+.wallet summary::-webkit-details-marker { display: none; }
+.wallet summary img { width: 16px; height: 16px; opacity: .75; }
+.wallet summary:hover, .wallet[open] summary { color: var(--text); }
+.wallet summary:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
+.wallet.stale summary { opacity: .6; }
+.wallet-box { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-row); background: var(--panel); }
+.wallet-rows { display: grid; grid-template-columns: auto auto; justify-content: end; gap: 4px 14px; margin: 0; }
+.wallet-rows dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; }
+.wallet-note { margin: 8px 0 0; font-size: 11px; }
+
 /* полоска света, как подсветка салона; вспыхивает, когда комета долетает */
 .glow-line {
   position: absolute; left: 8%; right: 8%; bottom: 0; height: 2px; z-index: 3; pointer-events: none;
