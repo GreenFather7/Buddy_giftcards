@@ -210,6 +210,9 @@ class FlowTest(Base):
         bot, now = FakeBot("Олег"), "2026-12-23 17:40:00"
         s = sender.Sender(self.store.db_path, {"vpn": bot}, lambda: now)
         s.stop_event.wait = lambda *_: False                                            # без пауз между сообщениями
+        s.tick(now)
+        self.assertEqual(bot.sent, [])                                                  # VPN-бот молчит — письма ждут
+        self.act(99, "ready", -1 / 1440), self.db.commit()                              # ожил
         for _ in range(5):                                                               # уходят пачками
             s.tick(now)
         s.db.close()
@@ -219,6 +222,15 @@ class FlowTest(Base):
         self.assertTrue(all("Аня" in h for uid, h in heads.items() if uid != 1))
         if 1 in heads:
             self.assertIn("Олег", heads[1])                                             # имени нет среди оплат — из Telegram
+
+    def test_silent_bot_is_seen_by_the_journal(self):
+        self.assertTrue(vw.bot_silent(self.db, NOW))                                    # журнала нет — не пишем
+        self.act(1, "home", channel="app", kind="view")
+        self.assertTrue(vw.bot_silent(self.db, NOW))                                    # приложение живо, а бот — нет
+        self.act(1, "ready", hours=1.1)
+        self.assertTrue(vw.bot_silent(self.db, NOW))
+        self.act(1, "ready", hours=0.8)
+        self.assertFalse(vw.bot_silent(self.db, NOW))
 
     def test_name_from_telegram_only_for_the_vpn_bot(self):
         self.db.commit()

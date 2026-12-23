@@ -25,6 +25,7 @@ REST_DAYS = 7             # как winback.REST_DAYS (импорт отсюда 
 JUST_BOUGHT_DAYS = 3
 FRESH_DAYS = 2
 BACK_EVERY, BACK_MAX = 30, 90
+SILENT_MINUTES = 60       # днём бот молчит не дольше 47 минут (замер 21–23.12.2026); час тишины — не отвечает
 CART_MAX = 5              # экран оплаты старше — уже не догоняем
 CART_LEFT = 3             # подписка действует ещё дольше — заглянул в цены впрок, не торопим
 TRIAL_MAX, SETUP_MAX = 21, 10
@@ -108,6 +109,13 @@ def own_mail(con):
     except (TypeError, ValueError, AttributeError):
         return False
     return state.get("mode") not in (None, "shadow", "off") and bool(state.get("share"))
+
+
+def bot_silent(con, now):
+    """Не отвечает ли VPN-бот: в журнале нет его действий уже SILENT_MINUTES. Тогда письма ждут — кнопка привела бы
+    человека в бота, который молчит (23.12.2026 он лежал 14 часов). Встал сам журнал — тоже ждём."""
+    last = con.execute("SELECT MAX(at) FROM vpn_actions WHERE channel='bot'").fetchone()[0]
+    return last is None or _dt(now) - _dt(last) - timedelta(seconds=_shift(con)) > timedelta(minutes=SILENT_MINUTES)
 
 
 def _pays(con):

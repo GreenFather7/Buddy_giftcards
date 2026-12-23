@@ -27,7 +27,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import campaign, friendtest, gptgroups, gptjourney, premiumgift, reffriend, vpngroups
+from . import campaign, friendtest, gptgroups, gptjourney, premiumgift, reffriend, vpngroups, vpnwinback
 from .winback import CART_CAP, NEWBIE_CAP, REF_CAP, REST_DAYS, sending
 
 log = logging.getLogger("sender")
@@ -218,6 +218,9 @@ class Sender:
 
     def _tick_bot(self, bot, client, now):
         day = now[:10]
+        if bot == vpngroups.BOT and vpnwinback.bot_silent(self.db, now):
+            self._set(bot, state="idle", error=None)          # бот не отвечает: письма уйдут, когда он оживёт
+            return 0
         _, cap = sending(self.db)
         mine = [g for g in campaign.ARMS if campaign.bot_of(g) == bot]
         # Лимиты дня — отдельно покупателям (лимит вкладки) и новичкам (winback.NEWBIE_CAP); держатся, даже если
