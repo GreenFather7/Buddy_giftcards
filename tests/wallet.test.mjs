@@ -10,12 +10,13 @@ const STATIC = join(dirname(fileURLToPath(import.meta.url)), '..', 'static');
 
 function load() {
   const element = (tag) => ({ tag, kids: [], className: '', textContent: '', title: '', append(...n) { this.kids.push(...n); },
-    replaceChildren(...n) { this.kids = n; } });
-  const context = vm.createContext({ window: {}, Intl, document: { createElement: element } });
+    replaceChildren(...n) { this.kids = n; }, get children() { return this.kids; } });
+  const clock = { now: 1e12 };
+  const context = vm.createContext({ window: {}, Intl, Date: { now: () => clock.now }, document: { createElement: element } });
   vm.runInContext(readFileSync(join(STATIC, 'wallet.js'), 'utf8'), context, { filename: 'wallet.js' });
   const parts = { sums: element('span'), rows: element('dl'), note: element('p') };
   const box = Object.assign(element('details'), { hidden: true, querySelector: (sel) => parts[sel.replace('.wallet-', '')] });
-  return { render: context.window.BuddyWallet.render, box, parts };
+  return { render: context.window.BuddyWallet.render, box, parts, clock };
 }
 const plain = (text) => text.replace(/\s/g, ' ');
 const two = (first, second, age = 60) => ({ usdt: first + second, age,
@@ -47,6 +48,29 @@ test('на кошельке меньше 300 — красный только о�
 test('нет данных (кошельки не заданы, старый сервер) — строки нет', () => {
   const { render, box } = load();
   for (const nothing of [undefined, null]) { render(box, nothing); assert.equal(box.hidden, true); }
+});
+
+test('обновление меняет только цифры: значки те же, не скачиваются заново и не мигают', () => {
+  const { render, box, parts } = load();
+  render(box, two(1266.72, 769.35));
+  const before = [...parts.sums.kids], icons = before.map((k) => k.kids[0]), names = [...parts.rows.kids];
+  render(box, two(1200, 250));
+  assert.deepEqual(sums(parts), [['1 200,00', false], ['250,00', true]]);
+  parts.sums.kids.forEach((k, i) => { assert.equal(k, before[i]); assert.equal(k.kids[0], icons[i]); });
+  parts.rows.kids.forEach((k, i) => assert.equal(k, names[i]));
+  render(box, two(1200, 900));
+  assert.deepEqual(sums(parts)[1], ['900,00', false]);                       // пополнили — снова обычный
+  assert.equal(parts.sums.kids[1].title, '');
+});
+
+test('сервер перезапустился и ещё не знает остатка — прошлая цифра на месте, её возраст растёт', () => {
+  const { render, box, parts, clock } = load();
+  render(box, two(1266.72, 769.35, 60));
+  clock.now += 4 * 60 * 1000;
+  render(box, null);
+  assert.equal(box.hidden, false);
+  assert.equal(sums(parts).length, 2);
+  assert.equal(parts.note.textContent, 'USDT в сети TON · обновлено 5 мин назад');
 });
 
 test('давно не обновлялось — видно, что цифра старая', () => {
