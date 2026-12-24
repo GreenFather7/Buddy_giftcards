@@ -83,6 +83,12 @@ class WalletTest(unittest.TestCase):
         self.assertIn(ONE, self.urls[0])
         self.assertIn(TWO, self.urls[0])
 
+    def test_balance_follows_the_live_screen(self):
+        # с кошелька платят каждые пару минут: остаток не должен отставать от ленты продаж на минуты
+        self.assertEqual(self.wallet.step(), wallet.EVERY)
+        self.assertLessEqual(wallet.EVERY, 15)
+        self.assertGreater(wallet.RETRY, wallet.EVERY)                       # сервис не отвечает — стучимся реже
+
     def test_failure_keeps_last_balance_and_its_age(self):
         self.wallet.refresh(now=100)
         self.answers = [OSError("нет сети"), answer()]
