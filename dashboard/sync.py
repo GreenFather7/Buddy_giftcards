@@ -34,6 +34,7 @@ WINDOWS = (
 )
 SETTINGS_EVERY = 30 * 60
 MAIN = "stars"
+INVOICES, GAMES = 0, 1       # orders.kind двух таблиц бота звёзд
 
 
 class Source(typing.NamedTuple):
@@ -147,7 +148,7 @@ class Syncer(threading.Thread):
         if self.green is None or time.time() < self._green_next:
             return
         try:
-            report = self.green.report()
+            self.store.set_green(self.green.report())
         except AuthError as exc:
             wait, text = GREEN_LATER, "ключ GPT не принят (%s)" % exc.status
             log.error("smartAIbot: ключ не принят, следующая попытка через час")
@@ -157,8 +158,8 @@ class Syncer(threading.Thread):
         except Exception:  # фоновый поток не должен умирать из-за чужого отчёта
             wait, text = GREEN_SOON, "сбой чтения отчёта GPT"
             log.exception("smartAIbot: сбой")
+            self._undo()
         else:
-            self.store.set_green(report)
             self._green_next = time.time() + GREEN_EVERY
             self.status["green"] = {"state": "live", "error": None}
             return
@@ -338,36 +339,43 @@ class Syncer(threading.Thread):
         now = time.time()
         hours, due = self._due(MAIN, now)
 
-        user_days, admins_changed = set(), False
         for cols, rows in self._pages("users", self._last_id("users")):
-            days, adm = store.upsert_users(cols, rows)
-            user_days |= days
-            admins_changed |= adm
-
-        inv_ids, game_ids, buyers, days = [], [], set(), set()
+            self._save_users(MAIN, cols, rows)
         # Новые строки, если сервис долго стоял, и окно последних часов.
         start = min(self._last_id("invoices"), self._window_start("invoices", "date", hours))
         for cols, rows in self._pages("invoices", start):
-            ids, users, ds = store.upsert_invoices(cols, rows)
-            inv_ids += ids
-            buyers |= users
-            days |= ds
+            self._save_orders(store.upsert_invoices, INVOICES, cols, rows)
         for cols, rows in self._pages("steam_orders", self._window_start("games", "created", hours)):
-            ids, users, ds = store.upsert_games(cols, rows)
-            game_ids += ids
-            buyers |= users
-            days |= ds
-
-        if admins_changed:
-            store.rebuild_all()
-        elif inv_ids or game_ids:
-            store.derive(inv_ids, game_ids, buyers, days)
-        if user_days:
-            store.recount_user_days(user_days)
-        store.db.commit()
-        if inv_ids or game_ids or user_days or admins_changed:
-            store.bump()
+            self._save_orders(store.upsert_games, GAMES, cols, rows)
         self._mark(MAIN, due, now)
+
+    # Страница ответа API и всё, что из неё следует, — одна короткая запись. Пока ждём сеть, база свободна:
+    # рассылка и другие потоки пишут в неё несколько раз в секунду.
+
+    def _save_users(self, bot, cols, rows):
+        store = self.store
+        if not rows:
+            return
+        store.begin()
+        days, admins_changed = store.upsert_users(cols, rows, bot=bot)
+        if admins_changed and bot == MAIN:
+            store.rebuild_all()
+        else:
+            store.recount_user_days(days, bot)
+        store.bump()
+
+    def _save_orders(self, save, kind, cols, rows):
+        """save — метод Store, принимающий строки; kind — какие это заказы (orders.kind)."""
+        store = self.store
+        if not rows:
+            return
+        store.begin()
+        ids, buyers, days = save(cols, rows)
+        if ids:
+            store.derive((), (), buyers, days, more={kind: ids})
+            store.bump()
+        else:
+            store.db.commit()
 
     # ---- другие боты -------------------------------------------------------
 
@@ -461,23 +469,9 @@ class Syncer(threading.Thread):
         now = time.time()
         hours, due = self._due(src.bot, now)
 
-        user_days = set()
         for cols, rows in self._pages("users", self._last_id(USER_TABLES[src.bot]), src.section):
-            user_days |= store.upsert_users(cols, rows, bot=src.bot)[0]
-
-        ids, buyers, days = [], set(), set()
+            self._save_users(src.bot, cols, rows)
         start = self._window_start(feed.table, DATE_COL[feed.shape], hours)
         for cols, rows in self._pages(src.orders, start, src.section):
-            changed, users, ds = getattr(store, src.save)(cols, rows)
-            ids += changed
-            buyers |= users
-            days |= ds
-
-        if ids:
-            store.derive((), (), buyers, days, more={feed.kind: ids})
-        if user_days:
-            store.recount_user_days(user_days, src.bot)
-        store.db.commit()
-        if ids or user_days:
-            store.bump()
+            self._save_orders(getattr(store, src.save), feed.kind, cols, rows)
         self._mark(src.bot, due, now)

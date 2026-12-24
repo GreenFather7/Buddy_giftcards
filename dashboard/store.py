@@ -397,6 +397,15 @@ class Store:
             self.db.commit()
         return value
 
+    def begin(self):
+        """Встать в очередь на запись — до первого чтения, по которому решаем, что писать.
+
+        Обычный BEGIN занимает базу только на первой записи. Если между чтением и записью успел записать кто-то
+        другой (рассылка пишет несколько раз в секунду), SQLite отказывает сразу, не дожидаясь очереди.
+        """
+        self.db.commit()
+        self.db.execute("BEGIN IMMEDIATE")
+
     def bump(self):
         self.version += 1
         self.set_meta("version", self.version)
@@ -655,15 +664,14 @@ class Store:
     def derive(self, invoice_ids, game_ids, user_ids, days, live=True, more=None):
         """Пересчитывает производные таблицы только для затронутых строк.
 
-        invoice_ids, game_ids — изменённые строки бота звёзд; more — других ботов: {orders.kind: [id, …]}.
+        invoice_ids, game_ids — изменённые строки бота звёзд; more — любой таблицы: {orders.kind: [id, …]}.
         """
         now = self.now()
         # «Оплачен только что» — заказ создан недавно и мы впервые видим его оплаченным.
         recent = time.strftime(FMT, time.gmtime(time.time() + self.time_offset - 2 * 3600))
         times = {"now": now, "recent": recent if live else "9999"}
         db = self.db
-        changed = dict(more or {})
-        changed.update({0: invoice_ids, 1: game_ids})
+        changed = {0: invoice_ids, 1: game_ids, **(more or {})}
         for feed in FEEDS:
             if not changed.get(feed.kind):
                 continue

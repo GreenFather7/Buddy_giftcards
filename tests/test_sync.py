@@ -215,6 +215,58 @@ class SyncTest(unittest.TestCase):
         self.assertIsNone(self.syncer.status["error"])
         self.assertLessEqual(pause, sync.LOCKED_RETRY)
 
+    def write_during_requests(self):
+        """Пока идёт запрос к API, в базу пишет другое соединение — как рассылка: несколько записей в секунду."""
+        other = sqlite3.connect(self.store.db_path, timeout=0)
+        self.addCleanup(other.close)
+        other.execute("CREATE TABLE other(n)")
+        other.commit()
+        rows, refused = self.api.rows, []
+
+        def busy_rows(*args, **kwargs):
+            try:
+                other.execute("INSERT INTO other VALUES(1)")
+                other.commit()
+            except sqlite3.OperationalError as exc:
+                other.rollback()
+                refused.append(str(exc))
+            return rows(*args, **kwargs)
+        self.api.rows = busy_rows
+        return refused
+
+    def test_payment_lands_at_once_while_letters_are_being_written(self):
+        # Arrange: всё загружено; пока читаем API, рассылка пишет в базу; приходят оплаты в двух ботах
+        self.cycles(10)
+        refused = self.write_during_requests()
+        self.api.tables[""]["invoices"][1].append(stars_invoice(3, 20, "2026-06-01 15:00:00", rub=700))
+        self.api.tables["/gram"]["invoices"][1].append(
+            gram(6, 30, "2026-06-01 15:10:00", "TRIBUTE", "COMPLETED", profit=120))
+
+        # Act
+        pause = self.syncer.cycle()
+
+        # Assert: обе оплаты на странице с первого прохода, без «база занята» и «нет свежих данных»
+        self.assertEqual((self.by_bot()["stars"], self.by_bot()["gram"]), ((3, 1900), (2, 920)))
+        self.assertEqual((pause, self.bot_state("gram")), (30, "live"))
+        self.assertEqual(refused, [])            # и рассылка не ждала, пока мы читаем API
+
+    def test_green_report_that_could_not_be_saved_does_not_stop_the_sync(self):
+        # Arrange: отчёт smartAIbot пришёл, а записать его не вышло — база занята
+        self.cycles(10)
+        self.syncer.green = type("Green", (), {"report": lambda self: {}})()
+
+        def busy(report):
+            raise sqlite3.OperationalError("database is locked")
+        self.store.set_green = busy
+
+        # Act
+        pause = self.syncer.cycle()
+
+        # Assert: проход состоялся, отчёт спросим снова через несколько минут
+        self.assertEqual(pause, 30)
+        self.assertEqual(self.syncer.status["green"]["state"], "error")
+        self.assertGreater(self.syncer._green_next, time.time())
+
     def test_pass_that_failed_halfway_is_not_half_saved(self):
         # Arrange: всё загружено; приходит новая оплата, а API падает посреди прохода
         self.cycles(10)
