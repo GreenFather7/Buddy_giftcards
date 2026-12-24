@@ -125,6 +125,24 @@ class Audience(Base):
         queued = [r[0] for r in self.db.execute("SELECT user_id FROM oneoff ORDER BY user_id")]
         self.assertEqual(queued, [1, 2, 3, 8])
 
+    def test_waits_a_day_after_a_letter_of_another_project(self):
+        """GPT и VPN — другие проекты: их письмо и это в один день не приходят. Письма самого бота звёзд не мешают."""
+        self.people()
+        for uid, reason, sent, ok in ((1, "vpn_back", "2026-12-24 09:00:00", 1), (2, "gpt_limit", "2026-12-23 11:00:00", 1),
+                                      (3, "vpn_past", "2026-12-24 09:00:00", 0), (4, "second", "2026-12-24 09:00:00", 1)):
+            self.db.execute("INSERT INTO winback(day,user_id,reason,control,at,sent,ok) VALUES(?,?,?,0,?,?,?)",
+                            (sent[:10], uid, reason, sent, sent, ok))
+        self.db.commit()
+        self.decide("start")
+        self.decide("rest")
+        bot = FakeBot()
+        letter = self.make(bot)
+        self.run_all(letter)
+        self.assertEqual(bot.ids(), [2, 3, 4])
+        self.clock[0] = "2026-12-25 10:00:00"                    # сутки прошли — пришло и ему
+        self.run_all(letter)
+        self.assertEqual(bot.ids(), [1, 2, 3, 4])
+
     def test_repeated_record_of_the_same_person_counts_once(self):
         self.people()
         self.user(1)

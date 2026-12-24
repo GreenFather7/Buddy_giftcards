@@ -864,6 +864,7 @@ _REF_IN = "(%s)" % ",".join("'%s'" % g for g in REF_GROUPS)
 # бота звёзд, в рублях). Звёзды или подарок, купленные после письма VPN, — не его заслуга. Письмам ботов звёзд, Steam
 # и Gram — покупки в любом из этих трёх.
 PROJECT_PAYS = {gptgroups.BOT: "gpt_pays", vpngroups.BOT: "vpn_pays"}
+PROJECT_LETTER_SQL = "substr(w.reason,1,4) IN (%s)" % ",".join("'%s_'" % bot for bot in PROJECT_PAYS)   # письмо другого проекта
 
 
 def _paid_sql(what, orders):

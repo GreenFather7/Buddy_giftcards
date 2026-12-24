@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from dashboard import campaign, live, sender, vpngroups as vg, vpnwinback as vw, winback  # noqa: E402
+from dashboard import campaign, live, oneoff, sender, vpngroups as vg, vpnwinback as vw, winback  # noqa: E402
 from dashboard.store import Store  # noqa: E402
 
 NOW = "2026-12-23 17:30:00"          # среда, часы бота = Москва
@@ -408,6 +408,27 @@ class FlowTest(Base):
         self.assertEqual(quiet(), set())
         self.db.execute("INSERT INTO live_meta(key,value) VALUES('extra_vpn',?)", (json.dumps({"retention": {"mode": "live", "share": 20}}),))
         self.assertEqual(quiet(), set(vg.UNPAID))
+
+    def test_vpn_letter_waits_a_day_after_the_stars_bot_wrote_to_everyone(self):
+        """Звёзды и VPN — разные проекты: два письма от наших ботов в один день человек не получает."""
+        self.db.executescript(oneoff.SCHEMA)
+        self.db.execute("UPDATE wb_variants SET status='active' WHERE grp=?", (vg.BACK,))
+        vid = self.db.execute("SELECT id FROM wb_variants WHERE grp=? LIMIT 1", (vg.BACK,)).fetchone()[0]
+        for uid, control in ((1, 0), (2, 0), (3, 0), (4, 0), (5, 1), (6, 1)):
+            self.db.execute("INSERT INTO winback(day,user_id,reason,control,at,variant,params,hour) VALUES(?,?,?,?,?,?,?,'17')",
+                            (NOW[:10], uid, vg.BACK, control, ago(0, 1), None if control else vid, json.dumps({"имя": "Аня"})))
+        for uid, sent, ok in ((1, ago(0, 3), 1), (2, ago(0, 25), 1), (3, ago(0, 3), 0), (5, ago(0, 3), 1)):
+            self.db.execute("INSERT INTO oneoff(user_id,wave,sent,ok) VALUES(?,1,?,?)", (uid, sent, ok))
+        self.db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('wb_send','on')")
+        self.act(99, "ready")
+        self.db.commit()
+        bot, now = FakeBot(), "2026-12-23 17:40:00"
+        s = sender.Sender(self.store.db_path, {"vpn": bot}, lambda: now)
+        s.stop_event.wait = lambda *_: False
+        s.tick(now)
+        s.db.close()
+        self.assertEqual(sorted(p["chat_id"] for p in bot.sent), [2, 3, 4])      # 1 — письмо было сегодня; 3 — до него не дошло
+        self.assertEqual(dict(self.db.execute("SELECT user_id, skipped FROM winback WHERE control=1")), {5: 1, 6: 0})
 
     def test_silent_bot_is_seen_by_the_journal(self):
         self.assertTrue(vw.bot_silent(self.db, NOW))                                    # журнала нет — не пишем

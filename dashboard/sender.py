@@ -130,6 +130,9 @@ class BotClient:
         return body.get("result")
 
 
+APART = 86400                      # секунд между письмом GPT или VPN и разовым письмом бота звёзд (oneoff): это разные проекты,
+                                   # два письма от наших ботов в один день человеку не нужны
+ONEOFF_SQL = "EXISTS(SELECT 1 FROM oneoff q WHERE q.user_id=w.user_id AND COALESCE(q.ok,1)=1 AND q.sent>?)"
 NAME_WAIT = 600                    # секунд после выбора ждём имя из профиля, потом пишем без обращения
 
 
@@ -163,11 +166,18 @@ def emoji_note(wanted, sent):
             "если у владельца бота нет Telegram Premium" % (kept, wanted))
 
 
+def apart_since(now):
+    """Раньше этого времени письмо другого проекта уже не мешает (APART)."""
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(_ts(now) - APART))
+
+
 class Sender:
     def __init__(self, db_path, clients, now):
         """clients — {бот: BotClient} тех ботов, чей токен задан; один клиент — бот звёзд."""
+        from . import oneoff                   # здесь, а не наверху: oneoff сам берёт отсюда отправку
         self.db = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.executescript(oneoff.SCHEMA)
         self.clients = dict(clients) if isinstance(clients, dict) else {"stars": clients}
         self.now = now                         # часы бота: store.now
         self.stop_event = threading.Event()
@@ -266,24 +276,28 @@ class Sender:
     def _due(self, day, now, groups, limit):
         """Кому пора писать: каждому — в его час (w.hour; старые выборы — в 17). Сначала те, чьё имя уже знаем;
         без имени — когда после выбора прошло NAME_WAIT (имя не пришло). У групп GPT — только когда письма GPT-бота
-        этому человеку уже прочитаны (иначе непроверенные занимали бы пачку и держали остальных)."""
+        этому человеку уже прочитаны (иначе непроверенные занимали бы пачку и держали остальных). У групп GPT и VPN —
+        не раньше чем через сутки (APART) после разового письма бота звёзд."""
         if limit <= 0:
             return []
         marks = ",".join("?" * len(groups))
         waited = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(_ts(now) - NAME_WAIT))
         letters_read = "(w.reason NOT LIKE 'gpt\\_%%' ESCAPE '\\' OR %s)" % gptjourney.CHECKED_SQL.replace("winback.", "w.")
+        apart = "NOT (%s AND %s)" % (campaign.PROJECT_LETTER_SQL, ONEOFF_SQL)
         return self.db.execute(
             ("SELECT w.user_id, w.reason, w.variant, w.params, p.name, w.at FROM winback w "
              "LEFT JOIN people p ON p.user_id=w.user_id WHERE w.day=? AND w.control=0 AND w.variant IS NOT NULL "
              "AND w.sent IS NULL AND COALESCE(w.tries,0)<? AND COALESCE(w.skipped,0)=0 "
              "AND CAST(COALESCE(w.hour, ?) AS INTEGER)<=? AND (p.name IS NOT NULL AND p.name<>'' OR w.at<=?) "
-             "AND %s AND w.reason IN (%s) ORDER BY (p.name IS NULL OR p.name=''), w.user_id LIMIT ?") % (letters_read, marks),
-            [day, MAX_TRIES, campaign.HOUR_DEFAULT, int(now[11:13]), waited] + groups + [limit]).fetchall()
+             "AND %s AND %s AND w.reason IN (%s) ORDER BY (p.name IS NULL OR p.name=''), w.user_id LIMIT ?")
+            % (letters_read, apart, marks),
+            [day, MAX_TRIES, campaign.HOUR_DEFAULT, int(now[11:13]), waited, apart_since(now)] + groups + [limit]).fetchall()
 
     def _settle_control(self, now):
         """Контроль, чей час настал: купил после выбора и до своего часа — не считаем (skipped=1), как и тех, кому
         не стали писать по той же причине (у групп VPN — и если письмо стало неправдой; у групп GPT — и если GPT-бот сам писал ему на этой неделе: тогда контроль
-        ждёт, пока письма бота прочитают); иначе — считаем (skipped=0). Так сравнение с контролем остаётся честным.
+        ждёт, пока письма бота прочитают; и у групп GPT и VPN — если на сутках было разовое письмо бота звёзд); иначе —
+        считаем (skipped=0). Так сравнение с контролем остаётся честным.
         Письма про друга покупка не отменяет — и их контроль считаем всегда."""
         refs = ",".join("'%s'" % g for g in campaign.REF_GROUPS)
         gpt, vpn = "reason LIKE 'gpt\\_%' ESCAPE '\\'", "reason LIKE 'vpn\\_%' ESCAPE '\\'"
@@ -292,10 +306,11 @@ class Sender:
             "SELECT 1 FROM orders o WHERE o.user_id=winback.user_id AND o.state=1 AND o.ts>winback.at AND o.ts<=?)) OR (" + gpt + " AND (EXISTS("
             "SELECT 1 FROM gpt_pays g WHERE g.user_id=winback.user_id AND g.ts>winback.at AND g.ts<=?) OR "
             + gptjourney.BOT_WROTE_SQL + ")) OR (" + vpn + " AND EXISTS(SELECT 1 FROM vpn_pays v WHERE "
-            "v.user_id=winback.user_id AND v.ts>winback.at AND v.ts<=?)) OR (" + vpn + " AND " + vpnwinback.CHANGED_SQL + ") THEN 1 ELSE 0 END "
+            "v.user_id=winback.user_id AND v.ts>winback.at AND v.ts<=?)) OR (" + vpn + " AND " + vpnwinback.CHANGED_SQL
+            + ") OR (" + (campaign.PROJECT_LETTER_SQL + " AND " + ONEOFF_SQL).replace("w.", "winback.") + ") THEN 1 ELSE 0 END "
             "WHERE day=? AND control=1 AND skipped IS NULL AND CAST(COALESCE(hour, ?) AS INTEGER)<=? "
             "AND (NOT " + gpt + " OR " + gptjourney.CHECKED_SQL + ")",
-            (now[:19], now[:19], now[:19], now[:19], now[:10], campaign.HOUR_DEFAULT, int(now[11:13])))
+            (now[:19], now[:19], now[:19], now[:19], apart_since(now), now[:10], campaign.HOUR_DEFAULT, int(now[11:13])))
         self.db.commit()
 
     def _hold(self, uid, at, now, reason=None):

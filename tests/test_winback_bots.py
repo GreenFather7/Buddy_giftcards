@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -219,6 +220,29 @@ class AssignTest(Base):
 
 
 class SenderTest(Base):
+    def test_letters_of_every_group_leave_only_from_their_own_bot_and_open_it(self):
+        """Звёзды, GPT и VPN — разные проекты: письмо VPN не может уйти из бота звёзд, и наоборот."""
+        self.db.commit()
+        s = sender.Sender(self.store.db_path, {bot: FakeBot() for bot in campaign.BOTS}, lambda: "2026-12-16 18:00:00")
+        self.addCleanup(s.db.close)
+        s._due = lambda day, now, groups, limit: [(group,) for group in groups]           # пора писать всем группам сразу
+        taken = []
+        s._send_rows = lambda bot, client, rows, *rest: taken.extend((group, client) for group, in rows) or 0
+        with mock.patch.object(sender.vpnwinback, "bot_silent", return_value=False), mock.patch.object(sender, "BATCH", 100):
+            for bot, client in s.clients.items():
+                s._tick_bot(bot, client, "2026-12-16 18:00:00")
+        self.assertEqual(sorted(group for group, _ in taken), sorted(campaign.ARMS))       # каждая группа — один раз
+        for group, client in taken:
+            self.assertIs(client, s.clients[campaign.bot_of(group)])
+        links = {"gpt": "https://t.me/Buddy_SIbot", "vpn": "https://t.me/Buddy_vpnbot"}
+        self.db.execute("UPDATE wb_variants SET status='active'")
+        for v in campaign.variants(self.db):
+            target = campaign.button(v["grp"], v["button"] or "Открыть", product=v["product"])
+            url, bot = target.get("url") or "", campaign.bot_of(v["grp"])
+            if bot in links and url:
+                self.assertTrue(url.startswith(links[bot]), (v["grp"], url))
+            self.assertFalse(any(url.startswith(link) for other, link in links.items() if other != bot), (v["grp"], url))
+
     def test_each_message_goes_from_its_bot_and_test_needs_that_bots_token(self):
         self.approve("steam_second")
         vid = next(v["id"] for v in campaign.variants(self.db) if v["grp"] == "steam_second" and v["product"] == "appstore")

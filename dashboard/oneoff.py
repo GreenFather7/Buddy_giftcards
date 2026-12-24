@@ -1,7 +1,8 @@
 """Разовое письмо всем людям бота звёзд: «в январе Premium подорожает» — с анимацией сверху и одной кнопкой.
 
 Живёт отдельно от рассылок возврата (winback, sender): у каждого из них свой выбор людей, лимиты и отдых в неделю,
-а это письмо уходит всем по одному разу, даже если сегодня человеку уже писала обычная рассылка.
+а это письмо уходит всем по одному разу, даже если сегодня человеку уже писала обычная рассылка бота звёзд. GPT и VPN —
+другие проекты: после их письма это ждёт сутки (sender.APART), и наоборот.
 
 Без «Одобрить» во вкладке «Возвраты» не уходит никому: до этого только считаем людей. Очередь — таблица oneoff,
 волнами: купившие, потом кто заходил в бота, потом кто открывал оплату (WAVES). Записи без единого следа — в базе бота
@@ -245,7 +246,9 @@ class Oneoff:
         top = REST if _meta(self.db, "oneoff_rest") == "on" else MAIN
         rows = self.db.execute(
             "SELECT q.user_id, q.wave, (SELECT p.name FROM people p WHERE p.user_id=q.user_id) FROM oneoff q "
-            "WHERE q.sent IS NULL AND q.wave<=? ORDER BY q.wave, q.user_id LIMIT ?", (top, BATCH)).fetchall()
+            "WHERE q.sent IS NULL AND q.wave<=? AND NOT EXISTS(SELECT 1 FROM winback w WHERE w.user_id=q.user_id AND "
+            + campaign.PROJECT_LETTER_SQL + " AND w.control=0 AND COALESCE(w.ok,1)=1 AND w.sent>?) "
+            "ORDER BY q.wave, q.user_id LIMIT ?", (top, sender.apart_since(now), BATCH)).fetchall()
         self.db.executemany("UPDATE oneoff SET sent=? WHERE user_id=?", [(now[:19], uid) for uid, _, _ in rows])
         self._count("sent", [wave for _, wave, _ in rows], 1)
         self.db.commit()
