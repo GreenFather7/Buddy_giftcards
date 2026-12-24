@@ -239,6 +239,14 @@ class TextsTest(Base):
         self.assertEqual(len({v["text"] for v in rows}), len(rows))
         self.assertEqual({v["product"] for v in rows if v["note"]}, {"noapp"})          # подсказка — только у одного
 
+    def test_every_letter_has_its_own_robot_emoji_and_preview_picture(self):
+        icons = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "icons")
+        self.assertEqual(len({emoji for emoji, _ in vg.HEAD.values()}), len(vg.HEAD))
+        letters = {product or grp for grp, product in [*((g["key"], vg.BASE_PRODUCT.get(g["key"])) for g in vg.GROUPS), *vg.PRODUCT_TEXTS]}
+        self.assertEqual(letters, set(vg.HEAD))
+        for key in vg.HEAD:
+            self.assertTrue(os.path.isfile(os.path.join(icons, "vpn-%s.webp" % key.replace("vpn_", ""))), key)
+
     def test_reminder_does_not_repeat_the_return_letter(self):
         self.assertNotIn("{раз}", vg.TEXTS[vg.SOON])             # «вы оплачивали уже …» — только в письме о возврате
         self.assertIn("{раз}", vg.PRODUCT_TEXTS[(vg.BACK, "many")][0])

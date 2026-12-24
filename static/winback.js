@@ -96,18 +96,13 @@
   // Steam-бот — значок раздела товара (campaign.STEAM_HEAD), Gram-бот — значок Gram (campaign.GRAM_HEAD).
   const STEAM_HEAD = { appstore: '🍏', steam: '🎮', playstation: '🎮', roblox: '🎮' };
 
-  // VPN-бот — значок по смыслу письма (vpngroups.HEAD)
-  const VPN_HEAD = { outage: '⚡', many: '🤝', once: '👋', silent: '🚀', noapp: '📲',
-    soon_many: '📆', soon_once: '⏰', soon_holiday: '🎄', vpn_cart: '⏳', vpn_trial: '🔑' };
-
   const isFriend = (grp) => /_friend$/.test(grp);            // «Посоветуйте другу» трёх ботов (reffriend.GROUPS)
 
   function headIcon(grp, product) {
     if (grp.startsWith('steam_') || product === 'games') return '';   // у игр и карт — логотип сервиса (serviceLogo)
     if (grp.startsWith('gram_')) return '💎';
-    if (grp.startsWith('vpn_')) return VPN_HEAD[product] || VPN_HEAD[grp] || '👋';
     if (grp === 'cart' && product === 'bear') return '🧸';      // медведя ещё не дарили: медведь в подарок
-    if (isFriend(grp)) return '';                          // анимированный значок картинкой (friendIcon)
+    if (isFriend(grp) || grp.startsWith('vpn_')) return '';     // анимированный значок картинкой (pictureIcon)
     return PRODUCT_HEAD[product] || HEAD_EMOJI[grp] || '';
   }
 
@@ -126,11 +121,14 @@
     return tile;
   }
 
-  /** «Посоветуйте другу»: в Telegram перед заголовком анимированный значок (reffriend.ICONS), здесь — он же картинкой. */
-  function friendIcon(grp, product) {
-    if (!isFriend(grp)) return null;
+  /** «Посоветуйте другу» и письма VPN-бота: в Telegram перед заголовком анимированный значок (reffriend.ICONS,
+   *  vpngroups.HEAD), здесь — он же картинкой. */
+  function pictureIcon(grp, product) {
+    const name = isFriend(grp) ? 'friend-' + (['inviter', 'came', 'fresh'].includes(product) ? product : 'regular')
+      : grp.startsWith('vpn_') ? 'vpn-' + (product || grp.slice(4)) : '';      // vpngroups.HEAD
+    if (!name) return null;
     const img = el('img', 'wb-head-emoji');
-    img.src = 'icons/friend-' + (['inviter', 'came', 'fresh'].includes(product) ? product : 'regular') + '.webp';
+    img.src = 'icons/' + name + '.webp';
     img.alt = '';
     img.width = 34;
     img.height = 34;
@@ -171,7 +169,7 @@
       lines[0] = head + ' ' + lines[0];
     }
     lines.forEach((source, i) => bubble.append(line(source, i === 0 && lines.length > 1 ? 'wb-msg-head' : 'wb-msg-text')));
-    const logo = friendIcon(grp, group.product) || serviceLogo(grp, group.product);
+    const logo = pictureIcon(grp, group.product) || serviceLogo(grp, group.product);
     if (logo && bubble.firstChild) bubble.firstChild.prepend(logo);
     if (grp === 'cart' && group.product === 'stars_regular') {   // сначала — подписка на канал скидки
       const sub = el('span', 'wb-msg-btn', 'Подписаться на канал');
