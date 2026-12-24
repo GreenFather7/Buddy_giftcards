@@ -247,6 +247,10 @@ class TextsTest(Base):
         for key in vg.HEAD:
             self.assertTrue(os.path.isfile(os.path.join(icons, "vpn-%s.webp" % key.replace("vpn_", ""))), key)
 
+    def test_letters_speak_of_apps_and_not_of_sites(self):
+        for key, (text, _) in vg.base_texts().items():
+            self.assertNotIn("сайт", text.lower(), key)
+
     def test_reminder_does_not_repeat_the_return_letter(self):
         self.assertNotIn("{раз}", vg.TEXTS[vg.SOON])             # «вы оплачивали уже …» — только в письме о возврате
         self.assertIn("{раз}", vg.PRODUCT_TEXTS[(vg.BACK, "many")][0])
