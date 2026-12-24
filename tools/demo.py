@@ -642,10 +642,11 @@ def seed_pay(syncer, store, rnd, days=30):
 
 
 class DemoWallet:
-    """Остаток USDT на двух выдуманных кошельках."""
+    """Остаток USDT на трёх выдуманных кошельках."""
 
     def state(self):
-        return {"usdt": 1486.01, "age": 90, "rows": [{"name": "…AbCd", "usdt": 1200.25}, {"name": "…EfGh", "usdt": 285.76}]}
+        rows = [("…AbCd", 1200.25), ("…EfGh", 540.1), ("…IjKl", 285.76)]
+        return {"usdt": 2026.11, "age": 90, "rows": [{"name": name, "usdt": usdt} for name, usdt in rows]}
 
 
 def feed_forever(store, feeder, syncer, every, stop):
