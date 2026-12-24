@@ -108,7 +108,7 @@ class GroupsTest(Base):
         self.assertEqual(got[4][1]["товар"], "once")
 
     def test_active_just_ended_and_long_gone_are_left_alone(self):
-        self.pay(1, ago(10))                                                          # действует
+        self.pay(1, ago(1))                                                           # только что заплатил
         self.pay(2, ago(32))                                                          # кончилась 2 дня назад — рано
         self.pay(3, ago(130))                                                         # кончилась больше 3 месяцев назад
         self.pay(4, ago(100), title="basic", units=420)                               # срока не знаем
@@ -124,7 +124,7 @@ class GroupsTest(Base):
         self.act(4, "payment_methods", 1, 2), self.pay(4, ago(29))                     # кончается завтра
         self.act(5, "payment_methods", 0, 3)                                           # сегодня — рано
         got = self.picked()
-        self.assertEqual({u: g for u, (g, _) in got.items()}, {1: vg.CART, 4: vg.CART})
+        self.assertEqual({u: g for u, (g, _) in got.items() if g != vg.INVITE}, {1: vg.CART, 4: vg.CART})
 
     def soon(self, **kw):
         return {u: p for u, (g, p) in self.picked(**kw).items() if g == vg.SOON}
@@ -165,6 +165,34 @@ class GroupsTest(Base):
         got = {uid: (g, p) for uid, g, _, _, p, _ in winback.pick(self.db, "2026-12-29 17:30:00")}
         self.assertEqual(got[1][0], vg.SOON)
         self.assertEqual((got[1][1]["товар"], got[1][1]["дата"]), ("soon_holiday", "1 января"))
+
+    def invited(self, **kw):
+        return {u for u, (g, _) in self.picked(**kw).items() if g == vg.INVITE}
+
+    def test_invite_goes_to_happy_payers_and_never_blocks_the_reminder(self):
+        arms = {vg.INVITE: {"3": 1.0}}
+        self.pay(1, ago(4))                                                            # пользуется 4-й день, впереди 26
+        self.pay(2, ago(2.5))                                                          # рано
+        self.pay(3, ago(20))                                                           # осталось 10 дней: скоро писать про срок
+        self.pay(4, ago(25), auto=1)                                                   # продлится само — напоминания не будет
+        self.pay(5, ago(60))                                                           # кончилась — ему другое письмо
+        self.pay(6, ago(8)), self.act(6, "invite", 5, kind="tap")                      # приглашение уже открывал сам
+        self.pay(7, ago(8)), self.act(7, "expired", 1)                                 # бот говорит, что подписки уже нет
+        self.act(8, "ready", 8)                                                        # не платил
+        self.pay(9, ago(8), title="basic", units=420)                                  # срока не знаем
+        self.assertEqual(self.invited(arm_weights=arms), {1, 4})
+        self.assertEqual(self.invited(arm_weights={vg.INVITE: {"7": 1.0}}), {4})
+
+    def test_invite_is_rare_and_gives_way_to_other_letters(self):
+        for uid in (1, 2, 3, 4):
+            self.pay(uid, ago(8))
+        add = "INSERT INTO winback(day,user_id,reason,control,at,sent,ok) VALUES(?,?,?,0,?,?,1)"
+        self.db.execute(add, (ago(50)[:10], 1, vg.INVITE, ago(50), ago(50)))           # звали 50 дней назад
+        self.db.execute(add, (ago(61)[:10], 2, vg.INVITE, ago(61), ago(61)))           # два месяца прошло
+        self.db.execute(add, (ago(20)[:10], 3, "ref_friend", ago(20), ago(20)))        # про друга просил бот звёзд
+        self.db.execute("INSERT INTO friend_test(user_id,at,arm,added) VALUES(4,?,'day',?)", (ago(2), ago(2)))   # в проверке «когда просить»
+        self.assertEqual(self.invited(), {2})
+        self.assertEqual(max(winback.TIER.values()), winback.TIER[vg.INVITE])
 
     def test_people_without_payments(self):
         self.act(1, "app_question", 5), self.act(1, "ready", 5)                        # получил ключ
@@ -233,7 +261,7 @@ class TextsTest(Base):
             self.assertIsNone(campaign.check_variant(v["grp"], v["text"], v["button"]))
             head, body = v["text"].split("\n")
             self.assertEqual(head, "Привет, {имя}!")
-            for bad in ("—", "магазин", "блокиров", "бесплатн", "Buddy", "пробный"):
+            for bad in ("—", "магазин", "блокиров", "Buddy", "пробный") + (() if v["grp"] == vg.INVITE else ("бесплатн",)):
                 self.assertNotIn(bad, body.lower() if bad != "Buddy" else body)
             self.assertLessEqual(len(body), 170)
         self.assertEqual(len({v["text"] for v in rows}), len(rows))
@@ -265,8 +293,10 @@ class TextsTest(Base):
             blocks = campaign.rich_message(text.replace("{имя}", "Аня").replace("{раз}", "5 раз").replace("{дата}", "3 января"), group, label, product=product)["blocks"]
             self.assertEqual(blocks[0]["text"][0]["type"], "custom_emoji")
             icons.add(blocks[0]["text"][0]["custom_emoji_id"])
-            url = blocks[-1]["buttons"][0]["url"]
-            self.assertEqual(url, "https://t.me/Buddy_vpnbot?start=" + ("buddy_return" if group == vg.SETUP else "renew"))
+            button = {k: v for k, v in blocks[-1]["buttons"][0].items() if k not in ("text", "style")}
+            own = {"noapp": {"callback_data": "app_no"}, "silent": {"url": "https://t.me/Buddy_vpnbot?start=buddy_return"}}
+            self.assertEqual(button, {"callback_data": "invite"} if group == vg.INVITE else
+                             own.get(product, {"url": "https://t.me/Buddy_vpnbot?start=renew"}))
         self.assertEqual(len(icons), len(vg.base_texts()))
 
 
@@ -320,6 +350,25 @@ class FlowTest(Base):
         self.assertTrue(all("Аня" in h for uid, h in heads.items() if uid != 1))
         if 1 in heads:
             self.assertIn("Олег", heads[1])                                             # имени нет среди оплат — из Telegram
+
+    def test_invite_letter_is_judged_by_opened_invites_not_by_payments(self):
+        add = "INSERT INTO winback(day,user_id,reason,control,at,sent,ok,skipped) VALUES(?,?,?,?,?,?,?,0)"
+        for uid, control in ((1, 0), (2, 0), (3, 1), (4, 1)):
+            self.db.execute(add, (ago(10)[:10], uid, vg.INVITE, control, ago(10), None if control else ago(10), None if control else 1))
+        self.act(1, "invite", 9.99, kind="tap"), self.act(1, "invite", 9.98, kind="tap")   # открыл — дважды, но это один человек
+        self.act(2, "invite", 2.5, kind="tap")                                         # позже недели — не из-за письма
+        self.act(3, "invite", 10.05, kind="tap")                                       # до выбора: часы журнала — UTC
+        self.pay(4, ago(9)), self.pay(2, ago(9))                                       # оплаты тут ни при чём
+        group = next(g for g in winback.report(self.db, NOW)["groups"] if g["key"] == vg.INVITE)
+        res = group["result"]
+        self.assertEqual((res["send"], res["bought"], res["rub"], res["control"], res["control_bought"]), (2, 1, 0, 2, 0))
+        self.assertIsNone(winback.report(self.db, NOW)["total"])                        # в общий итог по покупкам не входит
+
+    def test_tab_says_when_the_bot_writes_to_non_payers_itself(self):
+        quiet = lambda: {g["key"] for g in winback.report(self.db, NOW)["groups"] if g.get("own_mail")}   # noqa: E731
+        self.assertEqual(quiet(), set())
+        self.db.execute("INSERT INTO live_meta(key,value) VALUES('extra_vpn',?)", (json.dumps({"retention": {"mode": "live", "share": 20}}),))
+        self.assertEqual(quiet(), {vg.TRIAL, vg.SETUP})
 
     def test_silent_bot_is_seen_by_the_journal(self):
         self.assertTrue(vw.bot_silent(self.db, NOW))                                    # журнала нет — не пишем

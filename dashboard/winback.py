@@ -431,9 +431,10 @@ def pick(con, now, arm_weights=None, sending_on=False, allow=None):
                 best[uid] = (uid, reason, qty, arm, params, fresh)
     gpt = [item for item in gptwinback.picks(con, t, past, blocked, arm_weights, last_any)
            if allow is None or allow(item[0], item[1], item[4])]
-    for item in vpnwinback.picks(con, t, past, blocked, arm_weights, last_any):      # VPN-бот: тот же спор групп
-        if (allow is None or allow(item[0], item[1], item[4])) and \
-                (item[0] not in best or TIER[item[1]] < TIER[best[item[0]][1]]):
+    vpn = [item for item in vpnwinback.picks(con, t, past, blocked, arm_weights, last_any)
+           if allow is None or allow(item[0], item[1], item[4])]
+    for item in vpn:                              # VPN-бот: тот же спор групп, «позовите друга» — ниже всех
+        if item[1] != vpngroups.INVITE and (item[0] not in best or TIER[item[1]] < TIER[best[item[0]][1]]):
             best[item[0]] = item
     for item in gpt:                              # GPT-бот: тот же спор групп по старшинству, новички — ниже
         if item[1] not in campaign.FIRST_GROUPS and (item[0] not in best or TIER[item[1]] < TIER[best[item[0]][1]]):
@@ -447,6 +448,9 @@ def pick(con, now, arm_weights=None, sending_on=False, allow=None):
         best.setdefault(item[0], item)
     for item in _referrals(con, t, histories["stars"], past, blocked, arm_weights, allow):
         best.setdefault(item[0], item)            # рефералка — только кому сегодня не пишем про покупки
+    for item in vpn:
+        if item[1] == vpngroups.INVITE:
+            best.setdefault(item[0], item)
     return list(best.values())
 
 
@@ -919,6 +923,7 @@ def report(con, now):
             a["base"][1] += 1 if bought else 0
     groups = []
     ready = {bot: _meta_json(con, bot + "_ready") or {} for bot in PROJECTS}
+    own_mail = vpnwinback.own_mail(con)
     arrived = reffriend.arrived(con)              # у ботов Steam и Gram — сколько друзей пришло по ссылке из письма
     for g in GROUPS:
         a = acc[g["key"]]
@@ -931,6 +936,8 @@ def report(con, now):
             extra, res = {"arrived": arrived[g["key"]]}, None
         if g["key"] == reffriend.GROUP:
             extra = {"test": friendtest.report(con, now)}
+        if own_mail and g["key"] in vpngroups.UNPAID:
+            extra = dict(extra, own_mail=True)    # этим людям сейчас пишет сам VPN-бот — наши письма им молчат
         groups.append(dict(g, last={"send": a["last"][0], "control": a["last"][1]}, waiting=a["waiting"], result=res,
                            baseline={"n": a["base"][0], "bought": a["base"][1]} if a["base"][0] else None, **extra))
     buys = [k for k in KEYS if k not in campaign.REF_GROUPS]    # у писем про друзей успех — друг, а не покупка

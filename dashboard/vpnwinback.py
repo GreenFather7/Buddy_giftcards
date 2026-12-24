@@ -8,7 +8,8 @@
   vpn_back  — платил, срок вышел: на 3-й или 7-й день, дальше раз в BACK_EVERY дней, до BACK_MAX; сюда же — кому бот
               показал «Подписка закончилась», а оплат у нас нет (платил раньше нашей истории или кончился пробный);
   vpn_trial — получил ключ и не платил: на 4-й или 6-й день после ключа (пробный период — 3 дня), один раз;
-  vpn_setup — до ключа не дошёл: через 1–2 дня, один раз.
+  vpn_setup — до ключа не дошёл: через 1–2 дня, один раз;
+  vpn_invite — платит и пользуется: «позовите друга, 3 дня бесплатно обоим». Самое последнее по старшинству (winback._candidates).
 Общие правила — как у остальных ботов (winback.pick): одному человеку одно сообщение в неделю на все боты, купил где
 угодно за 3 дня — не пишем, заблокировал VPN-бот — VPN-бот ему больше не пишет, админам ботов не пишем.
 У VPN-бота есть своя система возврата для тех, кто не платил; пока она «в тени» и никому не пишет. Включат — наши
@@ -19,7 +20,7 @@ import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from . import campaign, reffriend, vpngroups as vg
+from . import campaign, friendtest, reffriend, vpngroups as vg
 
 FMT = "%Y-%m-%d %H:%M:%S"
 MONTH_DAYS = 30
@@ -33,6 +34,8 @@ PAY_WEIGHT = 2            # оплата VPN против обычного за�
 CART_MAX = 5              # экран оплаты старше — уже не догоняем
 CART_LEFT = 3             # подписка действует ещё дольше — заглянул в цены впрок, не торопим
 TRIAL_MAX, SETUP_MAX = 21, 10
+INVITE_EVERY = 60         # звать друга — не чаще; сам открыл приглашение за это время — тоже не зовём
+INVITE_LEFT = REST_DAYS + 5   # меньше дней до конца — письмо про друга не дало бы на этой неделе напомнить о сроке (vpn_soon)
 EXTRA_DEVICE = "+1 device"
 MONTHS_GEN = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
               "ноября", "декабря")
@@ -46,6 +49,7 @@ PAY = {("api", "success", "tribute_checkout"), ("bot", "sent", "payment_methods"
        ("app", "tap", "pay_sbp")}
 ASKED = {("bot", "sent", "app_question"), ("app", "view", "onboarding")}
 NO_APP = ("bot", "tap", "app_no")
+INVITED = {("bot", "tap", "invite"), ("app", "tap", "invite_copy")}
 EXPIRED = ("bot", "sent", "expired")
 PAID = {("ledger", "receipt", "paid"), ("bot", "sent", "payment_success"), ("app", "view", "payment_success"),
         ("bot", "sent", "tribute_active")}   # заплатил, а среди оплат его (ещё) нет: за «не платил» не считаем
@@ -227,6 +231,23 @@ def _back(pays, acts, t, arm):
     return vg.BACK, max(end, t - timedelta(days=BACK_EVERY)), label, params, age - after < FRESH_DAYS
 
 
+def _invite(pays, acts, t, arm):
+    """Платит и пользуется уже несколько дней: самое время позвать друга."""
+    terms, end = [p for p in pays if p["months"] != 0], _end(pays, acts)
+    if not terms or end is None or end <= t:
+        return None
+    told, opened = _last(acts, (EXPIRED,)), _last(acts, INVITED)
+    if told is not None and told > terms[-1]["at"]:            # бот уже показал «Подписка закончилась»
+        return None
+    if _days(end, t) <= INVITE_LEFT and not auto_renews(pays, acts):
+        return None
+    if opened is not None and _days(t, opened) < INVITE_EVERY:
+        return None
+    label, after = arm(vg.INVITE)
+    age = _days(t, terms[-1]["at"])
+    return (vg.INVITE, t - timedelta(days=INVITE_EVERY), label, {}, age - after < FRESH_DAYS) if age >= after else None
+
+
 def _free(acts, t, arm):
     """Тот, кто не платил: дошёл до ключа — «пробный закончился», не дошёл — «не подключился»."""
     key = _first(acts, KEY)
@@ -249,7 +270,7 @@ def reason(pays, acts, t, arm, quiet=False):
         return None
     found = _soon(pays, acts, t, arm) or _cart(pays, acts, t, arm)
     if found or pays or EXPIRED in acts:
-        return found or _back(pays, acts, t, arm)
+        return found or _back(pays, acts, t, arm) or _invite(pays, acts, t, arm)
     return _free(acts, t, arm)
 
 
@@ -264,6 +285,7 @@ def picks(con, t, past, blocked, arm_weights=None, last_any=None):
     pays, journal = _pays(con), _journal(con, _shift(con))
     last_any = _orders_last(con) if last_any is None else last_any
     skip, quiet, out = admins(con), own_mail(con), []
+    tested = friendtest.running(con, t)              # проверка «когда просить о друге»: вторая просьба её испортит
     for uid in set(pays) | set(journal):
         mine = past.get(uid, ())
         if (uid, vg.BOT) in blocked or uid in skip or any((t.date() - at.date()).days < REST_DAYS for _, at in mine):
@@ -273,6 +295,9 @@ def picks(con, t, past, blocked, arm_weights=None, last_any=None):
         if not found or any(r == found[0] and at > found[1] for r, at in mine):
             continue
         group, _, label, params, fresh = found
+        if group == vg.INVITE and (uid in tested or any(r in campaign.REF_GROUPS and _days(t, at) < INVITE_EVERY
+                                                        for r, at in mine)):      # про друга уже просили, пусть и другой бот
+            continue
         bought = max([d for d in (own[-1]["at"] if own else None, last_any.get(uid)) if d is not None], default=None)
         if bought is not None and _days(t, bought) < JUST_BOUGHT_DAYS:
             continue

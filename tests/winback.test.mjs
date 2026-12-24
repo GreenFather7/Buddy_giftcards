@@ -87,4 +87,5 @@ test('письма про друзей: считаем приведённых д
   const plain = (text) => text.replace(/\s/g, ' ');
   assert.equal(plain(load().friendsLine({ send: 1000, bought: 14, control: 200, control_bought: 2 })),
     'Писали 1 000 человек, привели друга 1,4%; кому не писали — 1%');
+  assert.equal(plain(load().friendsLine({ send: 100, bought: 7, control: 0 }, 'vpn_invite')), 'Писали 100 человек, открыли приглашение 7%');
 });

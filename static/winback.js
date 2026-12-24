@@ -179,16 +179,17 @@
     const btn = el('span', 'wb-msg-btn', group.button);
     btn.title = isFriend(grp) ? 'Кнопка открывает выбор друга: сообщение со ссылкой уже готово'
       : grp.startsWith('gpt_') ? 'Кнопка открывает GPT-бота (он получит /start и покажет своё меню)'
-      : grp.startsWith('vpn_') ? 'Кнопка открывает VPN-бота: ' + (grp === 'vpn_setup' ? 'он покажет, как подключиться' : 'выбор срока и оплату')
+      : grp.startsWith('vpn_') ? 'Кнопка открывает VPN-бота: ' + (group.product === 'noapp' ? 'как установить приложение'
+        : grp === 'vpn_setup' ? 'он покажет, как подключиться' : grp === 'vpn_invite' ? 'ссылку для друга' : 'выбор срока и оплату')
       : 'Кнопка как в меню бота: сразу открывает раздел';
     bubble.append(btn);
     return bubble;
   }
 
   /** Письма про друзей: успех — приведённый друг, а не покупка (как считает сервер), и доли маленькие — с десятыми. */
-  function friendsLine(res) {
+  function friendsLine(res, key) {
     const part = (n, all) => (all > 0 ? pct(n / all * 100) : '—');
-    return 'Писали ' + people(res.send) + ', привели друга ' + part(res.bought, res.send)
+    return 'Писали ' + people(res.send) + (key === 'vpn_invite' ? ', открыли приглашение ' : ', привели друга ') + part(res.bought, res.send)
       + (res.control ? '; кому не писали — ' + part(res.control_bought, res.control) : '');
   }
 
@@ -199,8 +200,8 @@
       return box;
     }
     const v = verdict(group.result);
-    if (v && /^ref_/.test(group.key)) {
-      box.append(el('p', 'wb-line', friendsLine(group.result)));
+    if (v && (/^ref_/.test(group.key) || group.key === 'vpn_invite')) {
+      box.append(el('p', 'wb-line', friendsLine(group.result, group.key)));
       if (v.known && group.result.few) box.append(el('p', 'wb-few', 'Мало людей без письма — цифра пока неточная'));
     } else if (v) {
       box.append(bar(v.bar), numbers(v, group.result, false), el('p', 'wb-line', v.line));
@@ -363,6 +364,7 @@
     if (group.ready != null) {                    // GPT: сколько людей подходит сейчас — видно и до включения рассылки
       head.append(el('p', 'wb-today', 'Сейчас подходят: ' + int(group.ready) + ' ' + plural(group.ready, 'человек', 'человека', 'человек')));
     }
+    if (group.own_mail) head.append(el('p', 'wb-few', 'Этим людям сейчас пишет сам VPN-бот. Наши письма им не уходят, чтобы не было двух подряд'));
     // Варианты текста и сроки (умные рассылки, campaign.js); у старого сервера их нет — один текст группы.
     const lab = window.BuddyCampaign && window.BuddyCampaign.groupBlock(group.key, labData, message);
     card.append(head, el('p', 'wb-who', group.who), lab || message(group), ...(group.test ? [testBlock(group.test)] : []),

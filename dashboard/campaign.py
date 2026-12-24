@@ -51,7 +51,7 @@ CART = "cart"
 # Реферальная программа бота звёзд: 40% прибыли (после эквайринга) с покупок приглашённых — в USDT на баланс, вывод
 # в CryptoBot; за приглашённого — ещё и попытка в игре (медведи и NFT-подарки). Успех этих групп — новый приглашённый за неделю
 # после сообщения (а не покупка самого человека).
-REF_GROUPS = ("ref_invite", "ref_active") + tuple(reffriend.GROUPS)
+REF_GROUPS = ("ref_invite", "ref_active") + tuple(reffriend.GROUPS) + (vpngroups.INVITE,)
 REF_PRODUCTS = {"loyal": "постоянные покупатели", "opened": "смотрели реферальную программу",
                 "gifter": "покупают подарки другим"}
 CART_PRODUCTS = {"stars_regular": "звёзды по обычной цене", "stars": "звёзды по цене подписчика",
@@ -601,7 +601,7 @@ def button(group, label, premium=PREMIUM_EMOJI, bare=False, product=None):
     if bot == gptgroups.BOT:                       # разделов GPT-бота не знаем: ссылка на него (бот получит /start)
         return {"text": label, "style": BUTTON_STYLE, "url": gptgroups.BOT_URL}
     if bot == vpngroups.BOT:                       # ссылка с меткой: бот сразу открывает продление (или меню)
-        return {"text": label, "style": BUTTON_STYLE, "url": vpngroups.button_url(group)}
+        return {"text": label, "style": BUTTON_STYLE, **vpngroups.button_target(group, product)}
     if bot != "stars":
         return {"text": label, "style": BUTTON_STYLE, "callback_data": bot_callback(bot, label, product)}
     if group == CART and label.strip() != "Открыть Buddy":
@@ -871,7 +871,13 @@ def _project_sql(what):
         % (bot, what, table, WINDOW_DAYS) for bot, table in PROJECT_PAYS.items()) + " ELSE 0 END"
 
 
-SUCCESS_SQL = ("CASE WHEN w.reason IN " + _REF_IN + " THEN (SELECT COUNT(*) FROM ref_pairs rp JOIN users u "
+# «Позовите друга» VPN-бота: кто кого привёл, журнал VPN не говорит, поэтому успех — открыл приглашение (кнопка в боте или
+# «скопировать» в приложении) за неделю. Время журнала — UTC, выбора — часы бота звёзд: сдвиг — meta time_offset.
+_TO_UTC = "printf('%+d seconds', -COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key='time_offset'), 0))"
+_INVITED = ("(SELECT COUNT(*) FROM vpn_actions a WHERE a.telegram_id=CAST(w.user_id AS TEXT) AND a.kind='tap' "
+            "AND a.action IN ('invite','invite_copy') AND a.at>datetime(w.at, " + _TO_UTC + ") "
+            "AND a.at<=datetime(w.at, '+%d days', " % WINDOW_DAYS + _TO_UTC + "))")
+SUCCESS_SQL = ("CASE WHEN w.reason='" + vpngroups.INVITE + "' THEN " + _INVITED + " WHEN w.reason IN " + _REF_IN + " THEN (SELECT COUNT(*) FROM ref_pairs rp JOIN users u "
                "ON u.user_id=rp.ref WHERE rp.owner=w.user_id AND u.reg>w.at AND u.reg<=datetime(w.at, ?)) "
                "ELSE (SELECT COUNT(*) FROM orders o WHERE o.user_id=w.user_id AND o.state=1 AND o.ts>w.at "
                "AND o.ts<=datetime(w.at, ?)) + " + _project_sql("COUNT(*)") + " END")
