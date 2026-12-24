@@ -202,12 +202,12 @@ class FlowTest(Base):
             vp.save(self.db, [(u, ago(90), None, None, ago(day - 0.5) if u <= blocked else None, ago(87), None, 0) for u in range(1, n + 1)], NOW)
             return vw.big_limits(self.db, NOW[:10])[vg.PAST]
         self.assertEqual([sent(60, 0, 1), sent(200, 5, 1), sent(200, 20, 1), sent(600, 20, 1), sent(200, 0, 0)],
-                         [250, 1000, 250, 3000, 250])                                   # сегодняшние письма ещё не показатель
+                         [1000, 5000, 1000, 5000, 1000])                                   # сегодняшние письма ещё не показатель
         self.assertEqual(vw.saved_limits(self.db, NOW[:10]), {})
-        vw.save_limits(self.db, NOW[:10], {vg.PAST: 1000})
+        vw.save_limits(self.db, NOW[:10], {vg.PAST: 5000})
         saved = vw.saved_limits(self.db, NOW[:10])
-        self.assertEqual((saved, vw.saved_limits(self.db, "2030-01-01")), ({vg.PAST: 1000}, {}))
-        self.assertEqual(winback.stream_limits(winback.DEFAULT_CAP, saved)[vg.PAST], 1000)   # общий лимит 800 ей не мешает
+        self.assertEqual((saved, vw.saved_limits(self.db, "2030-01-01")), ({vg.PAST: 5000}, {}))
+        self.assertEqual(winback.stream_limits(winback.DEFAULT_CAP, saved)[vg.PAST], 5000)   # общий лимит 800 ей не мешает
         self.assertEqual(winback.stream_limits(100, saved)[vg.PAST], 100)               # а если его снизили — действует
 
     def test_letter_that_is_no_longer_true_is_not_sent(self):

@@ -262,7 +262,7 @@ class TextsTest(Base):
             self.assertIsNone(campaign.check_variant(v["grp"], v["text"], v["button"]))
             head, body = v["text"].split("\n")
             self.assertEqual(head, "Привет, {имя}!")
-            for bad in ("—", "магазин", "блокиров", "Buddy", "пробный") + (() if v["grp"] in (vg.INVITE, vg.JOIN, vg.FREE, vg.LOST) else ("бесплатн",)):
+            for bad in ("—", "магазин", "блокиров", "Buddy", "пробный") + (() if v["grp"] in (vg.INVITE, vg.JOIN, vg.FREE, vg.LOST, vg.SETUP) else ("бесплатн",)):
                 self.assertNotIn(bad, body.lower() if bad != "Buddy" else body)
             self.assertLessEqual(len(body), 170)
         self.assertEqual(len({v["text"] for v in rows}), len(rows))
@@ -277,6 +277,13 @@ class TextsTest(Base):
         self.assertEqual(letters, set(vg.HEAD))
         for key in own:
             self.assertTrue(os.path.isfile(os.path.join(icons, "vpn-%s.webp" % key.replace("vpn_", ""))), key)
+
+    def test_new_letters_start_with_something_good(self):
+        fresh = [text for _, _, text, *_ in vg.EXTRA] + [vg.TEXTS[vg.LOST], vg.PRODUCT_TEXTS[(vg.LOST, "lost_price")][0]]
+        for text in fresh:
+            for sad in ("законч", "выключил", "не успели", "перестал", "не подключ", "не оплат", "остановились"):
+                self.assertNotIn(sad, text.lower())
+        self.assertEqual({(g, p) for g, p, *_ in vg.EXTRA} - set(vg.base_texts()), set())   # для тех же людей, что и первые
 
     def test_letters_speak_of_apps_and_not_of_sites(self):
         for key, (text, _) in vg.base_texts().items():
