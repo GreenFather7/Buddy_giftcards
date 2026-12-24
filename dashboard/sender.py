@@ -60,6 +60,8 @@ def example_for(variant):
     if variant["grp"] in reffriend.GROUPS and variant["grp"] != reffriend.GROUP:      # пример — про товар этого бота
         item = reffriend.GROUPS[variant["grp"]]
         example.update({"где": reffriend.WHAT[item][0], "брал": item})
+    if variant["grp"] == vpngroups.SOON:
+        example["дата"] = "3 января" if variant["product"] == "soon_holiday" else "15 февраля"
     return example
 
 
