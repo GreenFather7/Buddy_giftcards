@@ -153,7 +153,8 @@
   // VPN-бот (vpngroups.py): когда вышел срок и сколько раз платил; на чём остановился новичок.
   const FOR_VPN_BACK = { outage: 'не работала оплата', many: 'платили 2+ раза', once: 'платили один раз' };
   const FOR_VPN_SETUP = { silent: 'не ответили боту', noapp: 'нет приложения' };
-  const FOR = Object.assign({}, FOR_VPN_BACK, FOR_VPN_SETUP, FOR_STARS, FOR_STEAM, { stars_regular: FOR_CART.stars_regular, premium: FOR_CART.premium,
+  const FOR_VPN_SOON = { soon_many: 'платят 2-й раз и дольше', soon_once: 'первый срок', soon_holiday: 'срок выйдет в праздники' };
+  const FOR = Object.assign({}, FOR_VPN_BACK, FOR_VPN_SETUP, FOR_VPN_SOON, FOR_STARS, FOR_STEAM, { stars_regular: FOR_CART.stars_regular, premium: FOR_CART.premium,
     bear: FOR_CART.bear }, FOR_REF, FOR_FRIEND, FOR_GPT_LIMIT, FOR_GPT_QUIET, FOR_GPT_FIRST);
 
   function forOptions(groupKey) {
@@ -168,6 +169,7 @@
     if (groupKey === 'gpt_first') return FOR_GPT_FIRST;
     if (groupKey === 'vpn_back') return FOR_VPN_BACK;
     if (groupKey === 'vpn_setup') return FOR_VPN_SETUP;
+    if (groupKey === 'vpn_soon') return FOR_VPN_SOON;
     return null;
   }
 
@@ -209,6 +211,7 @@
       + (groupKey.startsWith('gram_') ? ', {gram} — сколько Gram брал в прошлый раз' : '')
       + (groupKey === 'cart' ? ', {что} — что выбирал: «500 звёзд», «Premium на 3 месяца»' : '')
       + (groupKey === 'premium' ? ', {дата} — когда кончается Premium' : '')
+      + (groupKey === 'vpn_soon' ? ', {дата} — когда кончится подписка, {раз} — сколько раз платил' : '')
       + (groupKey.startsWith('steam_') || groupKey.startsWith('gram_') ? '. Значок раздела бот поставит перед заголовком сам'
         : '. ⭐ 👑 🎁 🔄 придут анимированными эмодзи бота' + (groupKey === 'premium' ? ' (👑 — значок срока Premium человека)' : ''));
     const btn = el('input');

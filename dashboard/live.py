@@ -59,7 +59,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS live_payments(
   product TEXT NOT NULL, id TEXT NOT NULL, paid_at TEXT NOT NULL, day TEXT NOT NULL, refunded INTEGER NOT NULL,
   title TEXT, amount REAL, currency TEXT, method TEXT, purchase_no INTEGER,
-  telegram_id TEXT, username TEXT, first_name TEXT,
+  telegram_id TEXT, username TEXT, first_name TEXT, recurring INTEGER,
   PRIMARY KEY(product, id)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS live_payments_time ON live_payments(product, paid_at);
 CREATE TABLE IF NOT EXISTS live_daily(product TEXT NOT NULL, day TEXT NOT NULL, data TEXT NOT NULL,
@@ -70,7 +70,8 @@ CREATE TABLE IF NOT EXISTS live_models(product TEXT NOT NULL, day TEXT NOT NULL,
   PRIMARY KEY(product, day, type, model, status)) WITHOUT ROWID;
 """
 COLS = ("id", "paid_at", "day", "refunded", "title", "amount", "currency", "method", "purchase_no",
-        "telegram_id", "username", "first_name")
+        "telegram_id", "username", "first_name", "recurring")   # recurring — с автопродлением (Tribute); NULL — не знаем
+PAYMENT_COLUMNS = {"recurring": "INTEGER"}      # для старых баз (Store._upgrade)
 
 
 # ---- проверка того, что пришло со входа ----
@@ -125,7 +126,8 @@ def clean_payment(row):
     purchase = _count(row.get("purchase_no"))
     return (pid, paid, day, 1 if row.get("refunded") is True else 0,
             _text(row.get("title"), 60) or _text(row.get("item"), 60), _number(row.get("amount")), currency,
-            _text(row.get("method"), 30), purchase if purchase else None, tg, username, _text(row.get("first_name"), 64))
+            _text(row.get("method"), 30), purchase if purchase else None, tg, username, _text(row.get("first_name"), 64),
+            int(row["recurring"]) if isinstance(row.get("recurring"), bool) else None)
 
 
 def clean_daily(row):

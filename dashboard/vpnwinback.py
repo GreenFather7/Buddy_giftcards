@@ -3,6 +3,8 @@
 Людей знаем из двух мест: оплаты VPN (live_payments) и журнал действий (vpn_actions, с 21.12.2026). Общего списка
 людей VPN вход не отдаёт, поэтому тем, кто ушёл раньше и не платил, отсюда не написать.
   vpn_cart  — открыл счёт или способы оплаты 1–2 дня назад и не заплатил;
+  vpn_soon  — пользуется, до конца срока 3 или 5 дней, автопродления нет: один раз за срок. В последний день напоминает
+              сам VPN-бот; кому Tribute продлит сам — не пишем: напоминание только подтолкнуло бы отключить;
   vpn_back  — платил, срок вышел: на 3-й или 7-й день, дальше раз в BACK_EVERY дней, до BACK_MAX; сюда же — кому бот
               показал «Подписка закончилась», а оплат у нас нет (платил раньше нашей истории или кончился пробный);
   vpn_trial — получил ключ и не платил: на 4-й или 6-й день после ключа (пробный период — 3 дня), один раз;
@@ -26,10 +28,14 @@ JUST_BOUGHT_DAYS = 3
 FRESH_DAYS = 2
 BACK_EVERY, BACK_MAX = 30, 90
 SILENT_MINUTES = 60       # днём бот молчит не дольше 47 минут (замер 21–23.12.2026); час тишины — не отвечает
+SOON_LEFT = 1             # осталось меньше — сегодня в 12:00 напомнит сам VPN-бот
+PAY_WEIGHT = 2            # оплата VPN против обычного захода — при выборе часа отправки
 CART_MAX = 5              # экран оплаты старше — уже не догоняем
 CART_LEFT = 3             # подписка действует ещё дольше — заглянул в цены впрок, не торопим
 TRIAL_MAX, SETUP_MAX = 21, 10
 EXTRA_DEVICE = "+1 device"
+MONTHS_GEN = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
+              "ноября", "декабря")
 MONTHS = re.compile(r"(\d{1,2}) мес")
 # Старые покупки вход отдаёт без срока: 70, 140 и 210 — месяц на 1–3 устройства (замер в live.VPN_UNIT_PRICE).
 # Больше — может быть и полгода: срока не знаем и не пишем, пока сам бот не покажет «Подписка закончилась».
@@ -43,6 +49,10 @@ NO_APP = ("bot", "tap", "app_no")
 EXPIRED = ("bot", "sent", "expired")
 PAID = {("ledger", "receipt", "paid"), ("bot", "sent", "payment_success"), ("app", "view", "payment_success"),
         ("bot", "sent", "tribute_active")}   # заплатил, а среди оплат его (ещё) нет: за «не платил» не считаем
+AUTO_ON = ("bot", "sent", "tribute_active")
+AUTO_OFF = {("bot", "sent", "tribute_cancelled"), ("api", "success", "confirm_stop")}
+# 23.12.2026 бот пролежал 14 часов и за две минуты ответил на всё, что накопилось (UTC): это не часы, когда люди заходили.
+QUEUE = ("2026-12-23 12:10:00", "2026-12-23 12:12:00")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS vpn_pays(id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, ts TEXT NOT NULL, rub REAL,
@@ -101,6 +111,11 @@ def in_outage(end):
     return any(first <= end.strftime("%Y-%m-%d") <= last for first, last in vg.OUTAGES)
 
 
+def in_holidays(end):
+    first, last = vg.HOLIDAYS
+    return end.strftime("%m-%d") >= first or end.strftime("%m-%d") <= last
+
+
 def own_mail(con):
     """Пишет ли VPN-бот сам тем, кто не платил (раздел retention входа): «в тени» или доля 0 — не пишет."""
     row = con.execute("SELECT value FROM live_meta WHERE key='extra_vpn'").fetchone()
@@ -120,8 +135,11 @@ def bot_silent(con, now):
 
 def _pays(con):
     out = defaultdict(list)
-    for uid, ts, title, units, no, name in con.execute("SELECT user_id, ts, title, units, no, name FROM vpn_pays ORDER BY ts"):
-        out[uid].append({"at": _dt(ts), "months": months_of(title, units), "title": title or "", "no": no, "name": name})
+    for uid, ts, title, units, no, name, auto in con.execute(
+            "SELECT v.user_id, v.ts, v.title, v.units, v.no, v.name, l.recurring FROM vpn_pays v "
+            "LEFT JOIN live_payments l ON l.product='vpn' AND l.id=v.id ORDER BY v.ts"):
+        out[uid].append({"at": _dt(ts), "months": months_of(title, units), "title": title or "", "no": no, "name": name,
+                         "auto": auto})
     return out
 
 
@@ -149,6 +167,38 @@ def _end(pays, acts):
     return term_end([(p["at"], p["months"]) for p in terms], told) if terms else told
 
 
+def _times(terms):
+    """Сколько раз человек платил за срок: по номеру покупки (часть оплат — раньше нашей истории)."""
+    return max(terms[-1]["no"] or 0, len(terms)) if terms else 0
+
+
+def auto_renews(pays, acts):
+    """Продлит ли подписку сам Tribute: последняя покупка срока — с автопродлением, и человек его после не отключил."""
+    last = next((p for p in reversed(pays) if p["months"] != 0), None)
+    if last is None or not last["auto"]:
+        return False
+    off, on = _last(acts, AUTO_OFF), _last(acts, (AUTO_ON,))
+    return off is None or off < max(last["at"], on or last["at"])
+
+
+def _soon(pays, acts, t, arm):
+    """Подписка скоро кончится сама собой: письмо за 3 или 5 дней (в последний день напоминает сам бот)."""
+    terms, end, paid = [p for p in pays if p["months"] != 0], _end(pays, acts), _last(acts, PAID - {AUTO_ON})
+    if not terms or end is None or auto_renews(pays, acts):
+        return None
+    if paid is not None and paid > pays[-1]["at"] + timedelta(minutes=10):       # заплатил, а среди оплат этого ещё нет
+        return None
+    label, ahead = arm(vg.SOON)
+    left = _days(end, t)
+    if not SOON_LEFT < left <= ahead:
+        return None
+    count = _times(terms)
+    product = "soon_holiday" if in_holidays(end) else "soon_many" if count > 1 else "soon_once"
+    params = dict({"товар": product, "дата": "%d %s" % (end.day, MONTHS_GEN[end.month - 1])},
+                  **({"раз": reffriend.times_text(count)} if count > 1 else {}))
+    return vg.SOON, terms[-1]["at"], label, params, ahead - left < FRESH_DAYS
+
+
 def _cart(pays, acts, t, arm):
     seen = _last(acts, PAY)
     paid = max([d for d in (pays[-1]["at"] if pays else None, _last(acts, PAID)) if d is not None], default=None)
@@ -171,7 +221,7 @@ def _back(pays, acts, t, arm):
     age = _days(t, end)
     if age < after or age > BACK_MAX:
         return None
-    count = max(terms[-1]["no"] or 0, len(terms)) if terms else 0
+    count = _times(terms)
     product = "outage" if terms and in_outage(end) else "many" if count > 1 else "once"
     params = {"товар": product, "раз": reffriend.times_text(count)} if count > 1 else {"товар": product}
     return vg.BACK, max(end, t - timedelta(days=BACK_EVERY)), label, params, age - after < FRESH_DAYS
@@ -197,7 +247,7 @@ def reason(pays, acts, t, arm, quiet=False):
     quiet — тем, кто не платил, VPN-бот пишет сам: мы — только покупателям."""
     if not pays and (quiet or any(a in acts for a in PAID)):
         return None
-    found = _cart(pays, acts, t, arm)
+    found = _soon(pays, acts, t, arm) or _cart(pays, acts, t, arm)
     if found or pays or EXPIRED in acts:
         return found or _back(pays, acts, t, arm)
     return _free(acts, t, arm)
@@ -231,18 +281,37 @@ def picks(con, t, past, blocked, arm_weights=None, last_any=None):
     return out
 
 
+def _came(con, shift):
+    """Когда люди заходили в VPN-бот и приложение: (человек, когда) — раз на каждый час, в часах бота звёзд. Оплаты из
+    журнала (ledger) не берём — они есть среди оплат; минуты, когда бот отвечал на очередь после сбоя, — тоже."""
+    for tg, at in con.execute(
+            "SELECT telegram_id, MIN(at) FROM vpn_actions WHERE channel<>'ledger' AND NOT (channel='bot' AND at>=? AND at<?) "
+            "GROUP BY telegram_id, substr(at,1,13) ORDER BY 2", QUEUE):
+        yield int(tg), _dt(at) + timedelta(seconds=shift)
+
+
+def _bought_elsewhere(con, uids):
+    """Покупки этих людей в ботах звёзд, Steam и Gram: (человек, когда)."""
+    ids = sorted(uids)
+    for start in range(0, len(ids), 500):
+        part = ids[start:start + 500]
+        for uid, ts in con.execute("SELECT user_id, ts FROM orders WHERE state=1 AND user_id IN (%s)"
+                                   % ",".join("?" * len(part)), part):
+            yield uid, _dt(ts)
+
+
 def hours(con, uids):
-    """Свой час: кто платил — когда платит за VPN, остальные — когда заходили в бота последний раз."""
-    uids, shift = set(uids), _shift(con)
-    counts, last = defaultdict(lambda: defaultdict(int)), {}
+    """Свой час каждого — когда он обычно с телефоном в руках: оплаты и продления VPN, покупки в других наших ботах и
+    заходы в VPN-бот и приложение (сколько бы человек ни нажимал за час — это один заход); оплата весит вдвое: тогда у
+    него точно было время. Замер 24.12.2026 на 779 оплатах: час прошлых оплат угадывает следующую (±2 часа) в 47%
+    случаев, 17:00 для всех — в 36%."""
+    uids = set(uids)
     if not uids:
         return {}
-    for uid, ts in con.execute("SELECT user_id, ts FROM vpn_pays ORDER BY ts"):
-        if uid in uids:
-            counts[uid][int(ts[11:13])] += 1
-            last[uid] = int(ts[11:13])
-    out = {uid: campaign.send_hour(dict(c), last[uid]) for uid, c in counts.items()}
-    for tg, at in con.execute("SELECT telegram_id, MAX(at) FROM vpn_actions GROUP BY telegram_id"):
-        if int(tg) in uids and int(tg) not in out:
-            out[int(tg)] = campaign.send_hour({(_dt(at) + timedelta(seconds=shift)).hour: 1})
-    return out
+    seen = [(uid, _dt(ts), PAY_WEIGHT) for uid, ts in con.execute("SELECT user_id, ts FROM vpn_pays") if uid in uids]
+    seen += [(uid, at, 1) for source in (_bought_elsewhere(con, uids), _came(con, _shift(con))) for uid, at in source if uid in uids]
+    counts, last = defaultdict(lambda: defaultdict(int)), {}
+    for uid, at, weight in sorted(seen):
+        counts[uid][at.hour] += weight
+        last[uid] = at.hour
+    return {uid: campaign.send_hour(dict(c), last[uid]) for uid, c in counts.items()}

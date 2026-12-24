@@ -4,6 +4,7 @@
 """
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -52,10 +53,12 @@ class Base(unittest.TestCase):
         self.db.close()
         self.dir.cleanup()
 
-    def pay(self, uid, ts, title="1 мес.", units=None, no=1, rub=100, name="Аня"):
+    def pay(self, uid, ts, title="1 мес.", units=None, no=1, rub=100, name="Аня", auto=None):
         self.n += 1
         self.db.execute("INSERT INTO vpn_pays(id,user_id,ts,rub,title,units,no,name) VALUES(?,?,?,?,?,?,?,?)",
                         ("p%d" % self.n, uid, ts, rub, title, units, no, name))
+        self.db.execute("INSERT INTO live_payments(product,id,paid_at,day,refunded,telegram_id,recurring) VALUES('vpn',?,?,?,0,?,?)",
+                        ("p%d" % self.n, ts, ts[:10], str(uid), auto))
 
     def act(self, uid, action, days=0, hours=0, channel="bot", kind="sent"):
         self.n += 1
@@ -123,6 +126,46 @@ class GroupsTest(Base):
         got = self.picked()
         self.assertEqual({u: g for u, (g, _) in got.items()}, {1: vg.CART, 4: vg.CART})
 
+    def soon(self, **kw):
+        return {u: p for u, (g, p) in self.picked(**kw).items() if g == vg.SOON}
+
+    def test_reminder_before_the_end_goes_once_and_not_to_autorenewed(self):
+        arms = {vg.SOON: {"3": 1.0}}
+        left = lambda days: ago(30 - days)  # noqa: E731
+        self.pay(1, left(2.5), no=4)                                                   # кончится 26.12
+        self.pay(2, left(2.5), no=1)
+        self.pay(3, left(4), no=2)                                                     # рано
+        self.pay(4, left(0.6), no=2)                                                   # последний день — напомнит сам бот
+        self.pay(5, left(2.5), no=2, auto=1)                                           # продлится само
+        self.pay(6, left(2.5), no=2, auto=1), self.act(6, "tribute_cancelled", 5)      # автопродление отключил
+        self.pay(7, left(2.5), no=2, auto=1), self.act(7, "tribute_cancelled", 5), self.act(7, "tribute_active", 4)
+        self.pay(8, left(2.5), no=2), self.act(8, "payment_success", 0, 3)             # заплатил, оплата ещё не дошла
+        self.pay(9, left(2.5), no=2)
+        self.pay(10, left(2.5), no=2), self.act(10, "payment_methods", 1, 2)           # и цены смотрел — письмо про срок
+        self.db.execute("INSERT INTO winback(day,user_id,reason,control,at,sent,ok) VALUES(?,?,?,0,?,?,1)",
+                        (ago(10)[:10], 9, vg.SOON, ago(10), ago(10)))                  # про этот срок уже писали
+        self.assertEqual(self.soon(arm_weights=arms), {
+            1: {"товар": "soon_many", "дата": "26 декабря", "раз": "4 раза", "имя": "Аня"},
+            2: {"товар": "soon_once", "дата": "26 декабря", "имя": "Аня"},
+            6: {"товар": "soon_many", "дата": "26 декабря", "раз": "2 раза", "имя": "Аня"},
+            10: {"товар": "soon_many", "дата": "26 декабря", "раз": "2 раза", "имя": "Аня"}})
+
+    def test_reminder_term_may_be_five_days_and_new_payment_opens_a_new_one(self):
+        self.pay(1, ago(25.5), no=2), self.pay(2, ago(85.5), no=1), self.pay(2, ago(27.5), no=2)
+        self.db.execute("INSERT INTO winback(day,user_id,reason,control,at,sent,ok) VALUES(?,?,?,0,?,?,1)",
+                        (ago(58)[:10], 2, vg.SOON, ago(58), ago(58)))                  # писали про прошлый срок
+        self.assertEqual(set(self.soon(arm_weights={vg.SOON: {"5": 1.0}})), {1, 2})
+        self.assertEqual(set(self.soon(arm_weights={vg.SOON: {"3": 1.0}})), {2})
+
+    def test_term_ending_in_new_year_holidays_has_its_own_text(self):
+        for end, want in ((datetime(2026, 12, 30, 23), False), (datetime(2026, 12, 31), True), (datetime(2027, 1, 10, 22), True),
+                          (datetime(2027, 1, 11, 1), False), (datetime(2027, 5, 5), False)):
+            self.assertEqual(vw.in_holidays(end), want, end)
+        self.pay(1, "2026-12-02 12:00:00", no=6)                                       # кончится 1 января
+        got = {uid: (g, p) for uid, g, _, _, p, _ in winback.pick(self.db, "2026-12-29 17:30:00")}
+        self.assertEqual(got[1][0], vg.SOON)
+        self.assertEqual((got[1][1]["товар"], got[1][1]["дата"]), ("soon_holiday", "1 января"))
+
     def test_people_without_payments(self):
         self.act(1, "app_question", 5), self.act(1, "ready", 5)                        # получил ключ
         self.act(2, "app_question", 2)                                                 # не ответил
@@ -159,6 +202,27 @@ class GroupsTest(Base):
         self.pay(1, "2026-11-01 20:10:00"), self.act(2, "app_question", 2, 5)
         self.assertEqual(vw.hours(self.db, [1, 2]), {1: campaign.send_hour({20: 1}, 20), 2: campaign.send_hour({12: 1})})
 
+    def test_hour_joins_payments_visits_and_purchases_in_other_bots(self):
+        self.pay(1, "2026-11-01 20:10:00")
+        for day in (1, 2, 3):                                                          # заходит три дня подряд в 14 часов
+            self.act(1, "home", day, 3, "app", "view"), self.act(1, "connect", day, 3.1, "app", "tap")
+        self.pay(2, "2026-11-01 20:10:00")
+        for i in range(9):                                                             # один долгий заход — это один раз
+            self.act(2, "home", 1, 3, "app", "view")
+        self.db.execute("INSERT INTO orders(kind,id,user_id,ts,seen,product,channel,method,label,rub,profit,qty,title,state,self,bot) "
+                        "VALUES(0,1,3,?,?,'stars','bot','SBP','',500,10,100,'',1,1,'stars')", ("2026-11-05 13:00:00",) * 2)
+        self.act(3, "app_question", 40, 0)
+        self.db.execute("INSERT INTO orders(kind,id,user_id,ts,seen,product,channel,method,label,rub,profit,qty,title,state,self,bot) "
+                        "VALUES(0,2,3,?,?,'stars','bot','SBP','',500,10,100,'',1,1,'stars')", ("2026-12-05 13:00:00",) * 2)
+        self.assertEqual(vw.hours(self.db, [1, 2, 3]), {1: 14, 2: 20, 3: 13})
+
+    def test_hour_ignores_the_minutes_when_the_bot_answered_the_queue(self):
+        add = ("INSERT INTO vpn_actions(event_id,at,day,telegram_id,channel,kind,action) VALUES(?,?,'2026-12-23',?,?,'sent','ready')")
+        self.db.execute(add, ("q1", "2026-12-23 12:10:30", "1", "bot"))                # бот ожил и ответил всем сразу
+        self.db.execute(add, ("q2", "2026-12-22 17:20:00", "2", "bot"))
+        self.db.execute(add, ("q3", "2026-12-23 12:11:00", "2", "bot"))
+        self.assertEqual(vw.hours(self.db, [1, 2]), {2: 20})
+
 
 class TextsTest(Base):
     def test_every_text_waits_for_approval_and_reads_well(self):
@@ -178,12 +242,26 @@ class TextsTest(Base):
     def test_letter_has_own_icon_and_opens_renewal(self):
         icons = set()
         for (group, product), (text, label) in vg.base_texts().items():
-            blocks = campaign.rich_message(text.replace("{имя}", "Аня").replace("{раз}", "5 раз"), group, label, product=product)["blocks"]
+            blocks = campaign.rich_message(text.replace("{имя}", "Аня").replace("{раз}", "5 раз").replace("{дата}", "3 января"), group, label, product=product)["blocks"]
             self.assertEqual(blocks[0]["text"][0]["type"], "custom_emoji")
             icons.add(blocks[0]["text"][0]["custom_emoji_id"])
             url = blocks[-1]["buttons"][0]["url"]
             self.assertEqual(url, "https://t.me/Buddy_vpnbot?start=" + ("buddy_return" if group == vg.SETUP else "renew"))
         self.assertEqual(len(icons), len(vg.base_texts()))
+
+
+class UpgradeTest(unittest.TestCase):
+    def test_old_base_gets_the_autorenewal_column(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "old.db")
+            Store(path).db.close()
+            db = sqlite3.connect(path)
+            db.execute("ALTER TABLE live_payments DROP COLUMN recurring")
+            db.execute("INSERT INTO live_payments(product,id,paid_at,day,refunded) VALUES('vpn','a','2026-12-01 10:00:00','2026-12-01',0)")
+            db.commit(), db.close()
+            store = Store(path)
+            self.assertEqual(store.db.execute("SELECT id, recurring FROM live_payments").fetchall(), [("a", None)])
+            store.db.close()
 
 
 class FlowTest(Base):
@@ -255,6 +333,9 @@ class FlowTest(Base):
         row = {"id": "x1", "paid_at": "2026-11-15T10:00:00Z", "day": "2026-11-15", "refunded": False, "title": "1 мес.",
                "amount": "100", "currency": "RUB", "telegram_id": "42", "first_name": "Аня", "purchase_no": 3}
         lv.save_payments("vpn", [row, dict(row, id="x2", refunded=True, telegram_id="43")])
+        self.assertIsNone(vw._pays(self.db)[42][0]["auto"])
+        lv.save_payments("vpn", [dict(row, recurring=True)])                            # автопродление стало известно позже
+        self.assertEqual(vw._pays(self.db)[42][0]["auto"], 1)
         self.assertEqual(self.db.execute("SELECT user_id, ts, rub, title, no, name FROM vpn_pays").fetchall(),
                          [(42, "2026-11-15 13:00:00", 100, "1 мес.", 3, "Аня")])
         lv.save_aggregates("vpn", [], {}, [], [{"kind": "summary", "mode": "shadow", "share": 0, "eligible": 413, "day": "2026-12-23"}])

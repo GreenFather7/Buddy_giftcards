@@ -270,14 +270,14 @@ NAME_MAX = 24
 NAME_OK = re.compile(r"[^\W\d_]", re.U)  # в имени должна быть хоть одна буква
 NAME_SAFE = re.compile(r"[^\w\s'’-]", re.U)
 KNOWN = ("звёзды", "дата", "имя", "gram", "сервис", "что", "баланс", "друзья", "раз", "где") + tuple(gptgroups.PLACEHOLDERS)
-OWN_PLACEHOLDER = dict({"дата": ("premium", "gpt_plan"), "звёзды": ("rhythm", "second"),   # чья подстановка: у других групп её нет
+OWN_PLACEHOLDER = dict({"дата": ("premium", "gpt_plan", vpngroups.SOON), "звёзды": ("rhythm", "second"),   # чья подстановка: у других групп её нет
                         "сервис": ("rhythm", "second"), "gram": ("gram_rhythm", "gram_second", "gram_away"),
-                        "что": ("cart",), "баланс": ("ref_active",), "друзья": (reffriend.GROUP,), "раз": tuple(reffriend.GROUPS) + (vpngroups.BACK,), "где": tuple(reffriend.GROUPS)},
+                        "что": ("cart",), "баланс": ("ref_active",), "друзья": (reffriend.GROUP,), "раз": tuple(reffriend.GROUPS) + (vpngroups.BACK, vpngroups.SOON), "где": tuple(reffriend.GROUPS)},
                        **gptgroups.PLACEHOLDERS)
-OWN_WHERE = {**gptgroups.PLACEHOLDER_WHERE, "дата": "у групп «Кончается Premium» и «GPT: кончается тариф»", "звёзды": "у групп «Пора пополнить» и «Вторая покупка» бота звёзд",
+OWN_WHERE = {**gptgroups.PLACEHOLDER_WHERE, "дата": "у групп «Кончается Premium», «GPT: кончается тариф» и «VPN: подписка скоро закончится»", "звёзды": "у групп «Пора пополнить» и «Вторая покупка» бота звёзд",
              "сервис": "у групп «Пора пополнить» и «Вторая покупка» бота звёзд (для игр и карт)",
              "gram": "у групп Gram-бота", "что": "у группы «Бросил оплату»", "баланс": "у группы «Уже приглашает»",
-             "друзья": "у группы «Посоветуйте другу»", "раз": "у групп «Посоветуйте другу» и «VPN: подписка закончилась»", "где": "у групп «Посоветуйте другу»"}
+             "друзья": "у группы «Посоветуйте другу»", "раз": "у групп «Посоветуйте другу», «VPN: подписка закончилась» и «VPN: подписка скоро закончится»", "где": "у групп «Посоветуйте другу»"}
 
 # Сроки по группам: (метка, значение). premium — за сколько дней до конца Premium; premium_gift — дней после
 # покупки своего Premium; rhythm — во сколько раз пауза длиннее обычной; second — дней после единственной

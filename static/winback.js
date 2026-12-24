@@ -97,7 +97,8 @@
   const STEAM_HEAD = { appstore: '🍏', steam: '🎮', playstation: '🎮', roblox: '🎮' };
 
   // VPN-бот — значок по смыслу письма (vpngroups.HEAD)
-  const VPN_HEAD = { outage: '⚡', many: '🤝', once: '👋', silent: '🚀', noapp: '📲', vpn_cart: '⏳', vpn_trial: '🔑' };
+  const VPN_HEAD = { outage: '⚡', many: '🤝', once: '👋', silent: '🚀', noapp: '📲',
+    soon_many: '📆', soon_once: '⏰', soon_holiday: '🎄', vpn_cart: '⏳', vpn_trial: '🔑' };
 
   const isFriend = (grp) => /_friend$/.test(grp);            // «Посоветуйте другу» трёх ботов (reffriend.GROUPS)
 
