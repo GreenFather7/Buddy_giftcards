@@ -239,7 +239,7 @@ class TextsTest(Base):
         self.assertEqual(len({v["text"] for v in rows}), len(rows))
         self.assertEqual({v["product"] for v in rows if v["note"]}, {"noapp"})          # подсказка — только у одного
 
-    def test_every_letter_has_its_own_robot_emoji_and_preview_picture(self):
+    def test_every_letter_has_its_own_emoji_and_preview_picture(self):
         icons = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "icons")
         self.assertEqual(len({emoji for emoji, _ in vg.HEAD.values()}), len(vg.HEAD))
         letters = {product or grp for grp, product in [*((g["key"], vg.BASE_PRODUCT.get(g["key"])) for g in vg.GROUPS), *vg.PRODUCT_TEXTS]}
