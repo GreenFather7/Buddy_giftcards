@@ -5,8 +5,10 @@
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -78,9 +80,10 @@ class Base(unittest.TestCase):
         self.visit(2)
         self.look(3)
 
-    def make(self, bot, now=NOW):
+    def make(self, bot, now=NOW, flights=1):
+        """flights=1 — ответа каждой пачки ждём сразу: проверка не зависит от скорости потоков."""
         self.clock = [now]
-        made = oneoff.Oneoff(self.store.db_path, bot, lambda: self.clock[0])
+        made = oneoff.Oneoff(self.store.db_path, bot, lambda: self.clock[0], flights)
         self.addCleanup(made.close)
         return made
 
@@ -139,7 +142,8 @@ class Sending(Base):
         letter = self.make(bot)
         letter.tick()
         self.decide("start")
-        self.run_all(letter)
+        with mock.patch.object(oneoff, "BATCH", 1):              # по одному: внутри пачки письма уходят одновременно
+            self.run_all(letter)
         self.assertEqual([chat for chat, _ in bot.sent], [1, 2, 3])
         out = oneoff.report(self.db, NOW)
         self.assertEqual((out["state"], out["main"]["sent"], out["main"]["ok"]), ("done", 3, 3))
@@ -237,6 +241,45 @@ class Refusals(Base):
         bot, letter = self.started({1: RuntimeError("что угодно")})
         self.run_all(letter)
         self.assertEqual((bot.ids(), self.row(1), self.row(2)), ([2, 3], (1, None), (1, 1)))
+
+    def test_several_batches_in_flight_lose_nobody_even_on_pause(self):
+        """Много медленных писем, часть отказов, пауза посреди отправки: каждому ровно одно, счёт сходится."""
+        for uid in range(1, 301):
+            self.user(uid)
+            self.buy(uid)
+        bot = FakeBot({uid: ERR(403, "blocked") for uid in range(10, 301, 10)})
+        plain, busy, gate = bot.call, [], threading.Event()
+
+        def slow(method, payload=None):
+            gate.wait(10)                                        # пока не открыли — все письма «в пути»
+            time.sleep(payload["chat_id"] % 5 / 500)
+            if payload["chat_id"] == 177 and not busy:
+                busy.append(1)
+                raise ERR(429, "Too Many Requests", 0)
+            return plain(method, payload)
+
+        bot.call = slow
+        letter = self.make(bot, flights=4)
+        self.decide("start")
+        for _ in range(3):
+            letter.tick()
+        self.assertEqual((len(letter._flight), bot.sent), (3, []))
+        self.decide("pause")
+        gate.set()
+        while letter.tick():
+            time.sleep(0.01)
+        self.assertEqual(letter._flight, [])
+        letter.tick()
+        self.assertEqual(len(bot.sent), 54)                      # три пачки без закрывших бота; на паузе новых нет
+        self.decide("start")
+        for _ in range(400):
+            letter.paused_until = 0
+            letter.tick()
+            time.sleep(0.002)
+        main = oneoff.report(self.db, NOW)["main"]
+        self.assertEqual((main["total"], main["sent"], main["ok"], main["gone"]), (300, 300, 270, 30))
+        self.assertEqual((len(bot.sent), len(set(bot.ids()))), (270, 270))
+        self.assertEqual(letter.status["state"], "done")
 
     def test_crash_between_sending_and_saving_does_not_repeat(self):
         self.people()

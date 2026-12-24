@@ -39,11 +39,12 @@ USER_MAX = 10 ** 12                      # длиннее — не люди из
 
 RATE = 14                                # писем в секунду
 BATCH = 20
-WORKERS = 20                             # письмо с роликом Telegram принимает 0,5–0,7 с: меньшим числом потоков RATE не набрать
+FLIGHTS = 4                              # пачек в пути: письмо с роликом Telegram принимает до 2 с, ждать каждую — вдвое медленнее
 IDLE = 15
 RETRY_DOWN = 60                          # Telegram недоступен — пауза в минуту
 CHUNK = 20000                            # записей очереди за раз: долго базу не держим
-SLOWER, PERIOD_MAX = 1.3, 10             # после «слишком часто» — реже, но не реже пачки в 10 секунд
+SLOWER, PERIOD_MAX = 1.3, 10             # после «слишком часто» — реже, но не реже пачки в 10 секунд…
+FASTER = 0.995                           # …и понемногу обратно к RATE, пока Telegram принимает
 SHOW_EVERY = 30                          # секунд: как часто страница узнаёт новые цифры, пока письмо уходит
 USUAL_DAYS = 7
 
@@ -110,8 +111,8 @@ def _eligible():
 
 
 class Oneoff:
-    def __init__(self, db_path, client, now):
-        """client — sender.BotClient бота звёзд; now — часы бота (store.now)."""
+    def __init__(self, db_path, client, now, flights=FLIGHTS):
+        """client — sender.BotClient бота звёзд; now — часы бота (store.now); flights — сколько пачек сразу в пути."""
         self.db = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA temp_store=MEMORY")
@@ -122,7 +123,8 @@ class Oneoff:
         self.stop_event = threading.Event()
         self.version, self._shown = 0, 0
         self.status = {"state": "wait", "error": None}
-        self._pool = ThreadPoolExecutor(WORKERS, thread_name_prefix="oneoff")
+        self.flights, self._flight = flights, []  # пачки, чьих ответов ещё ждём: [(люди, ответы)]
+        self._pool = ThreadPoolExecutor(BATCH * flights, thread_name_prefix="oneoff")
 
     def start(self):
         threading.Thread(target=self._run, name="oneoff", daemon=True).start()
@@ -152,24 +154,36 @@ class Oneoff:
     def tick(self, now=None):
         """Одна пачка. True — письма ещё уходят, следующую пачку можно брать без долгой паузы."""
         now = now or self.now()
+        self._collect(self.flights)              # ответы ушедших пачек сохраняем и на паузе, и ночью
         if now >= UNTIL:
             self._set("over")
-            return False
+            return bool(self._flight)
         self._fill()
         state = _meta(self.db, "oneoff_state")
         if state != "on":
             self._set("paused" if state else "pending")
-            return False
+            return bool(self._flight)
         if not sender.SEND_FROM <= int(now[11:13]) < sender.SEND_UNTIL:
             self._set("hours")
-            return False
+            return bool(self._flight)
         if time.time() < self.paused_until:
-            return False
+            return bool(self._flight)
         rows = self._claim(now)
         if not rows:
+            if self._flight:                     # кого-то из них Telegram ещё может вернуть в очередь
+                return True
             self._set("done")
             return False
-        return self._settle(rows, list(self._pool.map(self._send, rows)))
+        self._flight.append((rows, [self._pool.submit(self._send, row) for row in rows]))
+        self._collect(self.flights)
+        return bool(self._flight) or time.time() >= self.paused_until
+
+    def _collect(self, most):
+        """Ответы пачек, которые уже пришли целиком, — на диск; пачек в пути не меньше most — ждём самую старую."""
+        while self._flight and (len(self._flight) >= most or all(f.done() for f in self._flight[0][1])):
+            rows, answers = self._flight[0]
+            self._settle(rows, [f.result() for f in answers])
+            self._flight.pop(0)
 
     # ---- очередь ----
 
@@ -257,7 +271,7 @@ class Oneoff:
         return None
 
     def _settle(self, rows, answers):
-        """Ответы Telegram — на диск. Возвращает, можно ли сразу брать следующую пачку."""
+        """Ответы Telegram на одну пачку — на диск; отказ всей пачке — пауза."""
         back, odd, lost, trouble = [], [], [], None
         for (uid, wave, _), exc in zip(rows, answers):
             if exc is None:
@@ -284,10 +298,11 @@ class Oneoff:
         self._count("sent", [wave for _, wave in back], -1)
         self.db.commit()
         if trouble is None:
-            self._set("sending")
-            return True
+            self.period = max(BATCH / RATE, self.period * FASTER)
+            if time.time() >= self.paused_until:  # сбой предыдущей пачки ещё показываем
+                self._set("sending")
+            return
         self._rest_after(trouble)
-        return False
 
     def _rest_after(self, exc):
         """Пауза после отказа: сколько — зависит от причины."""
