@@ -676,6 +676,9 @@ def rich_message(text, group, label, months=None, product=None, gift=None, card=
         buttons[0] = {"text": label, "style": BUTTON_STYLE, "url": share}
     if group == CART and product == "stars_regular":     # сначала подписаться (звёзды дешевле), потом купить заново
         buttons.insert(0, {"text": CHANNEL_BUTTON, "style": "primary", "url": CHANNEL_URL})
+    if bot == vpngroups.BOT and (group, product) in vpngroups.SECOND:   # «Нет приложения» — рядом с «Включить 3 дня»
+        second, action = vpngroups.SECOND[(group, product)]
+        buttons.append({"text": second, "callback_data": action})
     blocks.append({"type": "buttons", "buttons": buttons})
     return {"blocks": blocks, "skip_entity_detection": True}
 

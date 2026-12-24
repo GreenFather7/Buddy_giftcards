@@ -185,10 +185,16 @@
     const btn = el('span', 'wb-msg-btn', group.button);
     btn.title = isFriend(grp) || grp === 'vpn_invite' || group.product === 'lost_friend' ? 'Кнопка открывает выбор друга: сообщение со ссылкой уже готово'
       : grp.startsWith('gpt_') ? 'Кнопка открывает GPT-бота (он получит /start и покажет своё меню)'
+      : grp === 'vpn_free' || group.product === 'silent' ? 'Кнопка сразу включает 3 бесплатных дня, и VPN-бот показывает ключ'
       : grp.startsWith('vpn_') ? 'Кнопка открывает VPN-бота: ' + (group.product === 'noapp' ? 'как установить приложение'
-        : /^vpn_(setup|join|free)$/.test(grp) ? 'он покажет, как подключиться' : 'выбор срока и оплату')
+        : grp === 'vpn_join' ? 'он покажет, как подключиться' : 'выбор срока и оплату')
       : 'Кнопка как в меню бота: сразу открывает раздел';
     bubble.append(btn);
+    if (grp === 'vpn_free' || group.product === 'silent') {      // vpngroups.SECOND
+      const second = el('span', 'wb-msg-btn', 'Нет приложения');
+      second.title = 'Кнопка открывает VPN-бота: как установить приложение';
+      bubble.append(' ', second);
+    }
     return bubble;
   }
 
