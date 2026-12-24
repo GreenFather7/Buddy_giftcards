@@ -239,6 +239,10 @@ class TextsTest(Base):
         self.assertEqual(len({v["text"] for v in rows}), len(rows))
         self.assertEqual({v["product"] for v in rows if v["note"]}, {"noapp"})          # подсказка — только у одного
 
+    def test_reminder_does_not_repeat_the_return_letter(self):
+        self.assertNotIn("{раз}", vg.TEXTS[vg.SOON])             # «вы оплачивали уже …» — только в письме о возврате
+        self.assertIn("{раз}", vg.PRODUCT_TEXTS[(vg.BACK, "many")][0])
+
     def test_sample_letter_shows_a_date_that_fits_its_text(self):
         for product, date in (("soon_holiday", "3 января"), ("soon_many", "15 февраля"), ("soon_once", "15 февраля")):
             self.assertEqual(sender.example_for({"grp": vg.SOON, "product": product})["дата"], date)
