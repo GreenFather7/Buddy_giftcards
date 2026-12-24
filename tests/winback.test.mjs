@@ -89,4 +89,7 @@ test('письма про друзей: считаем приведённых д
     'Писали 1 000 человек, привели друга 1,4%; кому не писали — 1%');
   assert.equal(plain(load().perDayLine({ before: 6.7, now: null, days: 0 })), 'Друзей по приглашениям сейчас: 6,7 в день. После первых писем сравним с этим');
   assert.equal(plain(load().perDayLine({ before: 6.7, now: 9, days: 3 })), 'Друзей по приглашениям в день: 9 с письмом, 6,7 до него');
+  assert.equal(plain(load().joinedLine({ send: 510, send_joined: 12, control: 90, control_joined: 1 })),
+    'Подключились к VPN после письма: 2,4% (12 из 510); кому не писали: 1,1% (1 из 90)');
+  assert.equal(plain(load().joinedLine({ send: 4, send_joined: 0, control: 0, control_joined: 0 })), 'Подключились к VPN после письма: 0% (0 из 4)');
 });

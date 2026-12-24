@@ -647,6 +647,29 @@ def queue_key(item, day):
     return TIER[reason], KEYS.index(reason), first, campaign.unit(uid, "order:" + day)
 
 
+def stream_limits(cap):
+    """Сколько писем в день каждому потоку одного бота: новичкам, рефералке и большим группам VPN — свои лимиты, они не
+    стоят в очереди за покупателями; остальным вместе — cap."""
+    return dict({"first": NEWBIE_CAP, "ref": REF_CAP}, **{g: min(cap, n) for g, n in vpngroups.QUOTA.items()})
+
+
+def _stream(reason):
+    if reason in vpngroups.QUOTA:
+        return reason
+    return "first" if reason in campaign.FIRST_GROUPS else "ref" if reason in campaign.REF_GROUPS else ""
+
+
+def _trim(picks):
+    """Больших групп VPN — вдвое больше дневной части (запас на контроль), а не всех подходящих: дальше каждому
+    считается его час и текст."""
+    seen, out = defaultdict(int), []
+    for item in picks:
+        seen[item[1]] += 1
+        if seen[item[1]] <= 2 * vpngroups.QUOTA.get(item[1], len(picks)):
+            out.append(item)
+    return out
+
+
 def assign(db, now, bots=None):
     """Раз в день после PICK_HOUR: пересчитывает доли сроков и вариантов (campaign.learn), выбирает людей,
     каждому вне контроля — вариант текста. Когда рассылка включена — не больше лимита человек от каждого бота
@@ -660,7 +683,9 @@ def assign(db, now, bots=None):
     if db.execute("SELECT value FROM meta WHERE key='winback_day'").fetchone() == (day,):
         db.commit()
         return 0
+    db.commit()                             # отбор идёт секунд двадцать: базу на это время не держим — её ждут оплаты
     learned = campaign.learn(db, now, GROUPS)
+    db.commit()
     on, cap = sending(db)
     active = campaign.variants(db)
 
@@ -672,18 +697,19 @@ def assign(db, now, bots=None):
     picks = pick(db, now, learned["arms"], on, usable)
     if on:
         picks.sort(key=lambda p: queue_key(p, day))
+        picks = _trim(picks)
     uids = [p[0] for p in picks]
     hours, seen = usual_hours(db, uids), seen_variants(db, uids)
     hours.update(start_hours(db, picks))
     for bot, source in PROJECTS.items():
         hours.update(source.hours(db, [p[0] for p in picks if campaign.bot_of(p[1]) == bot]))
-    rows, treated = [], defaultdict(int)
+    rows, treated, limits = [], defaultdict(int), stream_limits(cap)
     for uid, reason, qty, arm, params, fresh in picks:
         bot = campaign.bot_of(reason)
         control = int(arm not in friendtest.ARMS and in_control(day, uid))   # у проверки «когда просить» контроль свой
-        newbie = "first" if reason in campaign.FIRST_GROUPS else "ref" if reason in campaign.REF_GROUPS else ""
-        if on and treated[(bot, newbie)] >= {"first": NEWBIE_CAP, "ref": REF_CAP}.get(newbie, cap):
-            continue                                    # у новичков и рефералки — свои лимиты, не в очереди за покупателями
+        stream = _stream(reason)
+        if on and treated[(bot, stream)] >= limits.get(stream, cap):
+            continue
         # Пока рассылка выключена — только замер: вариант не нужен. Включена — человеку нужен текст, который
         # к нему подходит (хватает подстановок); нет такого — не выбираем ни его, ни его «контрольного двойника».
         # Текст, который ему уже уходил, — только если другого подходящего нет.
@@ -692,7 +718,7 @@ def assign(db, now, bots=None):
         if on and variant is None:
             continue
         hour_arm, hour = campaign.hour_for(uid, day, learned.get("hours"), hours.get(uid))
-        treated[(bot, newbie)] += 0 if control else 1
+        treated[(bot, stream)] += 0 if control else 1
         rows.append((day, uid, reason, control, now, qty, arm, None if control else variant,
                      json.dumps(params, ensure_ascii=False) if params else None, int(bool(fresh)), str(hour), hour_arm))
     db.executemany("INSERT OR IGNORE INTO winback(day,user_id,reason,control,at,qty,arm,variant,params,fresh,hour,hour_arm) "
@@ -923,7 +949,7 @@ def report(con, now):
             a["base"][1] += 1 if bought else 0
     groups = []
     ready = {bot: _meta_json(con, bot + "_ready") or {} for bot in PROJECTS}
-    own_mail = vpnwinback.own_mail(con)
+    own_mail, joined = vpnwinback.own_mail(con), vpnwinback.joined(con, now)
     arrived = reffriend.arrived(con)              # у ботов Steam и Gram — сколько друзей пришло по ссылке из письма
     for g in GROUPS:
         a = acc[g["key"]]
@@ -938,6 +964,8 @@ def report(con, now):
             extra = {"test": friendtest.report(con, now)}
         if g["key"] == vpngroups.INVITE:
             extra, res = dict(extra, friends=vpnwinback.friends_per_day(con, now)), None
+        if g["key"] in joined:
+            extra = dict(extra, joined=joined[g["key"]])
         if own_mail and g["key"] in vpngroups.UNPAID:
             extra = dict(extra, own_mail=True)    # этим людям сейчас пишет сам VPN-бот — наши письма им молчат
         groups.append(dict(g, last={"send": a["last"][0], "control": a["last"][1]}, waiting=a["waiting"], result=res,

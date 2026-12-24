@@ -121,11 +121,14 @@
     return tile;
   }
 
+  // Письма по списку всех людей VPN берут рисунки других писем (vpngroups.LIKE).
+  const VPN_LIKE = { join: 'cart', free: 'invite', past: 'trial', old: 'many' };
+
   /** «Посоветуйте другу» и письма VPN-бота: в Telegram перед заголовком анимированный значок (reffriend.ICONS,
    *  vpngroups.HEAD), здесь — он же картинкой. */
   function pictureIcon(grp, product) {
     const name = isFriend(grp) ? 'friend-' + (['inviter', 'came', 'fresh'].includes(product) ? product : 'regular')
-      : grp.startsWith('vpn_') ? 'vpn-' + (product || grp.slice(4)) : '';      // vpngroups.HEAD
+      : grp.startsWith('vpn_') ? 'vpn-' + (product || VPN_LIKE[grp.slice(4)] || grp.slice(4)) : '';      // vpngroups.HEAD
     if (!name) return null;
     const img = el('img', 'wb-head-emoji');
     img.src = 'icons/' + name + '.webp';
@@ -180,7 +183,7 @@
     btn.title = isFriend(grp) || grp === 'vpn_invite' ? 'Кнопка открывает выбор друга: сообщение со ссылкой уже готово'
       : grp.startsWith('gpt_') ? 'Кнопка открывает GPT-бота (он получит /start и покажет своё меню)'
       : grp.startsWith('vpn_') ? 'Кнопка открывает VPN-бота: ' + (group.product === 'noapp' ? 'как установить приложение'
-        : grp === 'vpn_setup' ? 'он покажет, как подключиться' : 'выбор срока и оплату')
+        : /^vpn_(setup|join|free)$/.test(grp) ? 'он покажет, как подключиться' : 'выбор срока и оплату')
       : 'Кнопка как в меню бота: сразу открывает раздел';
     bubble.append(btn);
     return bubble;
@@ -201,8 +204,16 @@
     return 'Друзей по приглашениям в день: ' + n(f.now) + ' с письмом, ' + n(f.before) + ' до него';
   }
 
+  /** VPN, письма тем, кто не подключился: подключились ли после письма — видно через пару дней, раньше оплат. */
+  function joinedLine(j) {
+    const part = (n, all) => (all > 0 ? pct(n / all * 100) + ' (' + int(n) + ' из ' + int(all) + ')' : '—');
+    return 'Подключились к VPN после письма: ' + part(j.send_joined, j.send)
+      + (j.control ? '; кому не писали: ' + part(j.control_joined, j.control) : '');
+  }
+
   function groupResult(group, sending) {
     const box = el('div', 'wb-result');
+    if (group.joined) box.append(el('p', 'wb-line', joinedLine(group.joined)));
     if (group.friends) {
       box.append(el('p', 'wb-line', perDayLine(group.friends)));
       return box;
@@ -480,5 +491,5 @@
     shown = key;                                               // только после удачной отрисовки
   }
 
-  window.BuddyWinback = { mount, show, parts, verdict, dayLabel, message, projectsOf, shortTitle, testLine, testVerdict, friendsLine, perDayLine };
+  window.BuddyWinback = { mount, show, parts, verdict, dayLabel, message, projectsOf, shortTitle, testLine, testVerdict, friendsLine, perDayLine, joinedLine };
 })();

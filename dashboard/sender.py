@@ -29,7 +29,7 @@ import urllib.error
 import urllib.request
 
 from . import campaign, friendtest, gptgroups, gptjourney, premiumgift, reffriend, vpngroups, vpnwinback
-from .winback import CART_CAP, NEWBIE_CAP, REF_CAP, REST_DAYS, sending
+from .winback import CART_CAP, NEWBIE_CAP, REF_CAP, REST_DAYS, stream_limits, sending
 
 log = logging.getLogger("sender")
 
@@ -61,6 +61,8 @@ def example_for(variant):
     if variant["grp"] in reffriend.GROUPS and variant["grp"] != reffriend.GROUP:      # пример — про товар этого бота
         item = reffriend.GROUPS[variant["grp"]]
         example.update({"где": reffriend.WHAT[item][0], "брал": item})
+    if variant["grp"] == vpngroups.PAST:
+        example["дата"] = "в сентябре"
     if variant["grp"] == vpngroups.SOON:
         example["дата"] = "3 января" if variant["product"] == "soon_holiday" else "15 февраля"
     return example
@@ -232,15 +234,17 @@ class Sender:
             return 0
         _, cap = sending(self.db)
         mine = [g for g in campaign.ARMS if campaign.bot_of(g) == bot]
-        # Лимиты дня — отдельно покупателям (лимит вкладки) и новичкам (winback.NEWBIE_CAP); держатся, даже если
+        # Лимиты дня — отдельно покупателям (лимит вкладки), новичкам и большим группам VPN (winback.stream_limits); держатся, даже если
         # рассылку включили после выбора или лимит снизили.
         rows, capped = [], False
-        special = campaign.FIRST_GROUPS + (campaign.CART, premiumgift.GROUP) + campaign.REF_GROUPS
+        big = tuple(vpngroups.QUOTA)
+        special = campaign.FIRST_GROUPS + (campaign.CART, premiumgift.GROUP) + campaign.REF_GROUPS + big
         for groups, limit in (([g for g in mine if g not in special], cap),
                               ([g for g in mine if g in campaign.FIRST_GROUPS], NEWBIE_CAP),
                               ([g for g in mine if g == campaign.CART], CART_CAP),
                               ([g for g in mine if g == premiumgift.GROUP], premiumgift.CAP),
-                              ([g for g in mine if g in campaign.REF_GROUPS], REF_CAP + friendtest.CAP)):
+                              ([g for g in mine if g in campaign.REF_GROUPS], REF_CAP + friendtest.CAP),
+                              *(([g], stream_limits(cap)[g]) for g in mine if g in big)):
             left = limit - self._sent_today(day, groups) if groups else 0
             if groups and left <= 0:
                 capped = True
@@ -278,7 +282,7 @@ class Sender:
 
     def _settle_control(self, now):
         """Контроль, чей час настал: купил после выбора и до своего часа — не считаем (skipped=1), как и тех, кому
-        не стали писать по той же причине (у групп GPT — и если GPT-бот сам писал ему на этой неделе: тогда контроль
+        не стали писать по той же причине (у групп VPN — и если письмо стало неправдой; у групп GPT — и если GPT-бот сам писал ему на этой неделе: тогда контроль
         ждёт, пока письма бота прочитают); иначе — считаем (skipped=0). Так сравнение с контролем остаётся честным.
         Письма про друга покупка не отменяет — и их контроль считаем всегда."""
         refs = ",".join("'%s'" % g for g in campaign.REF_GROUPS)
@@ -288,10 +292,10 @@ class Sender:
             "SELECT 1 FROM orders o WHERE o.user_id=winback.user_id AND o.state=1 AND o.ts>winback.at AND o.ts<=?)) OR (" + gpt + " AND (EXISTS("
             "SELECT 1 FROM gpt_pays g WHERE g.user_id=winback.user_id AND g.ts>winback.at AND g.ts<=?) OR "
             + gptjourney.BOT_WROTE_SQL + ")) OR (" + vpn + " AND EXISTS(SELECT 1 FROM vpn_pays v WHERE "
-            "v.user_id=winback.user_id AND v.ts>winback.at AND v.ts<=?)) THEN 1 ELSE 0 END "
+            "v.user_id=winback.user_id AND v.ts>winback.at AND v.ts<=?)) OR (" + vpn + " AND " + vpnwinback.CHANGED_SQL + ") THEN 1 ELSE 0 END "
             "WHERE day=? AND control=1 AND skipped IS NULL AND CAST(COALESCE(hour, ?) AS INTEGER)<=? "
             "AND (NOT " + gpt + " OR " + gptjourney.CHECKED_SQL + ")",
-            (now[:19], now[:19], now[:19], now[:10], campaign.HOUR_DEFAULT, int(now[11:13])))
+            (now[:19], now[:19], now[:19], now[:19], now[:10], campaign.HOUR_DEFAULT, int(now[11:13])))
         self.db.commit()
 
     def _hold(self, uid, at, now, reason=None):
@@ -309,6 +313,10 @@ class Sender:
         if table and self.db.execute("SELECT 1 FROM " + table + " WHERE user_id=? AND ts>? AND ts<=? LIMIT 1",
                                      (uid, at, now[:19])).fetchone():
             return "bought"
+        if campaign.bot_of(reason) == vpngroups.BOT and self.db.execute(
+                "SELECT 1 FROM winback WHERE user_id=? AND reason=? AND at=? AND " + vpnwinback.CHANGED_SQL + " LIMIT 1",
+                (uid, reason, at, now[:19])).fetchone():
+            return "changed"
         if campaign.bot_of(reason) == gptgroups.BOT:
             if not gptjourney.checked(self.db, uid, now[:10]):
                 return "wait"                     # письма GPT-бота этому человеку ещё не прочитали со входа
@@ -324,7 +332,7 @@ class Sender:
         sent = 0
         for uid, reason, vid, params_json, name, at in rows:
             hold = self._hold(uid, at, now, reason)
-            if hold == "bought":                  # купил до своего часа — не пишем и не считаем
+            if hold in ("bought", "changed"):     # купил до своего часа или письмо уже неправда — не пишем и не считаем
                 self.db.execute("UPDATE winback SET skipped=1 WHERE day=? AND user_id=?", (day, uid))
                 self.db.commit()
                 continue

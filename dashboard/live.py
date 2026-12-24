@@ -228,6 +228,7 @@ class Live:
         for product in PRODUCTS:
             threading.Thread(target=self._run, args=(product,), name="live-" + product, daemon=True).start()
         threading.Thread(target=self._people_run, name="live-ai-people", daemon=True).start()
+        threading.Thread(target=self._vpn_people_run, name="live-vpn-people", daemon=True).start()
         from . import vpnactions                       # что люди делают в VPN: журнал действий, своим потоком
         threading.Thread(target=vpnactions.run, args=(self,), name="live-vpn-actions", daemon=True).start()
 
@@ -256,6 +257,37 @@ class Live:
                     log.warning("ai: люди GPT (%s): %s", name, exc)
                     retry[name] = time.time() + self.PEOPLE_RETRY
             self.stop_event.wait(wait)
+
+    def _vpn_people_run(self):
+        """Все люди VPN-бота (vpnpeople) — своим потоком: список читается минуту с лишним."""
+        from . import vpnpeople
+        while not self.stop_event.is_set():
+            wait = self.PEOPLE_CHECK
+            try:
+                if self._people_due(vpnpeople.EVERY, vpnpeople.META):
+                    self.vpn_people_tick()
+            except AuthError:
+                log.error("vpn: люди VPN: ключ не принят, пауза на час")
+                wait = RETRY_AUTH
+            except Exception as exc:  # фоновый поток не должен умирать
+                log.warning("vpn: люди VPN: %s", exc)
+                wait = self.PEOPLE_RETRY
+            self.stop_event.wait(wait)
+
+    def vpn_people_tick(self):
+        """Перечитать список людей VPN и пересчитать, кто куда подходит. → сколько строк изменилось."""
+        from . import gptpeople, vpnpeople
+        with self._lock:
+            shift = gptpeople.shift_of(self.db)
+        rows, total, as_of = vpnpeople.fetch(self.client, shift, stop=self.stop_event)
+        if not rows:                              # остановили на полпути или вход отдал пустоту — остаётся прежний список
+            return 0
+        now, changed = self._bot_now().strftime(FMT), []
+        self._save(lambda db: changed.append(vpnpeople.save(db, rows, now, total, as_of)))
+        log.info("vpn: люди VPN: %d из %s, изменилось %d", len(rows), total if total is not None else "?", changed[0])
+        self.vpn_ready()
+        self.version += 1
+        return changed[0]
 
     def _people_step(self):
         from . import gptpeople

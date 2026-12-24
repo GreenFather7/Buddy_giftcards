@@ -196,7 +196,7 @@ class GroupsTest(Base):
         self.assertEqual(max(winback.TIER.values()), winback.TIER[vg.INVITE])
 
     def test_people_without_payments(self):
-        self.act(1, "app_question", 5), self.act(1, "ready", 5)                        # получил ключ
+        self.act(1, "app_question", 5), self.act(1, "ready", 5)                        # получил ключ; подключался ли — без списка не знаем
         self.act(2, "app_question", 2)                                                 # не ответил
         self.act(3, "app_question", 2), self.act(3, "app_no", 2, kind="tap")           # нет приложения
         self.act(4, "app_question", 5), self.act(4, "ready", 5), self.act(4, "paid", 5, channel="ledger", kind="receipt")
@@ -204,7 +204,7 @@ class GroupsTest(Base):
         self.act(6, "expired", 4)                                                      # бот показал: закончилась
         got = self.picked()
         self.assertEqual({u: (g, p.get("товар")) for u, (g, p) in got.items()},
-                         {1: (vg.TRIAL, None), 2: (vg.SETUP, "silent"), 3: (vg.SETUP, "noapp"), 6: (vg.BACK, "once")})
+                         {2: (vg.SETUP, "silent"), 3: (vg.SETUP, "noapp"), 6: (vg.BACK, "once")})
 
     def test_own_mail_of_the_bot_silences_letters_to_non_payers(self):
         self.act(2, "app_question", 2)
@@ -262,7 +262,7 @@ class TextsTest(Base):
             self.assertIsNone(campaign.check_variant(v["grp"], v["text"], v["button"]))
             head, body = v["text"].split("\n")
             self.assertEqual(head, "Привет, {имя}!")
-            for bad in ("—", "магазин", "блокиров", "Buddy", "пробный") + (() if v["grp"] == vg.INVITE else ("бесплатн",)):
+            for bad in ("—", "магазин", "блокиров", "Buddy", "пробный") + (() if v["grp"] in (vg.INVITE, vg.JOIN, vg.FREE) else ("бесплатн",)):
                 self.assertNotIn(bad, body.lower() if bad != "Buddy" else body)
             self.assertLessEqual(len(body), 170)
         self.assertEqual(len({v["text"] for v in rows}), len(rows))
@@ -270,10 +270,12 @@ class TextsTest(Base):
 
     def test_every_letter_has_its_own_emoji_and_preview_picture(self):
         icons = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "icons")
-        self.assertEqual(len({emoji for emoji, _ in vg.HEAD.values()}), len(vg.HEAD))
+        own = {key: icon for key, icon in vg.HEAD.items() if key not in vg.LIKE}
+        self.assertEqual(len({emoji for emoji, _ in own.values()}), len(own))
+        self.assertEqual({key: vg.HEAD[like] for key, like in vg.LIKE.items()}, {key: vg.HEAD[key] for key in vg.LIKE})
         letters = {product or grp for grp, product in [*((g["key"], vg.BASE_PRODUCT.get(g["key"])) for g in vg.GROUPS), *vg.PRODUCT_TEXTS]}
         self.assertEqual(letters, set(vg.HEAD))
-        for key in vg.HEAD:
+        for key in own:
             self.assertTrue(os.path.isfile(os.path.join(icons, "vpn-%s.webp" % key.replace("vpn_", ""))), key)
 
     def test_letters_speak_of_apps_and_not_of_sites(self):
@@ -291,14 +293,14 @@ class TextsTest(Base):
     def test_letter_has_own_icon_and_opens_renewal(self):
         icons = set()
         for (group, product), (text, label) in vg.base_texts().items():
-            blocks = campaign.rich_message(text.replace("{имя}", "Аня").replace("{раз}", "5 раз").replace("{дата}", "3 января"), group, label, product=product)["blocks"]
+            blocks = campaign.rich_message(text.replace("{имя}", "Аня").replace("{раз}", "5 раз").replace("{дата}", "в марте"), group, label, product=product)["blocks"]
             self.assertEqual(blocks[0]["text"][0]["type"], "custom_emoji")
             icons.add(blocks[0]["text"][0]["custom_emoji_id"])
             button = {k: v for k, v in blocks[-1]["buttons"][0].items() if k not in ("text", "style")}
-            own = {"noapp": {"callback_data": "app_no"}, "silent": {"url": "https://t.me/Buddy_vpnbot?start=buddy_return"}}
-            self.assertEqual(button, {"callback_data": "invite"} if group == vg.INVITE else
-                             own.get(product, {"url": "https://t.me/Buddy_vpnbot?start=renew"}))
-        self.assertEqual(len(icons), len(vg.base_texts()))
+            menu = {"url": "https://t.me/Buddy_vpnbot?start=buddy_return"}
+            own = {"noapp": {"callback_data": "app_no"}, "silent": menu, vg.JOIN: menu, vg.FREE: menu, vg.INVITE: {"callback_data": "invite"}}
+            self.assertEqual(button, own.get(product or group, {"url": "https://t.me/Buddy_vpnbot?start=renew"}), group)
+        self.assertEqual(len(icons), len(vg.base_texts()) - len(vg.LIKE))
 
 
 class UpgradeTest(unittest.TestCase):
@@ -387,7 +389,7 @@ class FlowTest(Base):
         quiet = lambda: {g["key"] for g in winback.report(self.db, NOW)["groups"] if g.get("own_mail")}   # noqa: E731
         self.assertEqual(quiet(), set())
         self.db.execute("INSERT INTO live_meta(key,value) VALUES('extra_vpn',?)", (json.dumps({"retention": {"mode": "live", "share": 20}}),))
-        self.assertEqual(quiet(), {vg.TRIAL, vg.SETUP})
+        self.assertEqual(quiet(), set(vg.UNPAID))
 
     def test_silent_bot_is_seen_by_the_journal(self):
         self.assertTrue(vw.bot_silent(self.db, NOW))                                    # журнала нет — не пишем
