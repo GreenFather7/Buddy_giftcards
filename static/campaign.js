@@ -155,7 +155,8 @@
   const FOR_VPN_BACK = { outage: 'не работала оплата', many: 'платили 2+ раза', once: 'платили один раз' };
   const FOR_VPN_SETUP = { silent: 'не ответили боту', noapp: 'нет приложения' };
   const FOR_VPN_SOON = { soon_many: 'платят 2-й раз и дольше', soon_once: 'первый срок', soon_holiday: 'срок выйдет в праздники' };
-  const FOR = Object.assign({}, FOR_VPN_BACK, FOR_VPN_SETUP, FOR_VPN_SOON, FOR_STARS, FOR_STEAM, { stars_regular: FOR_CART.stars_regular, premium: FOR_CART.premium,
+  const FOR_VPN_LOST = { lost_friend: 'половине: позвать друга', lost_price: 'половине: месяц за деньги' };
+  const FOR = Object.assign({}, FOR_VPN_BACK, FOR_VPN_SETUP, FOR_VPN_SOON, FOR_VPN_LOST, FOR_STARS, FOR_STEAM, { stars_regular: FOR_CART.stars_regular, premium: FOR_CART.premium,
     bear: FOR_CART.bear }, FOR_REF, FOR_FRIEND, FOR_GPT_LIMIT, FOR_GPT_QUIET, FOR_GPT_FIRST);
 
   function forOptions(groupKey) {
@@ -171,6 +172,7 @@
     if (groupKey === 'vpn_back') return FOR_VPN_BACK;
     if (groupKey === 'vpn_setup') return FOR_VPN_SETUP;
     if (groupKey === 'vpn_soon') return FOR_VPN_SOON;
+    if (groupKey === 'vpn_lost') return FOR_VPN_LOST;
     return null;
   }
 

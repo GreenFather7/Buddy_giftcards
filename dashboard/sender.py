@@ -143,8 +143,8 @@ def message(variant, params, uid=None):
     share = None
     if uid and variant["grp"] in reffriend.GROUPS:
         share = reffriend.share_url(uid, variant["grp"], params.get("брал"))
-    elif uid and variant["grp"] == vpngroups.INVITE:
-        share = vpngroups.share_url(uid)
+    elif uid and vpngroups.shares(variant["grp"], variant.get("product")):
+        share = vpngroups.share_url(uid, variant.get("product"))
     return {"rich_message": campaign.rich_message(text, variant["grp"], variant["button"], params.get("месяцев"),
                                                   variant.get("product"), params.get("подарок"), params.get("карта"), share)}
 
@@ -236,7 +236,7 @@ class Sender:
         mine = [g for g in campaign.ARMS if campaign.bot_of(g) == bot]
         # Лимиты дня — отдельно покупателям (лимит вкладки), новичкам и большим группам VPN (winback.stream_limits); держатся, даже если
         # рассылку включили после выбора или лимит снизили.
-        rows, capped = [], False
+        rows, capped, limits = [], False, stream_limits(cap, vpnwinback.saved_limits(self.db, day))
         big = tuple(vpngroups.QUOTA)
         special = campaign.FIRST_GROUPS + (campaign.CART, premiumgift.GROUP) + campaign.REF_GROUPS + big
         for groups, limit in (([g for g in mine if g not in special], cap),
@@ -244,7 +244,7 @@ class Sender:
                               ([g for g in mine if g == campaign.CART], CART_CAP),
                               ([g for g in mine if g == premiumgift.GROUP], premiumgift.CAP),
                               ([g for g in mine if g in campaign.REF_GROUPS], REF_CAP + friendtest.CAP),
-                              *(([g], stream_limits(cap)[g]) for g in mine if g in big)):
+                              *(([g], limits[g]) for g in mine if g in big)):
             left = limit - self._sent_today(day, groups) if groups else 0
             if groups and left <= 0:
                 capped = True

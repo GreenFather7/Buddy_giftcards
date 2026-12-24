@@ -15,8 +15,9 @@
   vpn_free — пришёл давно, а бесплатные дни так и не взял: один раз;
   vpn_past — подключался в пробный период, не купил, прошло PAST_FROM–PAST_MAX дней: один раз;
   vpn_invite — платит и пользуется: «позовите друга, 3 дня бесплатно обоим». Самое последнее по старшинству (winback._candidates).
-Взял пробный, ни разу не подключился, и пробный кончился (таких больше всего) — не пишем: предложить нечего, второй пробный
-бот не даёт. Большие группы идут частями (vpngroups.QUOTA).
+  vpn_lost — взял пробный, ни разу не подключился, и пробный кончился (таких больше всего): один раз. Половине —
+              «позовите друга, 3 дня обоим» (дни за друга бот даёт и после конца пробного), половине — месяц за деньги.
+Большие группы идут частями, и части растут, пока бота редко блокируют (vpngroups.QUOTA и GROW).
 Общие правила — как у остальных ботов (winback.pick): одному человеку одно сообщение в неделю на все боты, купил где
 угодно за 3 дня — не пишем, заблокировал VPN-бот — VPN-бот ему больше не пишет, админам ботов не пишем.
 У VPN-бота есть своя система возврата для тех, кто не платил; пока она «в тени» и никому не пишет. Включат — наши
@@ -46,6 +47,7 @@ TRIAL_DAYS = 3
 JOIN_LEFT = 1             # письмо придёт в его час этого же дня: до конца пробного должно остаться время подключиться
 PAST_FROM, PAST_MAX = 45, 330   # раньше — рядом с письмом vpn_trial; позже «в марте» читалось бы как этот март
 OLD_EVERY = 90
+LIMITS_META = "vpn_limits"
 JOINED_AFTER = 2          # подключился ли после письма — смотрим через столько дней
 FRIEND_DAYS = 14          # с чем сравнивать письма про друга: столько дней до них
 INVITE_EVERY = 60         # звать друга — не чаще; сам открыл приглашение за это время — тоже не зовём
@@ -82,10 +84,11 @@ CREATE INDEX IF NOT EXISTS vpn_pays_user ON vpn_pays(user_id, ts);
 
 # Письмо уже неправда: пока человек ждал своего часа, он сделал то, о чём оно просит (вернул подписку, взял бесплатные
 # дни, подключился), или список обновился. Проверка перед самой отправкой — и так же для контроля (sender). Параметр — сейчас.
-_NO_TERM = ",".join("'%s'" % g for g in (vg.BACK, vg.OLD, vg.TRIAL, vg.PAST, vg.FREE, vg.JOIN, vg.SETUP))
+_NO_TERM = ",".join("'%s'" % g for g in (vg.BACK, vg.OLD, vg.TRIAL, vg.PAST, vg.FREE, vg.JOIN, vg.SETUP, vg.LOST))
 CHANGED_SQL = ("EXISTS(SELECT 1 FROM vpn_people g WHERE g.user_id=winback.user_id AND (winback.reason IN (" + _NO_TERM
                + ") AND g.paid_until>? OR winback.reason IN ('" + vg.FREE + "','" + vg.SETUP + "') AND g.trial_end IS NOT NULL "
-               "OR winback.reason='" + vg.JOIN + "' AND g.online IS NOT NULL))")
+               "OR winback.reason IN ('" + vg.JOIN + "','" + vg.LOST + "') AND g.online IS NOT NULL "
+               "OR winback.reason='" + vg.LOST + "' AND g.trial_end>winback.at))")      # получил новые дни: друг уже пришёл
 
 
 def _dt(ts):
@@ -323,7 +326,11 @@ def _free(acts, t, arm, who=None):
 def _tried(key, t, arm, who):
     """Взял пробный и не платил: группа по тому, подключался ли он к VPN и сколько прошло."""
     since = key or who.trial_end - timedelta(days=TRIAL_DAYS)
-    if who.online is None:                                  # пробный прошёл впустую — предложить пока нечего
+    if who.online is None and who.trial_end <= t:           # пробный прошёл впустую; кому какое письмо — в picks
+        label, after = arm(vg.LOST)
+        age = _days(t, who.trial_end)
+        return (vg.LOST, datetime.min, label, {}, age - after < FRESH_DAYS) if age >= after else None
+    if who.online is None:
         label, after = arm(vg.JOIN)
         if _days(t, since) < after or _days(who.trial_end, t) < JOIN_LEFT:
             return None
@@ -380,6 +387,10 @@ def picks(con, t, past, blocked, arm_weights=None, last_any=None):
         if not found or any(r == found[0] and at > found[1] for r, at in mine):
             continue
         group, _, label, params, fresh = found
+        if group == vg.LOST:                              # пополам и навсегда: сравниваем два предложения
+            params = {"товар": "lost_friend" if campaign.unit(uid, "vpn_lost") < 0.5 else "lost_price"}
+        if group == vg.LOST and uid in tested:
+            continue
         if group == vg.INVITE and (uid in tested or any(r in campaign.REF_GROUPS and _days(t, at) < INVITE_EVERY
                                                         for r, at in mine)):      # про друга уже просили, пусть и другой бот
             continue
@@ -432,6 +443,38 @@ def hours(con, uids):
     return out
 
 
+def big_limits(con, day):
+    """Сколько писем в день большим группам (vg.QUOTA, vg.GROW): по тому, сколько писем группы дошло до сегодня и сколько
+    человек после письма заблокировали бота (список людей)."""
+    out = dict(vg.QUOTA)
+    try:
+        rows = con.execute(
+            "SELECT w.reason, COUNT(*), SUM(COALESCE(g.blocked>w.sent, 0)) FROM winback w LEFT JOIN vpn_people g ON "
+            "g.user_id=w.user_id WHERE w.day<? AND w.ok=1 AND w.reason IN (%s) GROUP BY 1" % ",".join("?" * len(out)),
+            (day, *out)).fetchall()
+    except sqlite3.OperationalError:              # списка людей ещё нет
+        return out
+    for group, came, blocked in rows:
+        if blocked <= came * vg.BLOCKED_OK:
+            out[group] = max([out[group]] + [limit for enough, limit in vg.GROW if came >= enough])
+    return out
+
+
+def save_limits(db, day, limits):
+    db.execute("INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+               (LIMITS_META, json.dumps({"day": day, "limits": limits})))
+
+
+def saved_limits(con, day):
+    """Лимиты, посчитанные утром при выборе (отправка идёт по ним весь день); нет на сегодня — первая часть."""
+    row = con.execute("SELECT value FROM meta WHERE key=?", (LIMITS_META,)).fetchone()
+    try:
+        saved = json.loads(row[0]) if row else {}
+    except ValueError:
+        return {}
+    return saved.get("limits") or {} if saved.get("day") == day else {}
+
+
 def joined(con, now, days=30):
     """Письма тем, кто не подключился: подключились ли после них — против тех, кому не писали. {группа: {send, joined,
     control, control_joined}} — выбранные от JOINED_AFTER до days дней назад; письма, что не дошли, тоже в счёте."""
@@ -440,9 +483,9 @@ def joined(con, now, days=30):
     try:
         rows = con.execute(
             "SELECT w.reason, w.control, COUNT(*), SUM(COALESCE(g.online>w.at, 0)) FROM winback w LEFT JOIN vpn_people g "
-            "ON g.user_id=w.user_id WHERE w.reason IN (?,?) AND w.at>=? AND w.at<? AND COALESCE(w.skipped,0)=0 "
+            "ON g.user_id=w.user_id WHERE w.reason IN (?,?,?) AND w.at>=? AND w.at<? AND COALESCE(w.skipped,0)=0 "
             "AND (w.control=1 OR w.sent IS NOT NULL) GROUP BY 1, 2",
-            (vg.JOIN, vg.FREE, (t - timedelta(days=days)).strftime(FMT), (t - timedelta(days=JOINED_AFTER)).strftime(FMT))).fetchall()
+            (vg.JOIN, vg.FREE, vg.LOST, (t - timedelta(days=days)).strftime(FMT), (t - timedelta(days=JOINED_AFTER)).strftime(FMT))).fetchall()
     except sqlite3.OperationalError:              # списка людей ещё нет
         return out
     for group, control, n, k in rows:

@@ -262,7 +262,7 @@ class TextsTest(Base):
             self.assertIsNone(campaign.check_variant(v["grp"], v["text"], v["button"]))
             head, body = v["text"].split("\n")
             self.assertEqual(head, "Привет, {имя}!")
-            for bad in ("—", "магазин", "блокиров", "Buddy", "пробный") + (() if v["grp"] in (vg.INVITE, vg.JOIN, vg.FREE) else ("бесплатн",)):
+            for bad in ("—", "магазин", "блокиров", "Buddy", "пробный") + (() if v["grp"] in (vg.INVITE, vg.JOIN, vg.FREE, vg.LOST) else ("бесплатн",)):
                 self.assertNotIn(bad, body.lower() if bad != "Buddy" else body)
             self.assertLessEqual(len(body), 170)
         self.assertEqual(len({v["text"] for v in rows}), len(rows))
@@ -298,7 +298,8 @@ class TextsTest(Base):
             icons.add(blocks[0]["text"][0]["custom_emoji_id"])
             button = {k: v for k, v in blocks[-1]["buttons"][0].items() if k not in ("text", "style")}
             menu = {"url": "https://t.me/Buddy_vpnbot?start=buddy_return"}
-            own = {"noapp": {"callback_data": "app_no"}, "silent": menu, vg.JOIN: menu, vg.FREE: menu, vg.INVITE: {"callback_data": "invite"}}
+            own = {"noapp": {"callback_data": "app_no"}, "silent": menu, vg.JOIN: menu, vg.FREE: menu, vg.INVITE: {"callback_data": "invite"},
+                   "lost_friend": {"callback_data": "invite"}}
             self.assertEqual(button, own.get(product or group, {"url": "https://t.me/Buddy_vpnbot?start=renew"}), group)
         self.assertEqual(len(icons), len(vg.base_texts()) - len(vg.LIKE))
 

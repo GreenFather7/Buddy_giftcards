@@ -125,13 +125,13 @@
   }
 
   // Письма по списку всех людей VPN берут рисунки других писем (vpngroups.LIKE).
-  const VPN_LIKE = { join: 'cart', free: 'invite', past: 'trial', old: 'many' };
+  const VPN_LIKE = { join: 'cart', free: 'invite', past: 'trial', old: 'many', lost_friend: 'invite', lost_price: 'noapp' };
 
   /** «Посоветуйте другу» и письма VPN-бота: в Telegram перед заголовком анимированный значок (reffriend.ICONS,
    *  vpngroups.HEAD), здесь — он же картинкой. */
   function pictureIcon(grp, product) {
     const name = isFriend(grp) ? 'friend-' + (['inviter', 'came', 'fresh'].includes(product) ? product : 'regular')
-      : grp.startsWith('vpn_') ? 'vpn-' + (product || VPN_LIKE[grp.slice(4)] || grp.slice(4)) : '';      // vpngroups.HEAD
+      : grp.startsWith('vpn_') ? 'vpn-' + (VPN_LIKE[product] || product || VPN_LIKE[grp.slice(4)] || grp.slice(4)) : '';      // vpngroups.HEAD
     if (!name) return null;
     const img = el('img', 'wb-head-emoji');
     img.src = 'icons/' + name + '.webp';
@@ -183,7 +183,7 @@
       bubble.append(sub);
     }
     const btn = el('span', 'wb-msg-btn', group.button);
-    btn.title = isFriend(grp) || grp === 'vpn_invite' ? 'Кнопка открывает выбор друга: сообщение со ссылкой уже готово'
+    btn.title = isFriend(grp) || grp === 'vpn_invite' || group.product === 'lost_friend' ? 'Кнопка открывает выбор друга: сообщение со ссылкой уже готово'
       : grp.startsWith('gpt_') ? 'Кнопка открывает GPT-бота (он получит /start и покажет своё меню)'
       : grp.startsWith('vpn_') ? 'Кнопка открывает VPN-бота: ' + (group.product === 'noapp' ? 'как установить приложение'
         : /^vpn_(setup|join|free)$/.test(grp) ? 'он покажет, как подключиться' : 'выбор срока и оплату')

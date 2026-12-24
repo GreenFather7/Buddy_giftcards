@@ -115,15 +115,32 @@ class FreeTest(Base):
         self.person(2, registered=1, trial_end=-2, online=0.5)                          # подключался
         self.person(3, registered=2.5, trial_end=-0.5)                                  # осталось меньше суток
         self.person(4, registered=0.05, trial_end=-2.95)                                # час назад — может, сам подключится
-        self.person(5, registered=8, trial_end=5)                                       # пробный прошёл впустую
+        self.person(5, registered=8, trial_end=5)                                       # пробный прошёл впустую, но недавно
         self.assertEqual(self.groups(), {1: vg.JOIN})
+
+    def test_days_burned_without_connecting(self):
+        for uid in range(1, 41):
+            self.person(uid, registered=60, trial_end=57)
+        self.person(50, registered=60, trial_end=57, online=58)                         # пользовался
+        self.person(51, registered=60, trial_end=57, payments=1, paid_until=50)         # платил
+        self.person(52, registered=60, trial_end=-1)                                    # друг пришёл, дни снова идут
+        got = self.picked()
+        self.assertEqual({got[u][0] for u in range(1, 41)}, {vg.LOST})
+        halves = {u: got[u][1]["товар"] for u in range(1, 41)}
+        self.assertEqual(set(halves.values()), {"lost_friend", "lost_price"})
+        self.assertEqual(halves, {u: v[1]["товар"] for u, v in self.picked().items() if u <= 40})   # половина у человека одна
+        self.assertEqual((got[50][0], got[51][0], got[52][0]), (vg.PAST, vg.BACK, vg.JOIN))
+        url = sender.message({"grp": vg.LOST, "product": "lost_friend", "text": "Привет, {имя}!\nТекст", "button": "Позвать друга"},
+                             {"имя": "Аня"}, 7)["rich_message"]["blocks"][-1]["buttons"][0]["url"]
+        self.assertIn("ref_7", url)
+        self.assertNotIn("%D0%AF%20%D0%BF%D0%BE%D0%BB%D1%8C%D0%B7%D1%83%D1%8E%D1%81%D1%8C", url)   # «Я пользуюсь» — неправда
 
     def test_tried_and_did_not_buy_by_time(self):
         arms = {vg.TRIAL: {"4": 1.0}}
         for uid, ended, online in ((1, 0.5, 2), (2, 1.5, 2), (3, 25, 27), (4, 60, 61), (5, 60, None), (6, 400, 401)):
             self.person(uid, registered=ended + 3, trial_end=ended, online=online)
         got = self.picked(arm_weights=arms)
-        self.assertEqual({u: g for u, (g, _) in got.items()}, {2: vg.TRIAL, 4: vg.PAST})
+        self.assertEqual({u: g for u, (g, _) in got.items()}, {2: vg.TRIAL, 4: vg.PAST, 5: vg.LOST})
         month = (T - timedelta(days=61)).month
         self.assertEqual(got[4][1], {"дата": "в " + vw.MONTHS_IN[month - 1]})
 
@@ -177,22 +194,39 @@ class FlowTest(Base):
         winback.assign(self.db, NOW, bots=("vpn",))
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM winback WHERE control=0 AND reason=?", (vg.FREE,)).fetchone()[0], 40)
 
+    def test_big_group_grows_while_few_block_the_bot(self):
+        def sent(n, blocked, day):
+            self.db.execute("DELETE FROM winback"), self.db.execute("DELETE FROM vpn_people")
+            self.db.executemany("INSERT INTO winback(day,user_id,reason,control,at,sent,ok) VALUES(?,?,?,0,?,?,1)",
+                                [(ago(day)[:10], u, vg.PAST, ago(day), ago(day)) for u in range(1, n + 1)])
+            vp.save(self.db, [(u, ago(90), None, None, ago(day - 0.5) if u <= blocked else None, ago(87), None, 0) for u in range(1, n + 1)], NOW)
+            return vw.big_limits(self.db, NOW[:10])[vg.PAST]
+        self.assertEqual([sent(60, 0, 1), sent(200, 5, 1), sent(200, 20, 1), sent(600, 20, 1), sent(200, 0, 0)],
+                         [250, 1000, 250, 3000, 250])                                   # сегодняшние письма ещё не показатель
+        self.assertEqual(vw.saved_limits(self.db, NOW[:10]), {})
+        vw.save_limits(self.db, NOW[:10], {vg.PAST: 1000})
+        saved = vw.saved_limits(self.db, NOW[:10])
+        self.assertEqual((saved, vw.saved_limits(self.db, "2030-01-01")), ({vg.PAST: 1000}, {}))
+        self.assertEqual(winback.stream_limits(winback.DEFAULT_CAP, saved)[vg.PAST], 1000)   # общий лимит 800 ей не мешает
+        self.assertEqual(winback.stream_limits(100, saved)[vg.PAST], 100)               # а если его снизили — действует
+
     def test_letter_that_is_no_longer_true_is_not_sent(self):
-        self.on(vg.FREE, vg.JOIN, vg.BACK)
-        for uid in range(1, 91):
+        self.on(vg.FREE, vg.JOIN, vg.BACK, vg.LOST)
+        for uid in range(1, 121):
             self.people = dict(getattr(self, "people", {}))
             kind = (uid - 1) // 30
             self.people[uid] = ((uid, ago(200), None, None, None, None, None, 0), (uid, ago(1), None, None, None, ago(-2), None, 0),
-                                (uid, ago(200), None, ago(30), None, None, ago(20), 1))[kind]
+                                (uid, ago(200), None, ago(30), None, None, ago(20), 1), (uid, ago(60), None, None, None, ago(57), None, 0))[kind]
         vp.save(self.db, list(self.people.values()), NOW)
         winback.assign(self.db, NOW, bots=("vpn",))
         self.db.execute("UPDATE winback SET hour='17'")
         rows = self.db.execute("SELECT user_id, reason, control FROM winback").fetchall()
-        self.assertEqual({r for _, r, _ in rows}, {vg.FREE, vg.JOIN, vg.BACK})
+        self.assertEqual({r for _, r, _ in rows}, {vg.FREE, vg.JOIN, vg.BACK, vg.LOST})
         pick = lambda group, control: next(u for u, r, c in rows if r == group and c == control)   # noqa: E731
-        gone = {pick(g, c): g for g in (vg.FREE, vg.JOIN, vg.BACK) for c in (0, 1)}
+        gone = {pick(g, c): g for g in (vg.FREE, vg.JOIN, vg.BACK, vg.LOST) for c in (0, 1)}
         after = {vg.FREE: lambda p: p[:5] + (ago(-3),) + p[6:], vg.JOIN: lambda p: p[:3] + (ago(0),) + p[4:],
-                 vg.BACK: lambda p: p[:6] + (ago(-30),) + p[7:]}                        # взял дни, подключился, вернул подписку
+                 vg.BACK: lambda p: p[:6] + (ago(-30),) + p[7:],                       # взял дни, подключился, вернул подписку,
+                 vg.LOST: lambda p: p[:5] + (ago(-3),) + p[6:]}                         # друг уже пришёл — дни снова идут
         vp.save(self.db, [after[g](self.people[u]) for u, g in gone.items()], NOW)
         self.act(999, "ready", -1 / 1440), self.db.commit()
         bot, now = FakeBot("Олег"), "2026-12-23 17:45:00"

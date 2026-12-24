@@ -647,10 +647,12 @@ def queue_key(item, day):
     return TIER[reason], KEYS.index(reason), first, campaign.unit(uid, "order:" + day)
 
 
-def stream_limits(cap):
+def stream_limits(cap, big=None):
     """Сколько писем в день каждому потоку одного бота: новичкам, рефералке и большим группам VPN — свои лимиты, они не
-    стоят в очереди за покупателями; остальным вместе — cap."""
-    return dict({"first": NEWBIE_CAP, "ref": REF_CAP}, **{g: min(cap, n) for g, n in vpngroups.QUOTA.items()})
+    стоят в очереди за покупателями; остальным вместе — cap. big — лимиты больших групп на сегодня (растут, см.
+    vpnwinback.big_limits); владелец снизил общий лимит — и им не больше него."""
+    top = cap if cap < DEFAULT_CAP else float("inf")
+    return dict({"first": NEWBIE_CAP, "ref": REF_CAP}, **{g: min(top, n) for g, n in {**vpngroups.QUOTA, **(big or {})}.items()})
 
 
 def _stream(reason):
@@ -659,13 +661,13 @@ def _stream(reason):
     return "first" if reason in campaign.FIRST_GROUPS else "ref" if reason in campaign.REF_GROUPS else ""
 
 
-def _trim(picks):
+def _trim(picks, limits):
     """Больших групп VPN — вдвое больше дневной части (запас на контроль), а не всех подходящих: дальше каждому
     считается его час и текст."""
     seen, out = defaultdict(int), []
     for item in picks:
         seen[item[1]] += 1
-        if seen[item[1]] <= 2 * vpngroups.QUOTA.get(item[1], len(picks)):
+        if item[1] not in vpngroups.QUOTA or seen[item[1]] <= 2 * limits[item[1]]:
             out.append(item)
     return out
 
@@ -695,15 +697,17 @@ def assign(db, now, bots=None):
             return False
         return not on or campaign.variant_for(uid, day, reason, params, active, learned["variants"]) is not None
     picks = pick(db, now, learned["arms"], on, usable)
+    big = vpnwinback.big_limits(db, day)
+    limits = stream_limits(cap, big)
     if on:
         picks.sort(key=lambda p: queue_key(p, day))
-        picks = _trim(picks)
+        picks = _trim(picks, limits)
     uids = [p[0] for p in picks]
     hours, seen = usual_hours(db, uids), seen_variants(db, uids)
     hours.update(start_hours(db, picks))
     for bot, source in PROJECTS.items():
         hours.update(source.hours(db, [p[0] for p in picks if campaign.bot_of(p[1]) == bot]))
-    rows, treated, limits = [], defaultdict(int), stream_limits(cap)
+    rows, treated = [], defaultdict(int)
     for uid, reason, qty, arm, params, fresh in picks:
         bot = campaign.bot_of(reason)
         control = int(arm not in friendtest.ARMS and in_control(day, uid))   # у проверки «когда просить» контроль свой
@@ -723,6 +727,7 @@ def assign(db, now, bots=None):
                      json.dumps(params, ensure_ascii=False) if params else None, int(bool(fresh)), str(hour), hour_arm))
     db.executemany("INSERT OR IGNORE INTO winback(day,user_id,reason,control,at,qty,arm,variant,params,fresh,hour,hour_arm) "
                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    vpnwinback.save_limits(db, day, big)
     db.execute("INSERT INTO meta(key,value) VALUES('winback_day',?) "
                "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (day,))
     db.commit()
