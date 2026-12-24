@@ -30,10 +30,13 @@
   }
 
   /** Текст сообщения → куски: обычный текст и то, что бот подставит каждому своё ({звёзды}, {дата}). */
-  function parts(text) {
+  const SLOTS_OF = { vpn_past: { 'дата': 'в каком месяце' } };   // у этой группы {дата} — когда человек пользовался VPN
+
+  function parts(text, grp) {
+    const own = SLOTS_OF[grp] || {};
     return String(text).split(/(\{[^}]+\})/).filter(Boolean).map((piece) => {
       const slot = /^\{([^}]+)\}$/.exec(piece);
-      return slot ? { slot: slot[1], label: SLOTS[slot[1]] || slot[1] } : { text: piece };
+      return slot ? { slot: slot[1], label: own[slot[1]] || SLOTS[slot[1]] || slot[1] } : { text: piece };
     });
   }
 
@@ -140,12 +143,12 @@
   }
 
   /** Одна строка сообщения: **так** — жирным, подстановки — плашками ({имя} — имя из профиля). */
-  function line(source, cls) {
+  function line(source, cls, grp) {
     const text = el('p', cls);
     for (const seg of source.split(/(\*\*.+?\*\*)/).filter(Boolean)) {
       const bold = /^\*\*.+\*\*$/.test(seg);
       const host = bold ? el('b') : text;
-      for (const piece of parts(bold ? seg.slice(2, -2) : seg)) {
+      for (const piece of parts(bold ? seg.slice(2, -2) : seg, grp)) {
         if (piece.text) { host.append(piece.text); continue; }
         const slot = el('span', 'wb-slot', piece.label);
         slot.title = 'Бот подставит каждому своё';
@@ -171,7 +174,7 @@
       }
       lines[0] = head + ' ' + lines[0];
     }
-    lines.forEach((source, i) => bubble.append(line(source, i === 0 && lines.length > 1 ? 'wb-msg-head' : 'wb-msg-text')));
+    lines.forEach((source, i) => bubble.append(line(source, i === 0 && lines.length > 1 ? 'wb-msg-head' : 'wb-msg-text', grp)));
     const logo = pictureIcon(grp, group.product) || serviceLogo(grp, group.product);
     if (logo && bubble.firstChild) bubble.firstChild.prepend(logo);
     if (grp === 'cart' && group.product === 'stars_regular') {   // сначала — подписка на канал скидки

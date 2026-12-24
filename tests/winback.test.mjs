@@ -17,6 +17,7 @@ function load() {
 }
 
 test('текст: подстановки бота отделены от обычного текста', () => {
+  assert.equal(load().parts('Пробовали {дата}', 'vpn_past')[1].label, 'в каком месяце');
   const parts = load().parts('Повторить — {звёзды} ⭐ до {дата}.');
   assert.deepEqual(JSON.parse(JSON.stringify(parts)), [
     { text: 'Повторить — ' }, { slot: 'звёзды', label: 'сколько брал' }, { text: ' ⭐ до ' },
