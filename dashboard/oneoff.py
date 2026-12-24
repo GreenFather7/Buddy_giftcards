@@ -39,7 +39,7 @@ USER_MAX = 10 ** 12                      # длиннее — не люди из
 
 RATE = 14                                # писем в секунду
 BATCH = 20
-FLIGHTS = 4                              # пачек в пути: письмо с роликом Telegram принимает до 2 с, ждать каждую — вдвое медленнее
+FLIGHTS = 6                              # пачек в пути: письмо с роликом Telegram принимает до 2 с, ждать каждую — вдвое медленнее
 IDLE = 15
 RETRY_DOWN = 60                          # Telegram недоступен — пауза в минуту
 CHUNK = 20000                            # записей очереди за раз: долго базу не держим
@@ -112,7 +112,7 @@ def _eligible():
 
 class Oneoff:
     def __init__(self, db_path, client, now, flights=FLIGHTS):
-        """client — sender.BotClient бота звёзд; now — часы бота (store.now); flights — сколько пачек сразу в пути."""
+        """client — клиент бота звёзд (keepclient.KeepClient); now — часы бота (store.now); flights — сколько пачек сразу в пути."""
         self.db = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA temp_store=MEMORY")
@@ -272,13 +272,16 @@ class Oneoff:
 
     def _settle(self, rows, answers):
         """Ответы Telegram на одну пачку — на диск; отказ всей пачке — пауза."""
-        back, odd, lost, trouble = [], [], [], None
+        back, odd, lost, offline, trouble = [], [], [], [], None
         for (uid, wave, _), exc in zip(rows, answers):
             if exc is None:
                 self._mark(uid, wave, 1, None)
             elif sender.blocked(exc):
                 self._mark(uid, wave, 0, sender.blocked(exc))
-            elif exc.code in (0, 401, 429):          # письмо точно не принято — человек вернётся в очередь
+            elif exc.code == 0:                      # соединение не открылось: письмо не ушло, человек — снова в очередь
+                back.append((uid, wave))
+                offline.append(exc)
+            elif exc.code in (401, 429):             # письмо точно не принято — человек вернётся в очередь
                 back.append((uid, wave))
                 trouble = exc if trouble is None or exc.code == 401 else trouble
             elif exc.code == 400:
@@ -292,6 +295,8 @@ class Oneoff:
         else:
             for uid, wave, exc in odd:
                 self._mark(uid, wave, 0, exc.text)
+        if len(offline) * 2 > len(rows):             # связи нет почти ни у кого; одиночный сбой никого не держит
+            trouble = trouble or offline[0]
         if len(lost) * 2 > len(rows) and len(lost) > 1:   # Telegram лежит — ждём, а не жжём очередь
             trouble = trouble or lost[0]
         self.db.executemany("UPDATE oneoff SET sent=NULL WHERE user_id=?", [(uid,) for uid, _ in back])

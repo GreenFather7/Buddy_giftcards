@@ -230,6 +230,15 @@ class Refusals(Base):
         self.assertNotIn(1, bot.ids())
         self.assertEqual(self.row(1), (1, None))
 
+    def test_one_lost_connection_does_not_hold_the_others(self):
+        bot, letter = self.started({2: ERR(0, "нет связи с Telegram")})
+        self.assertTrue(letter.tick())
+        self.assertEqual((letter.status["state"], self.row(2), bot.ids()), ("sending", (0, None), [1, 3]))
+        self.assertLess(letter.paused_until, time.time())
+        bot.fail.clear()
+        self.run_all(letter)
+        self.assertEqual(bot.ids(), [1, 2, 3])
+
     def test_telegram_down_pauses_instead_of_burning_the_queue(self):
         down = ERR(502, "Bad Gateway")
         bot, letter = self.started({uid: down for uid in (1, 2, 3)})

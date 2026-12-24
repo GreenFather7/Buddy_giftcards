@@ -10,6 +10,7 @@ from .client import ApiClient
 from .config import Config
 from .events import Events
 from .green import GreenClient
+from .keepclient import KeepClient
 from .live import Live, LiveClient
 from .oneoff import Oneoff
 from .paybot import PayBot, PayClient
@@ -66,7 +67,7 @@ def main():
     clients = {bot: BotClient(token) for bot, token in config.bot_tokens.items() if token}
     syncer.sender = Sender(config.db_path, clients, store.now) if clients else None
     # Разовое письмо всем от бота звёзд: уходит только после «Одобрить» во вкладке «Возвраты»
-    syncer.oneoff = Oneoff(config.db_path, clients["stars"], store.now) if "stars" in clients else None
+    syncer.oneoff = Oneoff(config.db_path, KeepClient(config.bot_tokens["stars"]), store.now) if "stars" in clients else None
     syncer.wallet = open_wallet(config.usdt_wallets)
     server = serve(config, store, syncer)
     syncer.start()
