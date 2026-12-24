@@ -395,9 +395,9 @@ def make_handler(config, store, syncer):
             if path == "/api/user":
                 out = queries.user(con, q["id"])
                 if isinstance(out, dict) and str(q["id"]).isdigit():
-                    out = dict(out, winback=winback.person_messages(con, q["id"]))   # что ему писали и что купил после
+                    out = dict(out, winback=winback.person_messages(con, q["id"], now))   # что ему писали и что купил после
                     try:                                             # что делал в ботах: разделы, экраны оплаты
-                        out = dict(out, activity=events.person(con, q["id"]))
+                        out = dict(out, activity=events.person(con, q["id"], now))
                     except sqlite3.OperationalError:                 # журнала ещё нет (первый запуск)
                         pass
                 who = people.who(q["id"]) if people else None

@@ -1230,13 +1230,15 @@
       })));
   }
 
-  /** Сообщения рассылки человеку: какая группа, когда, и купил ли за неделю после (и на сколько). */
+  /** Сообщения рассылки человеку: какая группа, когда, и купил ли за неделю после (и на сколько).
+   *  У писем GPT и VPN (m.project) речь только об оплатах самого проекта. */
   function personMessages(list) {
     const ul = h('ul', { class: 'person-wb' });
     for (const m of list) {
       const result = !m.delivered ? 'не дошло — бот заблокирован'
-        : m.bought ? 'купил после: ' + int(m.bought) + ' ' + plural(m.bought, 'оплата', 'оплаты', 'оплат') + ' на ' + rub(m.rub)
-          : 'за неделю после не купил';
+        : m.bought ? (m.project ? 'оплатил ' + m.project : 'купил') + ' после: ' + int(m.bought) + ' '
+          + plural(m.bought, 'оплата', 'оплаты', 'оплат') + ' на ' + rub(m.rub)
+          : (m.over ? 'за неделю после ' : 'пока ') + (m.project ? m.project + ' не оплатил' : 'не купил');
       ul.append(h('li', { class: m.bought ? 'won' : null }, h('span', { class: 'person-wb-what', text: m.title + ' · ' + whenText(m.sent) }),
         h('span', { class: 'person-wb-result', text: result })));
     }

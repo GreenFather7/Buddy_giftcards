@@ -611,10 +611,13 @@ class ReturnsTest(Base):
     def test_person_card_lists_messages_and_what_was_bought_after(self):
         self.picked(1, ago(10), variant=1, bought=True)
         self.picked(1, ago(30), variant=1, reason="second")
-        got = winback.person_messages(self.db, "1")
+        self.db.execute("DELETE FROM winback WHERE user_id=2")
+        self.picked(2, ago(1), variant=1)
+        got = winback.person_messages(self.db, "1", NOW)
         self.assertEqual([(m["title"], m["bought"], m["delivered"]) for m in got],
                          [("Пора пополнить", 1, True), ("Вторая покупка", 0, True)])
-        self.assertEqual(got[0]["rub"], 175)
+        self.assertEqual((got[0]["rub"], got[0]["project"], got[0]["over"]), (175, None, True))
+        self.assertFalse(winback.person_messages(self.db, "2", NOW)[0]["over"])     # неделя ещё идёт — итога нет
 
     def test_overall_level_and_people_returned_over_control(self):
         self.assertIsNone(campaign.overall(self.db, NOW)["level"])

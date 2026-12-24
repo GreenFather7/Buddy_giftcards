@@ -339,7 +339,16 @@ def payments(con, user_id, names, limit=20):
     return out
 
 
-def person(con, user_id, limit=40):
+# Чем закончился экран оплаты. Бот звёзд отмечал это сам через 15 минут, но с 18.12.2026 12:29 не отмечает. Тогда смотрим
+# на заказ: счёт бот создаёт вместе с экраном, не дальше 10 секунд. Сверка с отметками бота: из 8 655 «не оплатил»
+# разошлись 7. Нет такого счёта и 15 минут прошло — не оплатил (бот в эти 15 минут засчитывал и соседний экран).
+SCREEN_PAID_SQL = (
+    "COALESCE(p.paid, CASE WHEN EXISTS(SELECT 1 FROM orders o WHERE o.user_id=p.user_id AND o.bot='stars' AND o.state IN (1,2) "
+    "AND o.product=p.product AND o.ts BETWEEN datetime(p.ts,'-10 seconds') AND datetime(p.ts,'+10 seconds')) THEN 1 "
+    "WHEN p.ts<datetime(?,'-15 minutes') THEN 0 END)")
+
+
+def person(con, user_id, now, limit=40):
     """Последние действия человека во всех ботах (сначала новые) — вместе с нашими рассылками ему (ours) и его
     оплатами (paid) — и его экраны оплаты в боте звёзд."""
     from . import campaign, winback   # здесь, а не наверху: winback сам не зависит от журнала действий
@@ -360,8 +369,8 @@ def person(con, user_id, limit=40):
     acts = sorted(acts, key=lambda a: a["ts"] or "", reverse=True)[:limit]
     screens = [{"ts": ts, "what": _screen_text(product, stars, months), "price": price_kind,
                 "paid": paid} for ts, product, stars, months, price_kind, paid in con.execute(
-                    "SELECT ts, product, stars, months, price_kind, paid FROM pay_screens WHERE user_id=? "
-                    "ORDER BY ts DESC LIMIT 20", (int(user_id),))]
+                    "SELECT p.ts, p.product, p.stars, p.months, p.price_kind, " + SCREEN_PAID_SQL + " FROM pay_screens p "
+                    "WHERE p.user_id=? ORDER BY p.ts DESC LIMIT 20", (now, int(user_id)))]
     return {"actions": acts, "screens": screens}
 
 

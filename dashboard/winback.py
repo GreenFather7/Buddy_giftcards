@@ -1017,8 +1017,9 @@ MARK_HOURS, MARK_CART_HOURS = 1, 24
 
 
 def _mark_until(reason, sent):
-    """До какого времени покупку помечаем «после рассылки». Письма про друга зовут не покупать — их не помечаем (None)."""
-    if reason in campaign.REF_GROUPS:
+    """До какого времени покупку в ботах звёзд, Steam и Gram помечаем «после рассылки». None — не помечаем: письма про
+    друга зовут не покупать, а письма GPT и VPN — про другой проект."""
+    if reason in campaign.REF_GROUPS or campaign.bot_of(reason) in campaign.PROJECT_PAYS:
         return None
     return _fmt(_dt(sent) + timedelta(hours=MARK_CART_HOURS if reason == campaign.CART else MARK_HOURS))
 
@@ -1052,22 +1053,23 @@ def mark_returns(con, rows):
     return out
 
 
-def person_messages(con, user_id, limit=20):
-    """Сообщения рассылки этому человеку: группа, когда ушло, дошло ли и купил ли за неделю после (и на сколько)."""
+PROJECT_NAMES = {gptgroups.BOT: "GPT", vpngroups.BOT: "VPN"}
+
+
+def person_messages(con, user_id, now, limit=20):
+    """Сообщения рассылки этому человеку: группа, когда ушло, дошло ли и купил ли за неделю после (и на сколько);
+    over — неделя прошла. Письму GPT или VPN (project) засчитываем только оплаты самого проекта."""
     titles = {g["key"]: g["title"] for g in GROUPS}
     out = []
     for reason, sent, ok in con.execute(
             "SELECT reason, sent, ok FROM winback WHERE user_id=? AND control=0 AND sent IS NOT NULL "
             "ORDER BY sent DESC LIMIT ?", (int(user_id), limit)).fetchall():
         until = _fmt(_dt(sent) + timedelta(days=WINDOW_DAYS))
+        bot = campaign.bot_of(reason)
+        source = campaign.PROJECT_PAYS.get(bot)
         bought, rub = con.execute(
-            "SELECT COUNT(*), COALESCE(SUM(rub), 0) FROM orders WHERE user_id=? AND state=1 AND ts>? AND ts<=?",
-            (int(user_id), sent, until)).fetchone()
-        table = campaign.PROJECT_PAYS.get(campaign.bot_of(reason))
-        if table:                                        # у GPT и VPN — и оплаты в самом проекте
-            more, more_rub = con.execute("SELECT COUNT(*), COALESCE(SUM(rub), 0) FROM " + table + " WHERE user_id=? "
-                                         "AND ts>? AND ts<=?", (int(user_id), sent, until)).fetchone()
-            bought, rub = bought + more, (rub or 0) + (more_rub or 0)
+            "SELECT COUNT(*), COALESCE(SUM(rub), 0) FROM " + (source or "orders") + " WHERE user_id=? AND ts>? AND ts<=?"
+            + ("" if source else " AND state=1"), (int(user_id), sent, until)).fetchone()
         out.append({"group": reason, "title": titles.get(reason, reason), "sent": sent, "delivered": ok == 1,
-                    "bought": bought, "rub": round(rub or 0)})
+                    "bought": bought, "rub": round(rub or 0), "project": PROJECT_NAMES.get(bot), "over": now > until})
     return out

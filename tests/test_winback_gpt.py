@@ -364,7 +364,7 @@ class FlowTest(Base):
         rows = campaign.outcomes(self.db, NOW)
         got = {r[1]: (r[5], r[6]) for r in rows if r[0] == "gpt_limit"}
         self.assertEqual(got, {0: (1, 199), 1: (0, 0)})
-        self.assertEqual(winback.person_messages(self.db, 1)[0]["bought"], 1)
+        self.assertEqual(winback.person_messages(self.db, 1, NOW)[0]["bought"], 1)
 
     def test_ready_counts_show_in_the_tab(self):
         self.person(1, hit=1, image=2, last_hit=ago(1, 2), photo_out=1)

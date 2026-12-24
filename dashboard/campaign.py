@@ -860,26 +860,28 @@ def outcomes(db, now, days=LEARN_DAYS):
 _REF_IN = "(%s)" % ",".join("'%s'" % g for g in REF_GROUPS)
 # Успех выбора за неделю: у реферальных групп — сколько новых приглашённых (запустили бота по его ссылке),
 # у остальных — сколько покупок; рубли — только у покупок. Параметры: окно (дважды для успеха, раз для рублей).
-# У групп GPT- и VPN-бота в покупки идут и оплаты самого проекта (gpt_pays, vpn_pays — во времени бота звёзд, в рублях).
+# GPT и VPN — отдельные проекты: их письмам засчитываем только оплаты самого проекта (gpt_pays, vpn_pays — во времени
+# бота звёзд, в рублях). Звёзды или подарок, купленные после письма VPN, — не его заслуга. Письмам ботов звёзд, Steam
+# и Gram — покупки в любом из этих трёх.
 PROJECT_PAYS = {gptgroups.BOT: "gpt_pays", vpngroups.BOT: "vpn_pays"}
 
 
-def _project_sql(what):
-    """Сколько (what) оплатил человек в самом проекте за неделю после выбора: у групп GPT и VPN, у остальных — 0."""
+def _paid_sql(what, orders):
+    """Сколько (what) человек оплатил за неделю после выбора: у групп GPT и VPN — в самом проекте, у остальных — orders."""
     return "CASE substr(w.reason, 1, 4) " + " ".join(
         "WHEN '%s_' THEN (SELECT %s FROM %s g WHERE g.user_id=w.user_id AND g.ts>w.at AND g.ts<=datetime(w.at, '+%d days'))"
-        % (bot, what, table, WINDOW_DAYS) for bot, table in PROJECT_PAYS.items()) + " ELSE 0 END"
+        % (bot, what, table, WINDOW_DAYS) for bot, table in PROJECT_PAYS.items()) + " ELSE " + orders + " END"
 
 
 # «Позовите друга» VPN-бота: кто кого привёл, вход VPN не говорит — по людям итога нет (0), во вкладке — сколько друзей
 # приходит в день до письма и с ним (vpnwinback.friends_per_day).
 SUCCESS_SQL = ("CASE WHEN w.reason='" + vpngroups.INVITE + "' THEN 0 WHEN w.reason IN " + _REF_IN + " THEN (SELECT COUNT(*) FROM ref_pairs rp JOIN users u "
                "ON u.user_id=rp.ref WHERE rp.owner=w.user_id AND u.reg>w.at AND u.reg<=datetime(w.at, ?)) "
-               "ELSE (SELECT COUNT(*) FROM orders o WHERE o.user_id=w.user_id AND o.state=1 AND o.ts>w.at "
-               "AND o.ts<=datetime(w.at, ?)) + " + _project_sql("COUNT(*)") + " END")
-RUB_SQL = ("CASE WHEN w.reason IN " + _REF_IN + " THEN 0 ELSE (SELECT COALESCE(SUM(o.rub),0) FROM orders o "
-           "WHERE o.user_id=w.user_id AND o.state=1 AND o.ts>w.at AND o.ts<=datetime(w.at, ?)) "
-           "+ " + _project_sql("COALESCE(SUM(g.rub),0)") + " END")
+               "ELSE " + _paid_sql("COUNT(*)", "(SELECT COUNT(*) FROM orders o WHERE o.user_id=w.user_id AND o.state=1 "
+                                   "AND o.ts>w.at AND o.ts<=datetime(w.at, ?))") + " END")
+RUB_SQL = ("CASE WHEN w.reason IN " + _REF_IN + " THEN 0 ELSE "
+           + _paid_sql("COALESCE(SUM(g.rub),0)", "(SELECT COALESCE(SUM(o.rub),0) FROM orders o WHERE o.user_id=w.user_id "
+                       "AND o.state=1 AND o.ts>w.at AND o.ts<=datetime(w.at, ?))") + " END")
 
 
 def hour_outcomes(db, now, days=LEARN_DAYS):
@@ -887,12 +889,11 @@ def hour_outcomes(db, now, days=LEARN_DAYS):
     Только дни, когда рассылка шла, без пропущенных (купил до своего часа)."""
     t = datetime.strptime(now[:19], FMT)
     since, closed = (t - timedelta(days=days)).strftime(FMT), (t - timedelta(days=WINDOW_DAYS)).strftime(FMT)
+    win = "+%d days" % WINDOW_DAYS
     rows = db.execute(
-        "SELECT w.day, w.hour_arm, w.control, w.sent IS NOT NULL, COUNT(o.ts) FROM winback w LEFT JOIN orders o "
-        "ON o.user_id=w.user_id AND o.state=1 AND o.ts>w.at AND o.ts<=datetime(w.at, ?) "
-        "WHERE w.at>=? AND w.at<? AND w.hour_arm IS NOT NULL AND COALESCE(w.skipped,0)=0 AND w.reason NOT IN "
-        + _REF_IN + " GROUP BY w.day, w.user_id",
-        ("+%d days" % WINDOW_DAYS, since, closed)).fetchall()
+        "SELECT w.day, w.hour_arm, w.control, w.sent IS NOT NULL, " + SUCCESS_SQL + " FROM winback w "
+        "WHERE w.at>=? AND w.at<? AND w.hour_arm IS NOT NULL AND COALESCE(w.skipped,0)=0 AND w.reason NOT IN " + _REF_IN,
+        (win, win, since, closed)).fetchall()
     sending = {r[0] for r in rows if r[3]}
     stats = {label: [0, 0, 0, 0] for label, _ in HOURS}
     for day, arm, control, sent, bought in rows:

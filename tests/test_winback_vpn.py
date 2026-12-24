@@ -433,7 +433,27 @@ class FlowTest(Base):
         self.pay(1, ago(8), rub=100)
         got = {r[1]: (r[5], r[6]) for r in campaign.outcomes(self.db, NOW) if r[0] == vg.BACK}
         self.assertEqual(got, {0: (1, 100), 1: (0, 0)})
-        self.assertEqual(winback.person_messages(self.db, 1)[0]["bought"], 1)
+        self.assertEqual(winback.person_messages(self.db, 1, NOW)[0]["bought"], 1)
+
+    def test_purchase_in_the_stars_bot_is_not_a_result_of_the_vpn_letter(self):
+        """Другой проект: подарок, купленный в боте звёзд через полчаса после письма VPN, — не его заслуга."""
+        self.db.execute("INSERT INTO winback(day,user_id,reason,control,at,sent,ok,variant,hour_arm) VALUES(?,?,?,?,?,?,?,?,?)",
+                        (ago(10)[:10], 1, vg.BACK, 0, ago(10), ago(10), 1, 1, "own"))
+        bought = ago(9, 23)
+        self.db.execute("INSERT INTO orders(kind,id,user_id,ts,seen,product,rub,state,self,bot) "
+                        "VALUES(0,1,1,?,?,'gift',82,1,1,'stars')", (bought, bought))
+        self.assertEqual([(r[5], r[6]) for r in campaign.outcomes(self.db, NOW)], [(0, 0)])       # итоги и обучение
+        self.assertEqual(campaign.hour_outcomes(self.db, NOW)["own"], [1, 0, 0, 0])
+        group = next(g for g in winback.report(self.db, NOW)["groups"] if g["key"] == vg.BACK)
+        self.assertEqual((group["result"]["bought"], group["result"]["rub"]), (0, 0))              # вкладка «Возвраты»
+        card = winback.person_messages(self.db, 1, NOW)[0]
+        self.assertEqual((card["bought"], card["rub"], card["project"]), (0, 0, "VPN"))            # карточка
+        row = {"user_id": "1", "ts": bought}
+        self.assertNotIn("wb", winback.mark_returns(self.db, [row])[0])                             # пометка в ленте
+        self.pay(1, ago(9), rub=100)                                                                # а оплата VPN — его
+        card = winback.person_messages(self.db, 1, NOW)[0]
+        self.assertEqual((card["bought"], card["rub"]), (1, 100))
+        self.assertEqual(campaign.hour_outcomes(self.db, NOW)["own"], [1, 1, 0, 0])
 
     def test_payments_from_the_feed_reach_checks_and_counts(self):
         self.db.commit()

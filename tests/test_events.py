@@ -78,7 +78,7 @@ class EventsTest(unittest.TestCase):
 
     def test_card_shows_actions_and_payment_screens_in_words(self):
         self.ev.pull(NOW)
-        card = events.person(self.store.db, 7)
+        card = events.person(self.store.db, 7, NOW)
         texts = [a["text"] for a in card["actions"]]
         self.assertIn("нажал «Premium»", texts)
         self.assertIn("бот отказал: лимит неоплаченных счетов", texts)
@@ -86,11 +86,24 @@ class EventsTest(unittest.TestCase):
         self.assertEqual(card["screens"], [{"ts": "2026-12-17 20:05:00", "what": "500 звёзд", "price": "regular",
                                             "paid": 0}])
 
+    def test_screen_the_bot_left_open_is_settled_by_the_payment_itself(self):
+        """С 18.12.2026 бот не отмечает, чем закончился экран: узнаём по заказу, который он создал вместе с экраном."""
+        db = self.store.db
+        for i, (uid, ts) in enumerate(((5, "2026-12-24 22:18:59"), (5, "2026-12-24 22:28:48"), (6, "2026-12-24 22:28:48"))):
+            db.execute("INSERT INTO pay_screens(id,user_id,ts,product,gift_id,reminded) VALUES(?,?,?,'gift',24,0)", (900 + i, uid, ts))
+        db.execute("INSERT INTO orders(kind,id,user_id,ts,seen,product,rub,qty,state,self,bot) VALUES(0,1,5,"
+                   "'2026-12-24 22:28:47','2026-12-24 22:30:05','gift',82,24,1,1,'stars')")
+        paid = lambda uid, now: [s["paid"] for s in events.person(db, uid, now)["screens"]]   # noqa: E731
+        self.assertEqual(paid(5, "2026-12-24 22:33:00"), [1, None])            # первый экран — ещё не прошло 15 минут
+        self.assertEqual(paid(5, "2026-12-24 22:40:00"), [1, 0])
+        self.assertEqual(paid(6, "2026-12-24 22:33:00"), [None])
+        self.assertEqual(paid(6, "2026-12-24 23:30:00"), [0])
+
     def test_our_messages_are_in_the_timeline(self):
         self.ev.pull(NOW)
         self.store.db.execute("INSERT INTO winback(day,user_id,reason,control,at,sent,ok) VALUES(?,?,?,?,?,?,?)",
                               ("2026-12-17", 7, "cart", 0, "2026-12-17 20:10:00", "2026-12-17 20:10:30", 1))
-        acts = events.person(self.store.db, 7)["actions"]
+        acts = events.person(self.store.db, 7, NOW)["actions"]
         ours = [a for a in acts if a.get("ours")]
         self.assertEqual(ours[0]["text"], "получил нашу рассылку «Бросил оплату»")
         self.assertEqual(acts[0]["ts"], "2026-12-17 20:10:30")             # по времени — вместе с действиями
@@ -111,7 +124,7 @@ class EventsTest(unittest.TestCase):
         db.execute(order, (0, 8, 8, "2026-12-17 20:45:00", "2026-12-17 20:46:00", "stars", 65, 50, None, 1, 1, "stars"))
         db.execute("INSERT INTO gpt_pays(id,user_id,ts,rub,title) VALUES(?,?,?,?,?)",
                    ("p1", 7, "2026-12-17 20:50:00", 299, "Plus · 30 дней"))
-        acts = events.person(db, 7)["actions"]
+        acts = events.person(db, 7, NOW)["actions"]
         pays = [(a["ts"], a["bot"], a["text"], a.get("paid")) for a in acts if "оплатил" in a["text"]]
         self.assertEqual(pays, [
             ("2026-12-17 20:50:00", "GPT-бот", "оплатил в GPT: Plus · 30 дней · 299 ₽", True),
@@ -135,14 +148,14 @@ class EventsTest(unittest.TestCase):
         db.execute(order, (4, 7, "2026-12-20 11:00:00", "2026-12-20 11:01:00", 1, 1))   # следующая покупка — уже обычная
         db.execute(notice, ("n3", 8, "2026-12-20 12:00:00"))
         db.execute(order, (5, 8, "2026-12-20 12:05:00", "2026-12-20 12:06:00", 1, 0))   # после гифки купил другу
-        acts = events.person(db, 7)["actions"]
+        acts = events.person(db, 7, NOW)["actions"]
         marks = {a["ts"]: a.get("mark") for a in acts if "оплатил" in a["text"]}
         self.assertEqual(marks, {"2026-12-19 10:06:00": None, "2026-12-20 10:02:30": None,
                                  "2026-12-20 10:06:00": "поставил username после гифки", "2026-12-20 11:01:00": None})
         refusals = [a["text"] for a in acts if a["text"].startswith("бот отказал")]
         self.assertEqual(refusals, ["бот отказал: нет своего username · показал гифку, как поставить"] * 2
                          + ["бот отказал: нет своего username"])
-        friend = [a for a in events.person(db, 8)["actions"] if a.get("mark")]
+        friend = [a for a in events.person(db, 8, NOW)["actions"] if a.get("mark")]
         self.assertEqual([a["mark"] for a in friend], ["после гифки про username"])
 
     def test_gift_after_pick_friend_button_is_marked(self):
@@ -165,16 +178,16 @@ class EventsTest(unittest.TestCase):
                    "VALUES('stars','n9',11,'2026-12-20 20:00:00','notice','no_own_username')")
         db.execute(pick, ("p3", 11, "2026-12-20 20:01:00"))
         db.execute(order, (16, 11, "2026-12-20 20:03:00", "2026-12-20 20:03:30", 1, 0))  # и гифка, и кнопка
-        acts = events.person(db, 9)["actions"]
+        acts = events.person(db, 9, NOW)["actions"]
         marks = {a["ts"]: a.get("mark") for a in acts if "оплатил" in a["text"]}
         self.assertEqual(marks, {"2026-12-20 19:15:00": None, "2026-12-20 19:15:20": None,
                                  "2026-12-20 19:16:30": "подарил через «Выбрать друга»", "2026-12-20 19:30:30": None})
         texts = [a["text"] for a in acts]
         self.assertIn("мини-приложение: выбрал друга кнопкой", texts)
         self.assertIn("мини-приложение: приготовил кнопку «Выбрать друга»", texts)
-        self.assertEqual([a for a in events.person(db, 10)["actions"] if a.get("mark")], [])
-        self.assertEqual([a for a in events.person(db, 12)["actions"] if a.get("mark")], [])
-        both = [a["mark"] for a in events.person(db, 11)["actions"] if a.get("mark")]
+        self.assertEqual([a for a in events.person(db, 10, NOW)["actions"] if a.get("mark")], [])
+        self.assertEqual([a for a in events.person(db, 12, NOW)["actions"] if a.get("mark")], [])
+        both = [a["mark"] for a in events.person(db, 11, NOW)["actions"] if a.get("mark")]
         self.assertEqual(both, ["после гифки про username · подарил через «Выбрать друга»"])
 
     def test_gift_after_pick_friend_button_in_bot_is_marked(self):
@@ -187,12 +200,12 @@ class EventsTest(unittest.TestCase):
         db.execute(order, (21, 20, "2026-12-21 10:02:00", "2026-12-21 10:02:30", "premium"))
         db.execute(event, ("b3", 21, "2026-12-21 10:00:00", "input", "buy_to_friend"))           # друга вписал сам
         db.execute(order, (22, 21, "2026-12-21 10:01:00", "2026-12-21 10:01:30", "stars"))
-        acts = events.person(db, 20)["actions"]
+        acts = events.person(db, 20, NOW)["actions"]
         self.assertEqual([a["mark"] for a in acts if a.get("mark")], ["подарил через «Выбрать друга»"])
         texts = [a["text"] for a in acts]
         self.assertIn("выбрал друга кнопкой «Выбрать друга»: Premium", texts)
         self.assertIn("бот отказал: у друга нет username", texts)
-        self.assertEqual([a for a in events.person(db, 21)["actions"] if a.get("mark")], [])
+        self.assertEqual([a for a in events.person(db, 21, NOW)["actions"] if a.get("mark")], [])
 
     def test_payment_text_in_words(self):
         self.assertEqual(events.order_text("stars", "stars", 1, None, 0), "1 звезда · другу")
