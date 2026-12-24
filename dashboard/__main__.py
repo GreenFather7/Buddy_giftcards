@@ -11,6 +11,7 @@ from .config import Config
 from .events import Events
 from .green import GreenClient
 from .live import Live, LiveClient
+from .oneoff import Oneoff
 from .paybot import PayBot, PayClient
 from .people import People
 from .sender import BotClient, Sender
@@ -64,6 +65,8 @@ def main():
     # рассылка включена во вкладке «Возвраты»
     clients = {bot: BotClient(token) for bot, token in config.bot_tokens.items() if token}
     syncer.sender = Sender(config.db_path, clients, store.now) if clients else None
+    # Разовое письмо всем от бота звёзд: уходит только после «Одобрить» во вкладке «Возвраты»
+    syncer.oneoff = Oneoff(config.db_path, clients["stars"], store.now) if "stars" in clients else None
     syncer.wallet = open_wallet(config.usdt_wallets)
     server = serve(config, store, syncer)
     syncer.start()
@@ -73,6 +76,8 @@ def main():
         syncer.pay.start()
     if syncer.sender:
         syncer.sender.start()
+    if syncer.oneoff:
+        syncer.oneoff.start()
     if syncer.wallet:
         syncer.wallet.start()
 
@@ -84,6 +89,8 @@ def main():
             syncer.pay.stop_event.set()
         if syncer.sender:
             syncer.sender.stop_event.set()
+        if syncer.oneoff:
+            syncer.oneoff.stop_event.set()
         if syncer.wallet:
             syncer.wallet.stop_event.set()
         raise KeyboardInterrupt

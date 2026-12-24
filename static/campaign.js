@@ -479,5 +479,5 @@
   /** @param {{toast: HTMLElement, reload: function()}} nodes */
   function mount(nodes) { ui = nodes; }
 
-  window.BuddyCampaign = { mount, panel, groupBlock, journalBlock, progressBlock, progressChange, variantLine, leader, armLine, scalePos };
+  window.BuddyCampaign = { act, myId, mount, panel, groupBlock, journalBlock, progressBlock, progressChange, variantLine, leader, armLine, scalePos };
 })();

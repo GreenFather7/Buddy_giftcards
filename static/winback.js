@@ -453,6 +453,8 @@
     ui.note.hidden = !!lab || data.sending;
     ui.note.textContent = 'Бот пока не отправляет эти сообщения. До тех пор система каждый день выбирает людей '
       + 'и смотрит, сколько из них вернутся сами.';
+    const once = lab && window.BuddyOneoff ? window.BuddyOneoff.card(lab.oneoff, message) : null;   // разовое письмо всем
+    if (ui.oneoff) ui.oneoff.replaceChildren(...(once ? [once] : []));
     if (ui.send) ui.send.replaceChildren(...(lab && C ? [C.panel(lab)] : []));
     if (ui.progress) ui.progress.replaceChildren(...(lab && C ? [C.progressBlock(lab)] : []));
     ui.total.replaceChildren(totalBlock(data));

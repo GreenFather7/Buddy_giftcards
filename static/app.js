@@ -1764,7 +1764,7 @@
     restore: () => { if (S.live && !document.hidden) renderHero(S.live); },   // в фоне счётчик не трогаем: вернутся — дорастёт на глазах
   });
   Winback.mount({ card: $('wbCard'), asOf: $('wbAsOf'), note: $('wbNote'), total: $('wbTotal'), groups: $('wbGroups'),
-    send: $('wbSend'), progress: $('wbProgress'), journal: $('wbJournal') });
+    oneoff: $('wbOneoff'), send: $('wbSend'), progress: $('wbProgress'), journal: $('wbJournal') });
   window.BuddyCampaign.mount({ toast: $('wbToast'), reload: () => loadWinback() });   // решения по рассылкам — сразу видно
   // Нажатие на столбик под «вчера в это время»: звёзды — график бота звёзд, GPT и VPN — страница проекта.
   // На телефоне это вкладки нижнего меню; на компьютере все разделы на одной странице — прокручиваем к нужному.

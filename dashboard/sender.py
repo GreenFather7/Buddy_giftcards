@@ -19,6 +19,7 @@ VPN_BOT_TOKEN — `install.sh bot-token [stars|steam|gram|gpt|vpn]`) и расс
 429 — ждём, сколько скажет Telegram. Токен не принят (401) — останавливаемся на час.
 """
 import calendar
+import http.client
 import json
 import logging
 import sqlite3
@@ -115,10 +116,12 @@ class BotClient:
                 body = {}
             raise TelegramError(exc.code, str(body.get("description") or "ошибка Telegram")[:200],
                                 (body.get("parameters") or {}).get("retry_after")) from None
-        except (urllib.error.URLError, OSError, ValueError) as exc:
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as exc:
             reason = getattr(exc, "reason", exc)
             if isinstance(exc, TimeoutError) or isinstance(reason, TimeoutError) or "timed out" in str(reason):
                 raise TelegramError(TIMEOUT, "Telegram не ответил вовремя") from None
+            if not isinstance(exc, urllib.error.URLError):     # запрос ушёл, а ответ оборвался: могло дойти — не повторяем
+                raise TelegramError(TIMEOUT, "ответ Telegram оборвался") from None
             raise TelegramError(0, "нет связи с Telegram") from None
         if not body.get("ok"):
             raise TelegramError(int(body.get("error_code") or 0), str(body.get("description") or "")[:200])

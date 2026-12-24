@@ -20,7 +20,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from dashboard import campaign, events, friendtest, gptstats, green, web, winback  # noqa: E402
+from dashboard import campaign, events, friendtest, gptstats, green, oneoff, sender, web, winback  # noqa: E402
 from dashboard.live import Live  # noqa: E402
 from dashboard import paybot  # noqa: E402
 from dashboard.paybot import PayBot  # noqa: E402
@@ -355,6 +355,16 @@ class DemoSender:
         return None, "Демо: пример никуда не отправлен"
 
 
+class DemoTelegram:
+    """Вместо Telegram для разового письма: каждый седьмой «закрыл бота», остальным «дошло»."""
+
+    def call(self, method, payload=None):
+        time.sleep(0.05)
+        if method == "sendRichMessage" and payload["chat_id"] % 7 == 0:
+            raise sender.TelegramError(403, "Forbidden: bot was blocked by the user")
+        return {"first_name": "Дима"} if method == "getChat" else {"rich_message": payload["rich_message"]}
+
+
 def seed_screens(store, rnd, now):
     """Экраны оплаты на выдуманных данных: новички платят редко, вернувшиеся — часто; часть бросивших возвращается."""
     db = store.db
@@ -672,6 +682,8 @@ def main():
         seed_gif_buyer(store, bot_now(store))             # купил после гифки про username — пометка в журнале
         seed_friend_pick(store, bot_now(store))           # подарил через «Выбрать друга» — пометка в журнале
         syncer.sender = DemoSender()
+        syncer.oneoff = oneoff.Oneoff(store.db_path, DemoTelegram(), lambda: bot_now(store).strftime(FMT))
+        syncer.oneoff.start()
         syncer.wallet = DemoWallet()
         store.set_green(demo_green(store, feeder.rnd))
         server = web.serve(DemoConfig(args.port), store, syncer)
