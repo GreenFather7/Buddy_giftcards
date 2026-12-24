@@ -284,6 +284,10 @@ class TextsTest(Base):
             self.assertEqual([b["callback_data"] for b in buttons], ["app_yes", "app_no"])
         self.assertEqual(len(campaign.rich_message("Привет!\nТекст", vg.PAST, "Включить")["blocks"][-1]["buttons"]), 1)
 
+    def test_button_says_what_it_opens(self):
+        prices = {b for g, p, _, b, _ in vg.EXTRA if vg.button_target(g, p) == {"url": vg.BOT_URL + vg.START_RENEW}}
+        self.assertEqual(prices | {vg.PRODUCT_TEXTS[(vg.LOST, "lost_price")][1]}, {"Выбрать тариф"})
+
     def test_new_letters_start_with_something_good(self):
         fresh = [text for _, _, text, *_ in vg.EXTRA] + [vg.TEXTS[vg.LOST], vg.PRODUCT_TEXTS[(vg.LOST, "lost_price")][0]]
         for text in fresh:
