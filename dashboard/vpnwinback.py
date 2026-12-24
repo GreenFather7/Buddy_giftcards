@@ -34,6 +34,7 @@ PAY_WEIGHT = 2            # оплата VPN против обычного за�
 CART_MAX = 5              # экран оплаты старше — уже не догоняем
 CART_LEFT = 3             # подписка действует ещё дольше — заглянул в цены впрок, не торопим
 TRIAL_MAX, SETUP_MAX = 21, 10
+FRIEND_DAYS = 14          # с чем сравнивать письма про друга: столько дней до них
 INVITE_EVERY = 60         # звать друга — не чаще; сам открыл приглашение за это время — тоже не зовём
 INVITE_LEFT = REST_DAYS + 5   # меньше дней до конца — письмо про друга не дало бы на этой неделе напомнить о сроке (vpn_soon)
 EXTRA_DEVICE = "+1 device"
@@ -128,6 +129,22 @@ def own_mail(con):
     except (TypeError, ValueError, AttributeError):
         return False
     return state.get("mode") not in (None, "shadow", "off") and bool(state.get("share"))
+
+
+def friends_per_day(con, now):
+    """Сколько друзей в день приходит по приглашениям VPN: до писем «Позовите друга» (последние FRIEND_DAYS дней) и с тех
+    пор, как они уходят, — целыми днями, без сегодняшнего. Кто кого привёл, вход не говорит, поэтому только общий счёт."""
+    first = con.execute("SELECT MIN(substr(sent,1,10)) FROM winback WHERE reason=? AND sent IS NOT NULL", (vg.INVITE,)).fetchone()[0]
+    days = {}
+    for day, data in con.execute("SELECT day, data FROM live_daily WHERE product='vpn' AND day<? ORDER BY day DESC LIMIT 400", (now[:10],)):
+        count = (json.loads(data) or {}).get("invited")
+        if count is not None:
+            days[day] = count
+    mean = lambda values: round(sum(values) / len(values), 1) if values else None   # noqa: E731
+    after = [n for day, n in days.items() if first and day > first]
+    start = _dt((first or now)[:10] + " 00:00:00") - timedelta(days=FRIEND_DAYS)
+    before = [n for day, n in days.items() if start.strftime("%Y-%m-%d") <= day < (first or now[:10])]
+    return {"before": mean(before), "now": mean(after), "days": len(after)}
 
 
 def bot_silent(con, now):

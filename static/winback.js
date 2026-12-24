@@ -177,31 +177,43 @@
       bubble.append(sub);
     }
     const btn = el('span', 'wb-msg-btn', group.button);
-    btn.title = isFriend(grp) ? 'Кнопка открывает выбор друга: сообщение со ссылкой уже готово'
+    btn.title = isFriend(grp) || grp === 'vpn_invite' ? 'Кнопка открывает выбор друга: сообщение со ссылкой уже готово'
       : grp.startsWith('gpt_') ? 'Кнопка открывает GPT-бота (он получит /start и покажет своё меню)'
       : grp.startsWith('vpn_') ? 'Кнопка открывает VPN-бота: ' + (group.product === 'noapp' ? 'как установить приложение'
-        : grp === 'vpn_setup' ? 'он покажет, как подключиться' : grp === 'vpn_invite' ? 'ссылку для друга' : 'выбор срока и оплату')
+        : grp === 'vpn_setup' ? 'он покажет, как подключиться' : 'выбор срока и оплату')
       : 'Кнопка как в меню бота: сразу открывает раздел';
     bubble.append(btn);
     return bubble;
   }
 
   /** Письма про друзей: успех — приведённый друг, а не покупка (как считает сервер), и доли маленькие — с десятыми. */
-  function friendsLine(res, key) {
+  function friendsLine(res) {
     const part = (n, all) => (all > 0 ? pct(n / all * 100) : '—');
-    return 'Писали ' + people(res.send) + (key === 'vpn_invite' ? ', открыли приглашение ' : ', привели друга ') + part(res.bought, res.send)
+    return 'Писали ' + people(res.send) + ', привели друга ' + part(res.bought, res.send)
       + (res.control ? '; кому не писали — ' + part(res.control_bought, res.control) : '');
+  }
+
+  /** VPN: кто кого привёл, не видно, — сколько друзей приходит в день до писем и с ними. */
+  function perDayLine(f) {
+    const n = (x) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(x);
+    if (f.before == null) return 'Сколько друзей приходит по приглашениям, пока не знаем';
+    if (f.now == null) return 'Друзей по приглашениям сейчас: ' + n(f.before) + ' в день. После первых писем сравним с этим';
+    return 'Друзей по приглашениям в день: ' + n(f.now) + ' с письмом, ' + n(f.before) + ' до него';
   }
 
   function groupResult(group, sending) {
     const box = el('div', 'wb-result');
+    if (group.friends) {
+      box.append(el('p', 'wb-line', perDayLine(group.friends)));
+      return box;
+    }
     if (group.arrived != null) {                  // боты Steam и Gram: кто кого позвал, не видно, но метка у друзей общая
       box.append(el('p', 'wb-base', 'Друзей пришло по ссылке: '), el('p', 'wb-base-num', int(group.arrived)));
       return box;
     }
     const v = verdict(group.result);
-    if (v && (/^ref_/.test(group.key) || group.key === 'vpn_invite')) {
-      box.append(el('p', 'wb-line', friendsLine(group.result, group.key)));
+    if (v && /^ref_/.test(group.key)) {
+      box.append(el('p', 'wb-line', friendsLine(group.result)));
       if (v.known && group.result.few) box.append(el('p', 'wb-few', 'Мало людей без письма — цифра пока неточная'));
     } else if (v) {
       box.append(bar(v.bar), numbers(v, group.result, false), el('p', 'wb-line', v.line));
@@ -468,5 +480,5 @@
     shown = key;                                               // только после удачной отрисовки
   }
 
-  window.BuddyWinback = { mount, show, parts, verdict, dayLabel, message, projectsOf, shortTitle, testLine, testVerdict, friendsLine };
+  window.BuddyWinback = { mount, show, parts, verdict, dayLabel, message, projectsOf, shortTitle, testLine, testVerdict, friendsLine, perDayLine };
 })();

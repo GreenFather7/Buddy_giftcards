@@ -871,13 +871,9 @@ def _project_sql(what):
         % (bot, what, table, WINDOW_DAYS) for bot, table in PROJECT_PAYS.items()) + " ELSE 0 END"
 
 
-# «Позовите друга» VPN-бота: кто кого привёл, журнал VPN не говорит, поэтому успех — открыл приглашение (кнопка в боте или
-# «скопировать» в приложении) за неделю. Время журнала — UTC, выбора — часы бота звёзд: сдвиг — meta time_offset.
-_TO_UTC = "printf('%+d seconds', -COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key='time_offset'), 0))"
-_INVITED = ("(SELECT COUNT(*) FROM vpn_actions a WHERE a.telegram_id=CAST(w.user_id AS TEXT) AND a.kind='tap' "
-            "AND a.action IN ('invite','invite_copy') AND a.at>datetime(w.at, " + _TO_UTC + ") "
-            "AND a.at<=datetime(w.at, '+%d days', " % WINDOW_DAYS + _TO_UTC + "))")
-SUCCESS_SQL = ("CASE WHEN w.reason='" + vpngroups.INVITE + "' THEN " + _INVITED + " WHEN w.reason IN " + _REF_IN + " THEN (SELECT COUNT(*) FROM ref_pairs rp JOIN users u "
+# «Позовите друга» VPN-бота: кто кого привёл, вход VPN не говорит — по людям итога нет (0), во вкладке — сколько друзей
+# приходит в день до письма и с ним (vpnwinback.friends_per_day).
+SUCCESS_SQL = ("CASE WHEN w.reason='" + vpngroups.INVITE + "' THEN 0 WHEN w.reason IN " + _REF_IN + " THEN (SELECT COUNT(*) FROM ref_pairs rp JOIN users u "
                "ON u.user_id=rp.ref WHERE rp.owner=w.user_id AND u.reg>w.at AND u.reg<=datetime(w.at, ?)) "
                "ELSE (SELECT COUNT(*) FROM orders o WHERE o.user_id=w.user_id AND o.state=1 AND o.ts>w.at "
                "AND o.ts<=datetime(w.at, ?)) + " + _project_sql("COUNT(*)") + " END")
@@ -1246,6 +1242,9 @@ def lab(db, now, groups, sending_state, last_day):
                                if astats[label][0] and astats[label][2] else None)}
                      for label, _ in ARMS[key]],
         }
+        if key == vpngroups.INVITE:                  # по людям не видно, кто привёл друга: 0% был бы неправдой
+            out["groups"][key] = {part: [dict(x, rate=None, **({"control_rate": None, "lift": None} if part == "arms" else {}))
+                                         for x in items] for part, items in out["groups"][key].items()}
     day = last_day or today
     q = db.execute("SELECT SUM(control=0 AND variant IS NOT NULL AND sent IS NULL), SUM(sent IS NOT NULL), SUM(ok=1), "
                    "SUM(ok=0), SUM(error IS NOT NULL AND sent IS NULL) FROM winback WHERE day=?", (day,)).fetchone()

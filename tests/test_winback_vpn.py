@@ -8,6 +8,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -351,18 +352,36 @@ class FlowTest(Base):
         if 1 in heads:
             self.assertIn("Олег", heads[1])                                             # имени нет среди оплат — из Telegram
 
-    def test_invite_letter_is_judged_by_opened_invites_not_by_payments(self):
-        add = "INSERT INTO winback(day,user_id,reason,control,at,sent,ok,skipped) VALUES(?,?,?,?,?,?,?,0)"
-        for uid, control in ((1, 0), (2, 0), (3, 1), (4, 1)):
-            self.db.execute(add, (ago(10)[:10], uid, vg.INVITE, control, ago(10), None if control else ago(10), None if control else 1))
-        self.act(1, "invite", 9.99, kind="tap"), self.act(1, "invite", 9.98, kind="tap")   # открыл — дважды, но это один человек
-        self.act(2, "invite", 2.5, kind="tap")                                         # позже недели — не из-за письма
-        self.act(3, "invite", 10.05, kind="tap")                                       # до выбора: часы журнала — UTC
-        self.pay(4, ago(9)), self.pay(2, ago(9))                                       # оплаты тут ни при чём
-        group = next(g for g in winback.report(self.db, NOW)["groups"] if g["key"] == vg.INVITE)
-        res = group["result"]
-        self.assertEqual((res["send"], res["bought"], res["rub"], res["control"], res["control_bought"]), (2, 1, 0, 2, 0))
+    def test_invite_button_opens_contacts_with_a_personal_link(self):
+        variant = {"grp": vg.INVITE, "product": None, "text": vg.TEXTS[vg.INVITE], "button": vg.BUTTONS[vg.INVITE]}
+        for uid in (777, 778):
+            button = sender.message(variant, {"имя": "Аня"}, uid)["rich_message"]["blocks"][-1]["buttons"][0]
+            url = urllib.parse.urlsplit(button["url"])
+            self.assertNotIn("callback_data", button)
+            self.assertEqual((button["text"], url.netloc, url.path), ("Пригласить друга", "t.me", "/share/url"))
+            self.assertNotIn("+", url.query)                                            # пробелы — %20: «+» Telegram покажет как есть
+            query = urllib.parse.parse_qs(url.query)
+            self.assertEqual(query["url"], ["https://t.me/Buddy_vpnbot?start=ref_%d" % uid])
+            self.assertIn("3 дня бесплатно", query["text"][0])
+        other = sender.message({"grp": vg.BACK, "product": "once", "text": "Привет, {имя}!\nТекст", "button": "Включить VPN"}, {"имя": "Аня"}, 777)
+        self.assertNotIn("777", json.dumps(other))                                      # личная ссылка — только в письме про друга
+
+    def test_invite_letter_is_judged_by_friends_per_day_and_not_by_payments(self):
+        day = lambda n: ago(n)[:10]   # noqa: E731
+        for n in range(1, 30):
+            self.db.execute("INSERT INTO live_daily(product,day,data) VALUES('vpn',?,?)", (day(n), json.dumps({"invited": 9 if n < 5 else 6})))
+        self.db.execute("INSERT INTO live_daily(product,day,data) VALUES('ai',?,?)", (day(1), json.dumps({"invited": 500})))
+        group = lambda: next(g for g in winback.report(self.db, NOW)["groups"] if g["key"] == vg.INVITE)   # noqa: E731
+        self.assertEqual(group()["friends"], {"before": 6.9, "now": None, "days": 0})    # писем не было: последние две недели
+        add = "INSERT INTO winback(day,user_id,reason,control,at,sent,ok,arm,fresh,skipped) VALUES(?,?,?,?,?,?,?,'3',1,0)"
+        for uid, control, days in ((1, 0, 9), (2, 1, 9), (3, 0, 5)):
+            self.db.execute(add, (day(days), uid, vg.INVITE, control, ago(days), None if control else ago(days), None if control else 1))
+        self.pay(1, ago(8)), self.pay(2, ago(8))                                       # оплаты тут ни при чём
+        self.assertEqual(group()["friends"], {"before": 6, "now": 7.5, "days": 8})      # дни 8…5 — по 6, 4…1 — по 9
+        self.assertIsNone(group()["result"])
         self.assertIsNone(winback.report(self.db, NOW)["total"])                        # в общий итог по покупкам не входит
+        arm = winback.report(self.db, NOW)["lab"]["groups"][vg.INVITE]["arms"][0]
+        self.assertEqual((arm["sent"], arm["rate"], arm["lift"]), (1, None, None))      # по людям не видно — не выдумываем 0%
 
     def test_tab_says_when_the_bot_writes_to_non_payers_itself(self):
         quiet = lambda: {g["key"] for g in winback.report(self.db, NOW)["groups"] if g.get("own_mail")}   # noqa: E731

@@ -25,7 +25,7 @@
   function variantLine(v) {
     if (v.status !== 'active') return v.status === 'pending' ? 'Ждёт вашего «Одобрить»' : 'Не уходит людям';
     const parts = [];
-    parts.push(v.sent ? 'ушёл ' + int(v.sent) + ' ' + plural(v.sent, 'человеку', 'людям', 'людям') + ', вернулись ' + pct(v.rate)
+    parts.push(v.sent ? 'ушёл ' + int(v.sent) + ' ' + plural(v.sent, 'человеку', 'людям', 'людям') + (v.rate == null ? '' : ', вернулись ' + pct(v.rate))
       : 'ещё не уходил');
     if (v.share != null) parts.push('сегодня — ' + Math.round(v.share * 100) + '% людей');
     if (v.blocked) parts.push('заблокировали бота ' + pct(v.blocked_pct));
@@ -42,6 +42,7 @@
   /** Срок словами: доля, итог против контроля. */
   function armLine(a) {
     if (!a.sent || !a.control) return 'итога пока нет';
+    if (a.rate == null) return 'по людям не видно';
     return 'вернулись ' + pct(a.rate) + ' против ' + pct(a.control_rate) + ' без сообщения';
   }
 

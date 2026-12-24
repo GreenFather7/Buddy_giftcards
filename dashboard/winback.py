@@ -936,6 +936,8 @@ def report(con, now):
             extra, res = {"arrived": arrived[g["key"]]}, None
         if g["key"] == reffriend.GROUP:
             extra = {"test": friendtest.report(con, now)}
+        if g["key"] == vpngroups.INVITE:
+            extra, res = dict(extra, friends=vpnwinback.friends_per_day(con, now)), None
         if own_mail and g["key"] in vpngroups.UNPAID:
             extra = dict(extra, own_mail=True)    # этим людям сейчас пишет сам VPN-бот — наши письма им молчат
         groups.append(dict(g, last={"send": a["last"][0], "control": a["last"][1]}, waiting=a["waiting"], result=res,

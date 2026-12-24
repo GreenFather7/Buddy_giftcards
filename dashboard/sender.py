@@ -138,7 +138,11 @@ def message(variant, params, uid=None):
     if text is None:
         return None
     params = params or {}
-    share = reffriend.share_url(uid, variant["grp"], params.get("брал")) if uid and variant["grp"] in reffriend.GROUPS else None
+    share = None
+    if uid and variant["grp"] in reffriend.GROUPS:
+        share = reffriend.share_url(uid, variant["grp"], params.get("брал"))
+    elif uid and variant["grp"] == vpngroups.INVITE:
+        share = vpngroups.share_url(uid)
     return {"rich_message": campaign.rich_message(text, variant["grp"], variant["button"], params.get("месяцев"),
                                                   variant.get("product"), params.get("подарок"), params.get("карта"), share)}
 
