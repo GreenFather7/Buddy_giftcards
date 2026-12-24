@@ -278,11 +278,11 @@ class TextsTest(Base):
         for key in own:
             self.assertTrue(os.path.isfile(os.path.join(icons, "vpn-%s.webp" % key.replace("vpn_", ""))), key)
 
-    def test_free_days_switch_on_from_the_letter(self):
+    def test_free_days_button_opens_the_bot_question(self):
+        """app_yes из письма включает дни, но бот молчит (24.12.2026): кнопка — ссылка, вопрос бот задаёт сам."""
         for group, product in ((vg.FREE, None), (vg.SETUP, "silent")):
             buttons = campaign.rich_message("Привет!\nТекст", group, "Включить 3 дня", product=product)["blocks"][-1]["buttons"]
-            self.assertEqual([b["callback_data"] for b in buttons], ["app_yes", "app_no"])
-        self.assertEqual(len(campaign.rich_message("Привет!\nТекст", vg.PAST, "Включить")["blocks"][-1]["buttons"]), 1)
+            self.assertEqual([b.get("url") for b in buttons], [vg.BOT_URL + vg.START_MENU])
 
     def test_button_says_what_it_opens(self):
         prices = {b for g, p, _, b, _ in vg.EXTRA if vg.button_target(g, p) == {"url": vg.BOT_URL + vg.START_RENEW}}
@@ -315,7 +315,7 @@ class TextsTest(Base):
             icons.add(blocks[0]["text"][0]["custom_emoji_id"])
             button = {k: v for k, v in blocks[-1]["buttons"][0].items() if k not in ("text", "style")}
             menu = {"url": "https://t.me/Buddy_vpnbot?start=buddy_return"}
-            own = {"noapp": {"callback_data": "app_no"}, "silent": {"callback_data": "app_yes"}, vg.JOIN: menu, vg.FREE: {"callback_data": "app_yes"}, vg.INVITE: {"callback_data": "invite"},
+            own = {"noapp": {"callback_data": "app_no"}, "silent": menu, vg.JOIN: menu, vg.FREE: menu, vg.INVITE: {"callback_data": "invite"},
                    "lost_friend": {"callback_data": "invite"}}
             self.assertEqual(button, own.get(product or group, {"url": "https://t.me/Buddy_vpnbot?start=renew"}), group)
         self.assertEqual(len(icons), len(vg.base_texts()) - len(vg.LIKE))
