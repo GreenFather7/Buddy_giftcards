@@ -126,6 +126,17 @@ class GroupsTest(Base):
         self.act(5, "payment_methods", 0, 3)                                           # сегодня — рано
         got = self.picked()
         self.assertEqual({u: g for u, (g, _) in got.items() if g != vg.INVITE}, {1: vg.CART, 4: vg.CART})
+        self.assertEqual((got[1][1]["товар"], got[4][1]["товар"]), ("cart_first", "cart_again"))   # подарок — за первую покупку
+
+    def test_gift_is_promised_only_to_those_who_never_paid(self):
+        """Подарок бот дарит за первую покупку: платившему его обещать нельзя, даже если он снова бросил оплату."""
+        gifts = [dict(v, status="active") for v in campaign.variants(self.db, ("pending",)) if v["button"] == vg.GIFT_BUTTON]
+        self.assertEqual({(v["grp"], v["product"]) for v in gifts},
+                         {(vg.CART, "cart_first"), (vg.TRIAL, None), (vg.PAST, None), (vg.LOST, "lost_price")})
+        self.assertLessEqual({v["grp"] for v in gifts} - {vg.CART}, set(vg.UNPAID))
+        fits = lambda product: campaign.variant_for(1, "2026-12-25", vg.CART, {"товар": product}, gifts, None)   # noqa: E731
+        self.assertIsNotNone(fits("cart_first"))
+        self.assertIsNone(fits("cart_again"))
 
     def soon(self, **kw):
         return {u: p for u, (g, p) in self.picked(**kw).items() if g == vg.SOON}
@@ -256,7 +267,7 @@ class GroupsTest(Base):
 class TextsTest(Base):
     def test_every_text_waits_for_approval_and_reads_well(self):
         rows = [v for v in campaign.variants(self.db, ("pending", "active", "off")) if v["grp"].startswith("vpn_")]
-        self.assertEqual({(v["grp"], v["product"]) for v in rows}, set(vg.base_texts()))
+        self.assertEqual({(v["grp"], v["product"]) for v in rows}, set(vg.base_texts()) | {(vg.CART, "cart_first")})
         for v in rows:
             self.assertEqual(v["status"], "pending")
             self.assertIsNone(campaign.check_variant(v["grp"], v["text"], v["button"]))
@@ -266,7 +277,18 @@ class TextsTest(Base):
                 self.assertNotIn(bad, body.lower() if bad != "Buddy" else body)
             self.assertLessEqual(len(body), 170)
         self.assertEqual(len({v["text"] for v in rows}), len(rows))
-        self.assertEqual({v["product"] for v in rows if v["note"]}, {"noapp"})          # подсказка — только у одного
+        self.assertEqual({v["product"] for v in rows if v["note"] and v["button"] != vg.GIFT_BUTTON}, {"noapp"})
+        self.assertEqual({v["note"] for v in rows if v["button"] == vg.GIFT_BUTTON}, {vg.GIFT_NOTE})
+
+    def test_gift_letter_has_the_gift_icon_and_opens_prices(self):
+        for group, product, text, label, why in vg.EXTRA:
+            if why != vg.GIFT:
+                continue
+            blocks = campaign.rich_message(text.replace("{имя}", "Аня"), group, label, product=product)["blocks"]
+            self.assertEqual(blocks[0]["text"][0], campaign._emoji(*vg.HEAD[vg.INVITE]), group)
+            self.assertEqual(blocks[-1]["buttons"][0]["url"], vg.BOT_URL + vg.START_RENEW)
+            self.assertIn("**подарок в Telegram**", text)       # какой именно — не пишем: Telegram меняет каталог
+            self.assertIn("перв", text)
 
     def test_every_letter_has_its_own_emoji_and_preview_picture(self):
         icons = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "icons")
@@ -286,14 +308,14 @@ class TextsTest(Base):
 
     def test_button_says_what_it_opens(self):
         prices = {b for g, p, _, b, _ in vg.EXTRA if vg.button_target(g, p) == {"url": vg.BOT_URL + vg.START_RENEW}}
-        self.assertEqual(prices | {vg.PRODUCT_TEXTS[(vg.LOST, "lost_price")][1]}, {"Выбрать тариф"})
+        self.assertEqual(prices | {vg.PRODUCT_TEXTS[(vg.LOST, "lost_price")][1]}, {"Выбрать тариф", vg.GIFT_BUTTON})
 
     def test_new_letters_start_with_something_good(self):
         fresh = [text for _, _, text, *_ in vg.EXTRA] + [vg.TEXTS[vg.LOST], vg.PRODUCT_TEXTS[(vg.LOST, "lost_price")][0]]
         for text in fresh:
             for sad in ("законч", "выключил", "не успели", "перестал", "не подключ", "не оплат", "остановились"):
                 self.assertNotIn(sad, text.lower())
-        self.assertEqual({(g, p) for g, p, *_ in vg.EXTRA} - set(vg.base_texts()), set())   # для тех же людей, что и первые
+        self.assertEqual({(g, p) for g, p, *_ in vg.EXTRA} - set(vg.base_texts()), {(vg.CART, "cart_first")})   # остальные — для тех же людей, что и первые
 
     def test_letters_speak_of_apps_and_not_of_sites(self):
         for key, (text, _) in vg.base_texts().items():

@@ -125,12 +125,13 @@
   }
 
   // Письма по списку всех людей VPN берут рисунки других писем (vpngroups.LIKE).
-  const VPN_LIKE = { join: 'cart', free: 'invite', past: 'trial', old: 'many', lost_friend: 'invite', lost_price: 'noapp' };
+  const VPN_LIKE = { join: 'cart', free: 'invite', past: 'trial', old: 'many', lost_friend: 'invite', lost_price: 'noapp', cart_first: 'cart', cart_again: 'cart' };
 
   /** «Посоветуйте другу» и письма VPN-бота: в Telegram перед заголовком анимированный значок (reffriend.ICONS,
    *  vpngroups.HEAD), здесь — он же картинкой. */
-  function pictureIcon(grp, product) {
-    const name = isFriend(grp) ? 'friend-' + (['inviter', 'came', 'fresh'].includes(product) ? product : 'regular')
+  function pictureIcon(grp, product, label) {
+    const name = grp.startsWith('vpn_') && label === 'Купить и получить подарок' ? 'vpn-invite' :      // vpngroups.GIFT_BUTTON
+      isFriend(grp) ? 'friend-' + (['inviter', 'came', 'fresh'].includes(product) ? product : 'regular')
       : grp.startsWith('vpn_') ? 'vpn-' + (VPN_LIKE[product] || product || VPN_LIKE[grp.slice(4)] || grp.slice(4)) : '';      // vpngroups.HEAD
     if (!name) return null;
     const img = el('img', 'wb-head-emoji');
@@ -175,7 +176,7 @@
       lines[0] = head + ' ' + lines[0];
     }
     lines.forEach((source, i) => bubble.append(line(source, i === 0 && lines.length > 1 ? 'wb-msg-head' : 'wb-msg-text', grp)));
-    const logo = pictureIcon(grp, group.product) || serviceLogo(grp, group.product);
+    const logo = pictureIcon(grp, group.product, group.button) || serviceLogo(grp, group.product);
     if (logo && bubble.firstChild) bubble.firstChild.prepend(logo);
     if (grp === 'cart' && group.product === 'stars_regular') {   // сначала — подписка на канал скидки
       const sub = el('span', 'wb-msg-btn', 'Подписаться на канал');

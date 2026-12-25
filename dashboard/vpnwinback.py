@@ -261,7 +261,8 @@ def _cart(pays, acts, t, arm, who=None):
             return None
     label, after = arm(vg.CART)
     age = _days(t, seen)
-    return (vg.CART, seen, label, {}, age - after < FRESH_DAYS) if after <= age <= CART_MAX else None
+    params = {"товар": "cart_again" if pays or (who is not None and who.payments) else "cart_first"}   # подарок — только за первую покупку
+    return (vg.CART, seen, label, params, age - after < FRESH_DAYS) if after <= age <= CART_MAX else None
 
 
 def _back(pays, acts, t, arm, who=None):

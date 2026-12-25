@@ -49,6 +49,7 @@ PRODUCTS = {
     SETUP: {"silent": "не ответили, есть ли приложение", "noapp": "нет приложения"},
     SOON: {"soon_many": "платят 2-й раз и дольше", "soon_once": "первый срок", "soon_holiday": "срок выйдет в новогодние праздники"},
     LOST: {"lost_friend": "половина: 3 дня за друга", "lost_price": "половина: месяц за деньги"},
+    CART: {"cart_first": "ни разу не платили", "cart_again": "уже платили раньше"},   # первый текст группы — для всех
 }
 BASE_PRODUCT = {BACK: "outage", SETUP: "silent", SOON: "soon_many", LOST: "lost_friend"}   # для кого первый текст группы
 LABELS = {product: title for group in PRODUCTS.values() for product, title in group.items()}
@@ -156,6 +157,23 @@ EXTRA = tuple((group, product, "Привет, {имя}!\n" + text, button, _LIVE
                 "сериалом ваш. Месяц " + _MONTH + ".", TARIFF),
 ))
 
+# Подарок за первую покупку дарит сам VPN-бот (владелец, 25.12.2026; проверено по операциям бота в Telegram). Обещаем
+# только тем, кто ни разу не платил. Какой именно подарок, не пишем: медведя за 15 звёзд Telegram убрал 24.12.2026,
+# бот переходит на сердечко. «Только сегодня» тоже не пишем: бот дарит в любой день.
+GIFT, GIFT_BUTTON = "подарок за первую покупку", "Купить и получить подарок"
+GIFT_NOTE = "Одобрите, когда VPN-бот снова дарит подарок за первую покупку, в том числе при оплате рублями"
+_GIFT = "**подарок в Telegram**"
+EXTRA += tuple((group, product, "Привет, {имя}!\n" + text, GIFT_BUTTON, GIFT) for group, product, text in (
+    (CART, "cart_first", "Вы уже выбирали VPN, а у нас для вас " + _GIFT + "! Бот пришлёт его сразу после первой покупки. "
+                         "Автопродление можно отключить в любой момент."),
+    (TRIAL, None, "Понравилось с VPN? Оставьте его себе, и бот сразу пришлёт вам " + _GIFT + " за первую покупку! Целый месяц "
+                  + _MONTH + "."),
+    (PAST, None, "У нас для вас " + _GIFT + "! Бот пришлёт его сразу после первой покупки VPN. Ролики, сериалы и звонки близким "
+                 "снова под рукой, месяц " + _MONTH + "."),
+    (LOST, "lost_price", "Для вас есть " + _GIFT + "! Бот пришлёт его сразу после первой покупки VPN и поможет всё подключить "
+                         "за пару минут. Месяц " + _MONTH + "."),
+))
+
 # Значок перед приветствием — свой набор «Buddy — на экране» (t.me/addemoji/BuddyRobot_by_Buddy_vpnbot, исходники в
 # previews/vpn-emoji-2): то, ради чего человеку VPN, — рилсы, фильмы, переписка, видеозвонок на телефоне и ноутбуке.
 # (анимированный, обычный — для уведомлений). Ключ — «товар» текста, а если его нет — группа. Те же рисунки для
@@ -204,7 +222,14 @@ for _g in GROUPS:
     _g.update(bot=BOT, text=TEXTS[_g["key"]], button=BUTTONS[_g["key"]], new=True)
 
 
-def head(group, product=None):
+def note_for(group, product, label):
+    """Подсказка рядом с письмом, пока оно ждёт «Одобрить»."""
+    return GIFT_NOTE if label == GIFT_BUTTON else NOTES.get((group, product))
+
+
+def head(group, product=None, label=None):
+    if label == GIFT_BUTTON:
+        return HEAD[INVITE]                       # рисунок подарка
     return HEAD.get(product) or HEAD.get(group) or HEAD["once"]
 
 

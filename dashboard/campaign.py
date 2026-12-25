@@ -656,7 +656,7 @@ def rich_message(text, group, label, months=None, product=None, gift=None, card=
     elif bot == "gram":
         head = _emoji(*GRAM_HEAD)
     elif bot == vpngroups.BOT:
-        head = _emoji(*vpngroups.head(group, product))
+        head = _emoji(*vpngroups.head(group, product, label))
     else:
         head = head_icon(product, gift) if product in PRODUCT_ACTIONS else \
             (_emoji(*HEAD_EMOJI[group]) if group in HEAD_EMOJI else None)
@@ -787,7 +787,7 @@ def variants(db, statuses=("active",)):
     cols = ("id", "grp", "text", "button", "status", "source", "why", "created", "decided", "product")
     rows = [dict(zip(cols, r)) for r in db.execute("SELECT " + ", ".join(cols) + " FROM wb_variants WHERE status IN (%s) "
                                                    "ORDER BY id" % marks, statuses)]
-    return [dict(v, note=vpngroups.NOTES.get((v["grp"], v["product"])) if v["status"] == "pending" else None) for v in rows]
+    return [dict(v, note=vpngroups.note_for(v["grp"], v["product"], v["button"]) if v["status"] == "pending" else None) for v in rows]
 
 
 def propose(db, group, text, button, why, source, now, product=None):
