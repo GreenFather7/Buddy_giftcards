@@ -3,6 +3,8 @@
 По профилю со входа GPT (gptpeople: заходы, отказы бота по задачам, остаток бесплатного, баланс, тариф, пакеты)
 и оплатам GPT (gpt_pays). Человек попадает в одну группу, по старшинству:
   gpt_plan    — тариф Plus или Pro кончается через 1–3 дня; пока тариф действует, другого не пишем;
+  gpt_regular — ни разу не платил, а запросы были в 5 и больше из последних 14 дней, и бот отказывал в фото или вопросах:
+                предлагаем Plus, раз в REGULAR_EVERY дней; пока этих текстов не одобрили — как все, по группам ниже;
   gpt_limit   — бот отказал (кончилось бесплатное или нет токенов) 1–2 дня назад, не позже LIMIT_MAX_DAYS, и человек
                 после этого ничего не купил: текст — про задачу, в которой отказывали чаще всего; чат и картинки —
                 только если их бесплатное кончилось сейчас (обновляется по понедельникам, старые отказы — не повод);
@@ -29,6 +31,8 @@ FRESH_DAYS = 2            # как winback.FRESH_DAYS
 RHYTHM_MIN = 7
 LAPSING_FROM = 60
 DORMANT_MAX = 3 * 365
+REGULAR_EVERY = 60        # «постоянным» про Plus — не чаще
+REGULAR_WINDOW = 14       # за сколько последних дней (с сегодняшним) считаем дни с запросами
 LIMIT_EVERY = 21          # «упёрся в лимит» одному человеку — не чаще
 LIMIT_MAX_DAYS = 7        # отказ старше — уже не про то, что человек хочет сейчас
 QUIET_EVERY = 30
@@ -168,6 +172,22 @@ def _plan(p, t, arm):
     return ("gpt_plan", end - timedelta(days=PLAN_DAYS), label, params, ahead - _days(end, t) < FRESH_DAYS)
 
 
+def active_days(con, t):
+    """Во сколько из последних REGULAR_WINDOW дней у человека были выполненные запросы: {человек: дней}."""
+    since = (t.date() - timedelta(days=REGULAR_WINDOW - 1)).isoformat()
+    return dict(con.execute("SELECT user_id, COUNT(DISTINCT substr(at,1,10)) FROM gpt_gens WHERE status='completed' "
+                            "AND at>=? AND day>=date(?, '-1 day') GROUP BY user_id", (since, since)))
+
+
+def _regular(p, t, days, arm):
+    """Почти каждый день в боте, бесплатного не хватало, но не платил: про фото — если отказывали в фото."""
+    product = "regular_photo" if p["image"] else "regular_ask" if p["chat"] else None
+    label, least = arm(gptgroups.REGULAR)
+    if product is None or p.get("payer") or days < least:
+        return None
+    return (gptgroups.REGULAR, t - timedelta(days=REGULAR_EVERY), label, {"товар": product}, False)
+
+
 def _limit(p, t, paid_last, arm):
     if not p["hit"] or p["last_hit"] is None:
         return None
@@ -235,14 +255,17 @@ def _first(p, t, arm):
     return ("gpt_first", datetime.min, label, {"товар": "idle" if idle else "used"}, age - after < FRESH_DAYS)
 
 
-def reason(p, t, pays, arm):
+def reason(p, t, pays, arm, days=0):
     """Группа человека сейчас: (группа, с какого момента «уже выбирали», срок, подстановки, свежий) или None.
-    pays — (начала покупок, последняя, что брал последним) в GPT или None."""
+    pays — (начала покупок, последняя, что брал последним) в GPT или None; days — дней с запросами (active_days)."""
     plan = _plan(p, t, arm) if p else None
     if plan == "active":
         return None
     if plan:
         return plan
+    regular = _regular(p, t, days, arm) if p and not pays else None
+    if regular:
+        return regular
     paid_last = pays[1] if pays else None
     hit = _limit(p, t, paid_last, arm) if p else None
     if hit:
@@ -259,11 +282,12 @@ def reason(p, t, pays, arm):
     return (_quiet(p, t, arm) or _first(p, t, arm)) if p else None
 
 
-def picks(con, t, past, blocked, arm_weights=None, last_any=None):
+def picks(con, t, past, blocked, arm_weights=None, last_any=None, regular=True):
     """Все, кого GPT-бот может выбрать сегодня (без лимитов и токена): [(user_id, группа, qty, срок, подстановки,
     свежий)]. past — прошлые выборы {человек: [(группа, когда)]}, blocked — {(человек, бот)}, last_any — последняя
-    покупка в ботах звёзд, Steam и Gram (None — посчитать самим)."""
+    покупка в ботах звёзд, Steam и Gram (None — посчитать самим). regular — пишем ли сейчас «постоянным» про Plus."""
     people = _people(con)
+    days = active_days(con, t) if regular else {}
     visits, last, title = _pays(con)
     last_any = _orders_last(con) if last_any is None else last_any
     skip = admins(con) | gptjourney.blocked(con)          # админы и кто заблокировал GPT-бот
@@ -276,7 +300,9 @@ def picks(con, t, past, blocked, arm_weights=None, last_any=None):
             continue
         p = people.get(uid)
         pays = (visits[uid], last[uid], title.get(uid)) if uid in visits else None
-        found = reason(p, t, pays, lambda group, uid=uid: campaign.arm_for(uid, group, arm_weights))
+        asked = any(r == gptgroups.REGULAR and _days(t, at) < REGULAR_EVERY for r, at in mine)   # про Plus уже писали
+        found = reason(p, t, pays, lambda group, uid=uid: campaign.arm_for(uid, group, arm_weights),
+                       0 if asked else days.get(uid, 0))
         if not found:
             continue
         group, since, label, params, fresh = found

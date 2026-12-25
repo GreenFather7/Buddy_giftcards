@@ -105,7 +105,7 @@
     if (grp.startsWith('steam_') || product === 'games') return '';   // у игр и карт — логотип сервиса (serviceLogo)
     if (grp.startsWith('gram_')) return '💎';
     if (grp === 'cart' && product === 'bear') return '🧸';      // медведя ещё не дарили: медведь в подарок
-    if (isFriend(grp) || grp.startsWith('vpn_')) return '';     // анимированный значок картинкой (pictureIcon)
+    if (isFriend(grp) || grp.startsWith('vpn_') || grp === 'gpt_regular') return '';     // анимированный значок картинкой (pictureIcon)
     return PRODUCT_HEAD[product] || HEAD_EMOJI[grp] || '';
   }
 
@@ -127,11 +127,12 @@
   // Письма по списку всех людей VPN берут рисунки других писем (vpngroups.LIKE).
   const VPN_LIKE = { join: 'cart', free: 'invite', past: 'trial', old: 'many', lost_friend: 'invite', lost_price: 'noapp', cart_first: 'cart', cart_again: 'cart' };
 
-  /** «Посоветуйте другу» и письма VPN-бота: в Telegram перед заголовком анимированный значок (reffriend.ICONS,
+  /** «Посоветуйте другу», «постоянные» GPT-бота (gptgroups.HEAD) и письма VPN-бота: в Telegram перед заголовком анимированный значок (reffriend.ICONS,
    *  vpngroups.HEAD), здесь — он же картинкой. */
   function pictureIcon(grp, product, label) {
     const name = grp.startsWith('vpn_') && label === 'Купить и получить подарок' ? 'vpn-invite' :      // vpngroups.GIFT_BUTTON
       isFriend(grp) ? 'friend-' + (['inviter', 'came', 'fresh'].includes(product) ? product : 'regular')
+      : grp === 'gpt_regular' ? 'gpt-' + (product || 'regular_photo')
       : grp.startsWith('vpn_') ? 'vpn-' + (VPN_LIKE[product] || product || VPN_LIKE[grp.slice(4)] || grp.slice(4)) : '';      // vpngroups.HEAD
     if (!name) return null;
     const img = el('img', 'wb-head-emoji');
@@ -185,6 +186,7 @@
     }
     const btn = el('span', 'wb-msg-btn', group.button);
     btn.title = isFriend(grp) || grp === 'vpn_invite' || group.product === 'lost_friend' ? 'Кнопка открывает выбор друга: сообщение со ссылкой уже готово'
+      : grp === 'gpt_regular' ? 'Кнопка сразу открывает в GPT-боте тариф Plus'
       : grp.startsWith('gpt_') ? 'Кнопка открывает GPT-бота (он получит /start и покажет своё меню)'
       : grp === 'vpn_free' || group.product === 'silent' ? 'Кнопка открывает VPN-бота: он спросит, есть ли приложение, и включит 3 дня'
       : grp.startsWith('vpn_') ? 'Кнопка открывает VPN-бота: ' + (group.product === 'noapp' ? 'как установить приложение'

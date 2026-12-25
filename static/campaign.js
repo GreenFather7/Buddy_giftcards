@@ -148,6 +148,7 @@
   const FOR_CART = { stars_regular: 'для обычной цены звёзд', stars: 'для цены подписчика', premium: 'для Premium',
     gift: 'для подарков', bear: 'медведя ещё не дарили' };
   // GPT-бот (gptgroups.py): во что упёрся, упирался ли затихший в лимит, пользовался ли новичок ботом.
+  const FOR_GPT_REGULAR = { regular_photo: 'не хватило фото', regular_ask: 'не хватило вопросов' };
   const FOR_GPT_LIMIT = { image: 'для картинок', video: 'для видео', music: 'для музыки', voice: 'для голоса', chat: 'для чата' };
   const FOR_GPT_QUIET = { hit: 'упирались в лимит', plain: 'в лимит не упирались' };
   const FOR_GPT_FIRST = { used: 'пользовались ботом', idle: 'ничего не спросили' };
@@ -158,7 +159,7 @@
   const FOR_VPN_LOST = { lost_friend: 'половине: позвать друга', lost_price: 'половине: месяц за деньги' };
   const FOR_VPN_CART = { cart_first: 'ни разу не платили', cart_again: 'уже платили раньше' };
   const FOR = Object.assign({}, FOR_VPN_BACK, FOR_VPN_SETUP, FOR_VPN_SOON, FOR_VPN_LOST, FOR_VPN_CART, FOR_STARS, FOR_STEAM, { stars_regular: FOR_CART.stars_regular, premium: FOR_CART.premium,
-    bear: FOR_CART.bear }, FOR_REF, FOR_FRIEND, FOR_GPT_LIMIT, FOR_GPT_QUIET, FOR_GPT_FIRST);
+    bear: FOR_CART.bear }, FOR_REF, FOR_FRIEND, FOR_GPT_REGULAR, FOR_GPT_LIMIT, FOR_GPT_QUIET, FOR_GPT_FIRST);
 
   function forOptions(groupKey) {
     if (groupKey === 'rhythm' || groupKey === 'second') return FOR_STARS;
@@ -167,6 +168,7 @@
     if (groupKey === 'ref_invite') return FOR_REF;
     if (groupKey === 'ref_friend') return FOR_FRIEND;
     if (groupKey === 'steam_friend' || groupKey === 'gram_friend') return { fresh: FOR_FRIEND.fresh, regular: FOR_FRIEND.regular };
+    if (groupKey === 'gpt_regular') return FOR_GPT_REGULAR;
     if (groupKey === 'gpt_limit') return FOR_GPT_LIMIT;
     if (groupKey === 'gpt_quiet') return FOR_GPT_QUIET;
     if (groupKey === 'gpt_first') return FOR_GPT_FIRST;

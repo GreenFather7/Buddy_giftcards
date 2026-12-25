@@ -212,6 +212,47 @@ class PickTest(Base):
         self.assertEqual(got[5][1]["товар"], "used")
         self.assertNotIn(6, got)
 
+    def gens(self, uid, days, status="completed"):
+        """Запросы человека в каждый из дней назад days."""
+        for n in days:
+            at = ago(n)
+            self.db.execute("INSERT INTO gpt_gens(user_id,started_raw,task,model,day,at,status) VALUES(?,?,?,?,?,?,?)",
+                            (uid, at + status, "chat", "m", at[:10], at, status))
+
+    def test_regulars_are_offered_plus_from_the_start_day(self):
+        soon = "2026-12-29 17:30:00"
+        week = range(-13, -6)                                                      # 22–29 декабря: семь дней подряд
+        self.person(1, hit=1, image=2, chat=3, last_hit=ago(-12), seen=ago(-12))  # не хватило и фото, и вопросов
+        self.person(2, hit=1, chat=1, last_hit=ago(-12), seen=ago(-12))
+        self.person(3, hit=1, image=1, last_hit=ago(-12), seen=ago(-12))          # четыре дня — ещё не постоянный
+        self.person(4, seen=ago(-12))                                             # бесплатного хватает
+        self.person(5, hit=1, image=1, last_hit=ago(-12), seen=ago(-12))          # платил
+        self.person(6, hit=1, image=1, last_hit=ago(-12), seen=ago(-12), payer=1)
+        self.person(7, hit=1, image=1, last_hit=ago(-12), seen=ago(-12))          # запросы сорвались
+        self.person(8, hit=1, image=1, last_hit=ago(-12), seen=ago(-12), plan="plus", plan_until=ago(-30))
+        for uid in (1, 2, 4, 5, 6, 8):
+            self.gens(uid, week)
+        self.gens(3, range(-12, -8))
+        self.gens(7, week, "failed")
+        self.gpt_pay(5, ago(20))
+        got = {u: (r, p.get("товар")) for u, (r, p) in self.picked(soon).items() if r == gptgroups.REGULAR}
+        self.assertEqual(got, {1: (gptgroups.REGULAR, "regular_photo"), 2: (gptgroups.REGULAR, "regular_ask")})
+        early = self.picked("2026-12-28 17:30:00")
+        self.assertNotIn(gptgroups.REGULAR, {r for r, _ in early.values()})        # раньше срока — никому
+        self.db.execute("INSERT INTO winback(day,user_id,reason,control,at,sent) VALUES('2026-12-19',1,?,0,?,?)",
+                        (gptgroups.REGULAR, ago(-3), ago(-3)))
+        again = {u for u, (r, _) in self.picked(soon).items() if r == gptgroups.REGULAR}
+        self.assertEqual(again, {2})                                               # уже писали — два месяца не повторяем
+
+    def test_regulars_stay_in_other_groups_until_their_text_is_approved(self):
+        soon = "2026-12-29 17:30:00"
+        self.person(1, hit=1, video=2, chat=1, last_hit=ago(-10.9), seen=ago(-12))  # вчера-позавчера отказ в видео
+        self.gens(1, range(-13, -6))
+        other = lambda uid, group, params: group in ("gpt_limit",)                 # noqa: E731
+        self.assertEqual(self.picked(soon, allow=other)[1][0], "gpt_limit")
+        both = lambda uid, group, params: group in ("gpt_limit", gptgroups.REGULAR)   # noqa: E731
+        self.assertEqual(self.picked(soon, allow=both)[1][0], gptgroups.REGULAR)
+
     def test_common_rules_across_bots(self):
         self.person(1, hit=1, image=2, last_hit=ago(1, 2), photo_out=1)
         self.buy(1, ago(1))                                                          # только что купил звёзды
@@ -253,7 +294,11 @@ class FlowTest(Base):
         for key, text, button in texts:
             self.assertIsNone(campaign.check_variant(key, text, button), key)
             head, body = text.split("\n", 1)
-            self.assertRegex(head, r"^\S+ Привет, \{имя\}!$")                          # значок — перед заголовком
+            if key == gptgroups.REGULAR:
+                self.assertEqual(head, "Привет, {имя}!")                               # значок — анимированный, из HEAD
+                self.assertNotIn("₽", text)
+            else:
+                self.assertRegex(head, r"^\S+ Привет, \{имя\}!$")                      # значок — перед заголовком
             self.assertFalse([c for c in body if ord(c) >= 0x1F300 or c in "✨⏳"], text)   # в самом тексте значков нет
             self.assertNotIn("—", text)
             self.assertNotIn("токен", text.lower())                                   # про то, что сделать, а не про токены
@@ -270,6 +315,21 @@ class FlowTest(Base):
         bare = campaign.rich_message(campaign.fill(gptgroups.TEXTS["gpt_balance"], {"остаток": "5 токенов"}), "gpt_balance", "x")
         self.assertEqual("".join(bare["blocks"][0]["text"]), "🎁 Привет!")              # без имени — «🎁 Привет!»
         self.assertNotIn("custom_emoji", json.dumps(bare))
+
+    def test_regulars_letter_has_own_icon_and_opens_plus(self):
+        self.approve(gptgroups.REGULAR)
+        found = {v["product"]: v for v in campaign.variants(self.db) if v["grp"] == gptgroups.REGULAR}
+        self.assertEqual(set(found), set(gptgroups.REGULARS))
+        for product, v in found.items():
+            blocks = sender.message(v, {"имя": "Аня", "товар": product})["rich_message"]["blocks"]
+            self.assertEqual([b["type"] for b in blocks], ["heading", "paragraph", "buttons"])
+            self.assertEqual(blocks[0]["text"][0]["custom_emoji_id"], gptgroups.HEAD[product][0])
+            self.assertEqual("".join(blocks[0]["text"][1:]), " Привет, Аня!")
+            press = blocks[-1]["buttons"][0]
+            self.assertEqual((press["text"], press["callback_data"]), ("Подключить Plus", "tr:plus"))
+            self.assertNotIn("url", press)
+            icon = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "icons", "gpt-%s.webp" % product)
+            self.assertTrue(os.path.exists(icon), icon)                               # картинка для вкладки
 
     def test_service_start_refreshes_texts(self):
         from dashboard.__main__ import seed_texts

@@ -231,7 +231,7 @@ PRODUCT_TEXTS.update(gptgroups.PRODUCT_TEXTS)
 PRODUCT_TEXTS.update(vpngroups.PRODUCT_TEXTS)
 PRODUCT_TEXTS.update({(group, product): (text, reffriend.BUTTON) for group in reffriend.GROUPS
                       for product, text in reffriend.TEXTS.items() if group == reffriend.GROUP or product in reffriend.BOT_PRODUCTS})
-GPT_WHY = {"gpt_limit": "упёрся: ", "gpt_quiet": "затих, ", "gpt_first": "новичок: ", **vpngroups.WHY}
+GPT_WHY = {gptgroups.REGULAR: "часто заходят, ", "gpt_limit": "упёрся: ", "gpt_quiet": "затих, ", "gpt_first": "новичок: ", **vpngroups.WHY}
 # Прошлые версии этих текстов → нынешние (с надписью кнопки), пока они никому не уходили.
 PRODUCT_EARLIER = {
     ("rhythm", "gift"): ("Привет, {имя}!\nВ прошлый раз вы дарили подарок. Подарим ещё один?",),
@@ -598,8 +598,8 @@ def button(group, label, premium=PREMIUM_EMOJI, bare=False, product=None):
     в сообщении один значок, и если анимированный эмодзи уже есть в тексте, на кнопке его не ставим.
     У ботов Steam и Gram кнопка всегда без значка: значок товара — в заголовке."""
     bot = bot_of(group)
-    if bot == gptgroups.BOT:                       # разделов GPT-бота не знаем: ссылка на него (бот получит /start)
-        return {"text": label, "style": BUTTON_STYLE, "url": gptgroups.BOT_URL}
+    if bot == gptgroups.BOT:                       # ссылка на бота (он получит /start), у «постоянных» — тариф Plus
+        return {"text": label, "style": BUTTON_STYLE, **gptgroups.button_target(group)}
     if bot == vpngroups.BOT:                       # ссылка с меткой: бот сразу открывает продление (или меню)
         return {"text": label, "style": BUTTON_STYLE, **vpngroups.button_target(group, product)}
     if bot != "stars":
@@ -657,6 +657,8 @@ def rich_message(text, group, label, months=None, product=None, gift=None, card=
         head = _emoji(*GRAM_HEAD)
     elif bot == vpngroups.BOT:
         head = _emoji(*vpngroups.head(group, product, label))
+    elif group == gptgroups.REGULAR:            # свой анимированный значок GPT-бота; у остальных его групп — в тексте
+        head = _emoji(*gptgroups.HEAD.get(product, gptgroups.HEAD[gptgroups.BASE_PRODUCT[group]]))
     else:
         head = head_icon(product, gift) if product in PRODUCT_ACTIONS else \
             (_emoji(*HEAD_EMOJI[group]) if group in HEAD_EMOJI else None)

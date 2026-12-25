@@ -429,7 +429,10 @@ def pick(con, now, arm_weights=None, sending_on=False, allow=None):
                 continue
             if uid not in best or TIER[reason] < TIER[best[uid][1]]:
                 best[uid] = (uid, reason, qty, arm, params, fresh)
-    gpt = [item for item in gptwinback.picks(con, t, past, blocked, arm_weights, last_any)
+    # «Постоянным» про Plus — с REGULAR_FROM и когда одобрен хоть один их текст; до этого они — в группах, как все.
+    regular = now[:10] >= gptgroups.REGULAR_FROM and any(
+        allow is None or allow(0, gptgroups.REGULAR, {"товар": product}) for product in gptgroups.REGULARS)
+    gpt = [item for item in gptwinback.picks(con, t, past, blocked, arm_weights, last_any, regular)
            if allow is None or allow(item[0], item[1], item[4])]
     vpn = [item for item in vpnwinback.picks(con, t, past, blocked, arm_weights, last_any)
            if allow is None or allow(item[0], item[1], item[4])]
