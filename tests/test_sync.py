@@ -55,7 +55,7 @@ class FakeApi:
         return {"server_time": time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() + 3 * 3600)),
                 "tables": {name: {"approx_rows": len(rows)} for name, (_, rows) in self.tables[section].items()}}
 
-    def rows(self, table, after=None, limit=20000, section=""):
+    def rows(self, table, after=None, limit=20000, section="", patient=True):
         self._check(section or "main", section + "/data/" + table)
         cols, rows = self.tables[section][table]
         rest = sorted((r for r in rows if r[0] > (after or 0)), key=lambda r: r[0])

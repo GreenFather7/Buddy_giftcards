@@ -306,6 +306,7 @@ class Store:
         self.db.commit()
         self._lock = threading.Lock()
         self.version = int(self.get_meta("version", "1"))
+        self.sales = 0             # растёт с каждой новой оплатой: её ждёт открытая страница
         self.ready = self.get_meta("ready") == "1"
         self.usdt_rub = float(self.get_meta("usdt_rub", "0") or 0)
         self.ton_usd = float(self.get_meta("ton_usd", "0") or 0)
@@ -410,6 +411,14 @@ class Store:
         self.version += 1
         self.set_meta("version", self.version)
         self.db.commit()
+
+    def sold(self):
+        """Записали новую оплату: страница, которая ждёт её (web.py), получит ответ сразу."""
+        self.bump()
+        self.sales += 1            # после записи: кто увидел новый счёт, увидит и саму оплату
+
+    def newest_sale(self):
+        return self.db.execute("SELECT MAX(seen) FROM orders").fetchone()[0]
 
     def now(self):
         """Текущее время сервера базы (все даты в данных — в нём)."""

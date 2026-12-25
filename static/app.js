@@ -120,7 +120,7 @@
 
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const S = {
-    meta: { labels: {}, gifts: {} }, now: null, first: null, version: null, live: null,
+    meta: { labels: {}, gifts: {} }, now: null, first: null, version: null, reloadAt: 0, live: null,
     trail: [{ preset: '30d' }], filter: null,
     metric: 'rub', grain: 'auto', view: 'chart', against: 'day', by: 'product', bsort: 'rub',
     tab: 'buyers', sort: 'rub', dir: 'desc', q: '', rows: [], total: 0,
@@ -164,11 +164,11 @@
 
   // ---------- сеть ----------
   // Адреса относительные: страница работает и в корне сайта, и в подпапке (например /stats/).
-  async function get(path, params) {
+  async function get(path, params, signal) {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(params || {})) if (value != null && value !== '') query.set(key, value);
     const tail = query.toString();
-    const resp = await fetch('api/' + path + (tail ? '?' + tail : ''), { headers: { Accept: 'application/json' } });
+    const resp = await fetch('api/' + path + (tail ? '?' + tail : ''), { headers: { Accept: 'application/json' }, signal });
     if (resp.status === 401) showLogin();
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     return resp.json();
@@ -1529,25 +1529,45 @@
     else {
       const note = botsNote(sync.bots);
       if (note) setSync(note.kind, note.text, note.hint);
-      else setSync('ok', 'Онлайн', 'Новые оплаты подтягиваются каждые ' + sync.poll + ' с.');
+      else setSync('ok', 'Онлайн', 'Новые оплаты появляются сами, через пару секунд после выдачи.');
     }
-    if (S.version !== sync.version || dayChanged) {
+    // Счётчик, лента и кометы живут от каждой оплаты; графики и списки ниже — не чаще раза в RELOAD_MS.
+    if (dayChanged || (S.version !== sync.version && Date.now() - S.reloadAt > RELOAD_MS)) {
       S.version = sync.version;
+      S.reloadAt = Date.now();
       reload();
     }
   }
 
-  let tickTimer = 0, ticking = false;
+  // Сервер держит запрос живого экрана, пока не придёт оплата (не дольше 10 секунд), — поэтому она видна сразу.
+  const POLL_MS = 10000, NEXT_MS = 1000, RELOAD_MS = 30000, ANSWER_MS = 30000;
+  let tickTimer = 0, ticking = false, waiting = null, liveMark = null;
+  async function getLive() {
+    const asked = liveMark, began = Date.now(), request = new AbortController();
+    const limit = setTimeout(() => request.abort(), ANSWER_MS);   // связь пропала молча — спросим заново
+    waiting = request;
+    try {
+      const live = await get('live', { mark: asked }, request.signal);
+      liveMark = live.mark;
+      // Ответил сразу и без новостей — сервер больше не держит запросы: спрашиваем редко.
+      const held = live.mark !== asked || Date.now() - began > NEXT_MS;
+      return { live, wait: held ? NEXT_MS : POLL_MS };
+    } finally {
+      clearTimeout(limit);
+      waiting = null;
+    }
+  }
   async function tick() {
     clearTimeout(tickTimer);
     if (locked || ticking) return;
     ticking = true;
-    let wait = 10000;
+    let wait = POLL_MS;
     try {
       if (!S.sessionOk) await checkSession();
       if (!locked) {
         if (!S.metaOk) { S.meta = await get('meta'); S.metaOk = true; }
-        const live = await get('live');
+        const answer = await getLive(), live = answer.live;
+        wait = answer.wait;
         applyLive(live);
         if (Date.now() - S.aiAt > AI_EVERY_MS) loadAI();
         if (Date.now() - S.projAt > PROJ_EVERY_MS) loadProjects();
@@ -1555,7 +1575,8 @@
         if (!live.sync.ready) wait = 3000;
       }
     } catch (err) {
-      if (!locked) offline();
+      liveMark = null;
+      if (!locked && !document.hidden) offline();             // свернули страницу — запрос прервали мы сами
     }
     ticking = false;
     // В фоне не опрашиваем: телефон не тратит батарею, а при возврате обновляемся сразу.
@@ -1734,7 +1755,12 @@
     resizeTimer = setTimeout(() => { if (S.ov) renderChart(); }, 150);
   });
   phone.addEventListener('change', () => { if (S.ov) renderList(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) S.away = true; else tick(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { tick(); return; }
+    S.away = true;
+    liveMark = null;                                          // вернутся — ответ нужен сразу
+    if (waiting) waiting.abort();
+  });
 
   window.addEventListener('popstate', (ev) => {
     const state = ev.state || {};

@@ -90,9 +90,9 @@ class Events:
             return self.store._ts(ts, "gram")
         return str(ts)[:19]
 
-    def pull(self, now):
+    def pull(self, now, between=lambda: None):
         """Один проход: новые события каждого бота (не больше PAGES страниц) и свежие экраны оплаты.
-        Возвращает, сколько событий сохранили."""
+        between — что сделать между страницами (быстрое чтение оплат). Возвращает, сколько событий сохранили."""
         db = self.store.db
         since = _fmt(_epoch(now) - KEEP_DAYS * 86400)
         saved = 0
@@ -110,6 +110,7 @@ class Events:
                     after = str(rows[-1][i])
                 self.store.set_meta(key, after or "")
                 db.commit()
+                between()
                 if nxt is None:
                     break
         self._pay_screens(now)

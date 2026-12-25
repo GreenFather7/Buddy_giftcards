@@ -218,6 +218,48 @@ class OpenTest(WebTest):
         self.assertEqual(self.call("POST", "/api/login", {"password": "что угодно"})[0], 200)
 
 
+class LiveHoldTest(WebTest):
+    """Открытая страница держит запрос живого экрана и узнаёт об оплате сразу."""
+    password = ""
+
+    def setUp(self):
+        super().setUp()
+        self.store.ready = True
+        self.saved = (web.HOLD_SECONDS, web.HOLD_STEP)
+        web.HOLD_SECONDS, web.HOLD_STEP = 1.5, 0.02
+
+    def tearDown(self):
+        web.HOLD_SECONDS, web.HOLD_STEP = self.saved
+        super().tearDown()
+
+    def live(self, mark=""):
+        began = time.time()
+        status, _, body = self.call("GET", "/api/live" + ("?mark=" + mark if mark else ""))
+        self.assertEqual(status, 200)
+        return body, time.time() - began
+
+    def test_answer_comes_with_the_payment_and_not_earlier(self):
+        first, took = self.live()
+        self.assertLess(took, 1)                       # без отметки ответ нужен сразу
+        threading.Timer(0.4, lambda: setattr(self.store, "sales", self.store.sales + 1)).start()
+
+        body, took = self.live(first["mark"])
+
+        self.assertNotEqual(body["mark"], first["mark"])
+        self.assertGreater(took, 0.3)
+        self.assertLess(took, 1.2)
+
+    def test_quiet_time_gives_fresh_figures_with_the_same_mark(self):
+        first, _ = self.live()
+        body, took = self.live(first["mark"])
+        self.assertEqual(body["mark"], first["mark"])
+        self.assertGreater(took, 1.4)
+
+    def test_mark_from_before_a_restart_is_answered_at_once(self):
+        _, took = self.live("abc123-5-0-0")
+        self.assertLess(took, 1)
+
+
 class WalletOnPageTest(WebTest):
     """Остаток USDT на кошельках: приходит вместе с живым экраном и только после входа."""
 

@@ -17,6 +17,7 @@ import typing
 
 from . import winback
 from .client import ApiError, AuthError
+from .fast import Fast
 from .green import EVERY as GREEN_EVERY, RETRY_LATER as GREEN_LATER, RETRY_SOON as GREEN_SOON
 from .store import DATE_COL, FEEDS, USER_TABLES
 
@@ -93,12 +94,20 @@ class Syncer(threading.Thread):
         self._totals = {}
         self._clock_at = {}
         self._bot_totals = {}
+        self.fast = Fast(self)     # новые оплаты — каждые пару секунд, между шагами прохода и в его паузе
 
     # ---- цикл ------------------------------------------------------------
 
     def run(self):
         while not self.stop_event.is_set():
-            self.stop_event.wait(self.cycle())
+            self._rest(self.cycle())
+
+    def _rest(self, pause):
+        """Пауза между проходами: новые оплаты продолжаем читать."""
+        until = time.time() + pause
+        while not self.stop_event.is_set() and time.time() < until:
+            self.fast.tick()
+            self.stop_event.wait(max(0.0, min(until - time.time(), self.fast.wait())))
 
     def cycle(self):
         """Один проход синхронизации. Возвращает, сколько секунд ждать до следующего."""
@@ -116,7 +125,9 @@ class Syncer(threading.Thread):
                 self._tick()
                 self._other_bots()
                 self._refresh_people()
+                self.fast.tick()
                 self._pick_winback()
+                self.fast.tick()
                 self._pull_events()
             else:
                 self._backfill()
@@ -140,7 +151,7 @@ class Syncer(threading.Thread):
         except Exception as exc:  # не даём фоновому потоку умереть
             self.status["error"] = "Сбой синхронизации: %s" % exc
             log.exception("сбой синхронизации")
-        self._undo()
+        self.undo()
         return pause
 
     def _refresh_green(self):
@@ -158,7 +169,7 @@ class Syncer(threading.Thread):
         except Exception:  # фоновый поток не должен умирать из-за чужого отчёта
             wait, text = GREEN_SOON, "сбой чтения отчёта GPT"
             log.exception("smartAIbot: сбой")
-            self._undo()
+            self.undo()
         else:
             self._green_next = time.time() + GREEN_EVERY
             self.status["green"] = {"state": "live", "error": None}
@@ -183,7 +194,7 @@ class Syncer(threading.Thread):
             return
         now = self.store.now()
         try:
-            n = self.events.pull(now)
+            n = self.events.pull(now, self.fast.tick)
             if self._events_day != now[:10]:
                 self.events.cleanup(now)
                 self._events_day = now[:10]
@@ -221,7 +232,7 @@ class Syncer(threading.Thread):
                 self.people.want(uid for (uid,) in self.store.db.execute(
                     "SELECT user_id FROM winback WHERE day=? AND control=0 AND variant IS NOT NULL AND sent IS NULL", (day,)))
 
-    def _undo(self):
+    def undo(self):
         """Отменяет недописанный проход: иначе строки остались бы записанными, а итоги по ним — нет."""
         try:
             self.store.db.rollback()
@@ -314,6 +325,7 @@ class Syncer(threading.Thread):
         while not self.stop_event.is_set():
             cols, rows, nxt = self.client.rows(table, after=after, limit=PAGE, section=section)
             yield cols, rows
+            self.fast.tick()       # страница записана: пока читаем долгие окна, новые оплаты не ждут
             if nxt is None:
                 return
             after = nxt
@@ -339,8 +351,7 @@ class Syncer(threading.Thread):
         now = time.time()
         hours, due = self._due(MAIN, now)
 
-        for cols, rows in self._pages("users", self._last_id("users")):
-            self._save_users(MAIN, cols, rows)
+        self.read_users(MAIN)
         # Новые строки, если сервис долго стоял, и окно последних часов.
         start = min(self._last_id("invoices"), self._window_start("invoices", "date", hours))
         for cols, rows in self._pages("invoices", start):
@@ -351,6 +362,11 @@ class Syncer(threading.Thread):
 
     # Страница ответа API и всё, что из неё следует, — одна короткая запись. Пока ждём сеть, база свободна:
     # рассылка и другие потоки пишут в неё несколько раз в секунду.
+
+    def read_users(self, bot, section=""):
+        """Люди, пришедшие в бота после последнего известного."""
+        for cols, rows in self._pages("users", self._last_id(USER_TABLES[bot]), section):
+            self._save_users(bot, cols, rows)
 
     def _save_users(self, bot, cols, rows):
         store = self.store
@@ -370,14 +386,25 @@ class Syncer(threading.Thread):
         if not rows:
             return
         store.begin()
+        newest = store.newest_sale()
         ids, buyers, days = save(cols, rows)
         if ids:
-            store.derive((), (), buyers, days, more={kind: ids})
-            store.bump()
+            late = set(self.fast.days)               # дни оплат, которые записал быстрый ход
+            store.derive((), (), buyers, days | late, more={kind: ids})
+            if store.newest_sale() != newest:
+                store.sold()
+            else:
+                store.bump()
+            self.fast.days -= late
         else:
             store.db.commit()
 
     # ---- другие боты -------------------------------------------------------
+
+    def is_live(self, bot):
+        """История бота загружена, и его раздел сейчас не на паузе после сбоя."""
+        return bot == MAIN or (self.store.get_meta("bf_done_bot_" + bot) == "1"
+                               and time.time() >= self.paused_until.get(bot, 0))
 
     def _adopted(self, src):
         return self.store.get_meta("bf_done_bot_" + src.bot) == "1"
@@ -402,7 +429,7 @@ class Syncer(threading.Thread):
                 else:
                     self._note(src, "loading", progress=self._bot_progress(src))
             except Exception as exc:  # сбой одного раздела не должен задеть остальные
-                self._undo()
+                self.undo()
                 self._bot_failed(src, exc)
 
     def _bot_failed(self, src, exc):
@@ -469,8 +496,7 @@ class Syncer(threading.Thread):
         now = time.time()
         hours, due = self._due(src.bot, now)
 
-        for cols, rows in self._pages("users", self._last_id(USER_TABLES[src.bot]), src.section):
-            self._save_users(src.bot, cols, rows)
+        self.read_users(src.bot, src.section)
         start = self._window_start(feed.table, DATE_COL[feed.shape], hours)
         for cols, rows in self._pages(src.orders, start, src.section):
             self._save_orders(getattr(store, src.save), feed.kind, cols, rows)

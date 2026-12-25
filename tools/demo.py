@@ -321,8 +321,7 @@ def add_payments(store, feeder, count, bot=None):
             new_ids.append("%s%d" % (ORDER_PREFIX[KIND[table]], batch[0][0]))
     changed, buyers, days = save(store, rows)
     store.derive(changed.get(0, []), changed.get(1, []), buyers, days, more=changed)
-    store.db.commit()
-    store.bump()
+    store.sold()
     return new_ids
 
 

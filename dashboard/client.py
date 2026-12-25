@@ -92,10 +92,11 @@ class ApiClient:
         except ValueError:
             raise ApiError(0, "API вернул не JSON")
 
-    def rows(self, table, after=None, limit=20000, section=""):
+    def rows(self, table, after=None, limit=20000, section="", patient=True):
         """Одна страница таблицы: (колонки, строки, next_after). section — раздел другого бота: /gram, /steam.
 
         Долгий запрос API обрывает ответом 503 — тогда уменьшаем страницу.
+        patient=False — на «слишком много запросов» не ждём, а сразу отдаём ошибку.
         """
         busy = 0
         while True:
@@ -106,7 +107,7 @@ class ApiClient:
                 if exc.status == 503 and limit > 500:
                     limit = max(500, limit // 2)
                     continue
-                if exc.status == 429 and busy < self.BUSY_TRIES:
+                if exc.status == 429 and patient and busy < self.BUSY_TRIES:
                     busy += 1
                     time.sleep(self.BUSY_WAIT)
                     continue

@@ -12,6 +12,7 @@ import logging
 import mimetypes
 import os
 import re
+import secrets
 import sqlite3
 import sys
 import threading
@@ -172,6 +173,11 @@ class Throttle:
             self._fails.pop(address, None)
 
 
+HOLD_SECONDS = 10     # столько открытая страница ждёт новую оплату в одном запросе (без оплат — просто свежие цифры)
+HOLD_STEP = 0.2
+HOLD_MAX = 40         # больше стольких страниц разом не держим: остальные спрашивают раз в 10 секунд, как раньше
+
+
 class Cache:
     """Ответы живут, пока не изменились данные (и не дольше ttl секунд)."""
 
@@ -252,6 +258,24 @@ def make_handler(config, store, syncer):
         return (store.version, people.version if people else 0, live.version if live else 0, pay.version if pay else 0,
                 sender.version if sender else 0, letter.version if letter else 0, campaign_version[0])
 
+    holds = threading.BoundedSemaphore(HOLD_MAX)
+    boot = secrets.token_hex(3)                    # после перезапуска счётчики начинаются заново
+
+    def live_mark():
+        """Меняется с каждой новой оплатой: в ботах, в проектах smartAIbot и BuddyVPN, в Buddy Pay."""
+        return "%s-%d-%d-%d" % (boot, store.sales, live.version if live else 0, pay.version if pay else 0)
+
+    def hold(mark):
+        """Держит запрос живого экрана, пока не придёт новая оплата: страница узнаёт о ней сразу."""
+        if not store.ready or not holds.acquire(blocking=False):
+            return
+        try:
+            until = time.time() + HOLD_SECONDS
+            while live_mark() == mark and time.time() < until:
+                time.sleep(HOLD_STEP)
+        finally:
+            holds.release()
+
     def sync_state():
         st = syncer.status
         age = time.time() - st["last_ok"] if st["last_ok"] else None
@@ -322,7 +346,7 @@ def make_handler(config, store, syncer):
             finally:
                 con.close()
         if path == "/api/live":
-            out = {"sync": sync_state(), "wallet": wallet.state() if wallet else None}
+            out = {"mark": live_mark(), "sync": sync_state(), "wallet": wallet.state() if wallet else None}
             if store.ready:
                 with_con = store.reader()
                 try:
@@ -840,12 +864,17 @@ def make_handler(config, store, syncer):
                 if path == "/api/avatar":
                     self._avatar(q.get("id", ""))
                     return
+                mark = q.pop("mark", None) if path == "/api/live" else None
+                if mark:
+                    hold(mark)
                 key = path + "?" + urllib.parse.urlencode(sorted(q.items()))
                 # Живой экран и повтор дня зависят от текущей минуты; у пропущенных оплат отметка у каждого
                 # устройства своя — такие ответы не копим, чтобы не вытеснять из памяти остальные.
                 ttl = 4 if path in ("/api/live", "/api/replay") else 0 if path in ("/api/missed", "/api/ai") \
                     else 10 if path in ("/api/projects", "/api/project") else 300
                 version = cache_version(path, q, data_version())
+                if path == "/api/live":
+                    version = (version, live_mark())
                 body = cache.get(key, version, ttl) if ttl else None
                 if body is None:
                     try:
