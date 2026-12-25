@@ -287,7 +287,7 @@ class TextsTest(Base):
             blocks = campaign.rich_message(text.replace("{имя}", "Аня"), group, label, product=product)["blocks"]
             self.assertEqual(blocks[0]["text"][0], campaign._emoji(*vg.HEAD[vg.INVITE]), group)
             self.assertEqual(blocks[-1]["buttons"][0]["url"], vg.BOT_URL + vg.START_RENEW)
-            self.assertIn("**подарок в Telegram**", text)       # какой именно — не пишем: Telegram меняет каталог
+            self.assertIn("**Telegram-подарок**", text)       # какой именно — не пишем: Telegram меняет каталог
             self.assertIn("перв", text)
 
     def test_every_letter_has_its_own_emoji_and_preview_picture(self):
