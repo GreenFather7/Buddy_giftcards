@@ -1,4 +1,4 @@
-/* Buddy — статистика. Оформление «живой экран продаж»: лилово-серый фон, тёмные панели,
+/* Buddy — статистика. Оформление «живой экран продаж»: почти чёрный фон, тёмные панели,
    жирный белый гротеск, янтарь — единственный яркий цвет. Цвета заданы ролями в одном месте.
    Шрифт — системный гротеск устройства: ничего не грузится и цифры стоят ровно. */
 :root {
@@ -45,7 +45,8 @@
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; background: var(--page); scrollbar-color: #4a4159 transparent; }
-/* Тянут страницу вниз за верхний край — там тот же чёрный, что у страницы (а не цвет, который телефон взял при установке). */
+/* Тянут страницу вниз — айфон держит закреплённые слои на месте, и над съехавшей страницей видно то, что лежит под ней.
+   Поэтому под страницей только её же чёрный: слой другого цвета здесь сразу станет полосой сверху. */
 body::before {
   content: ""; position: fixed; left: 0; right: 0; top: -100vh; bottom: -100vh; z-index: -1;
   background: var(--page); pointer-events: none;
@@ -67,16 +68,6 @@ button { cursor: pointer; }
 .muted { color: var(--text-2); font-size: 13px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .num { font-variant-numeric: tabular-nums; }
-
-/* фон: свет сверху, темнее к краям, лёгкое зерно */
-.bg {
-  position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  background: radial-gradient(130% 90% at 50% -12%, #43394f 0%, #2b2535 38%, var(--page) 72%, #15121b 100%);
-}
-.bg::after {
-  content: ""; position: absolute; inset: 0; opacity: .07;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
-}
 
 .page { max-width: 1720px; margin: 0 auto; padding: 12px 22px 48px; display: grid; gap: 16px; }
 .page.enter > * { animation: rise .55s var(--ease) both; }
