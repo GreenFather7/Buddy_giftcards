@@ -19,6 +19,7 @@ from .raffle import Raffle
 from .sender import BotClient, Sender
 from .store import Store
 from .sync import Syncer
+from .todaygift import TodayGift
 from .wallet import Wallet, parse as parse_wallets
 from .web import serve
 
@@ -72,6 +73,8 @@ def main():
     # За час до розыгрыша NFT — тем, кому не хватает билета (проверка на неделю, половине людей)
     syncer.raffle = (Raffle(config.db_path, clients["stars"], ApiClient(config.api_url, config.api_key), store.now)
                      if "stars" in clients else None)
+    # Подарок дня и его эмодзи — боту звёзд по адресу /api/gift, для сообщения «Звёзды отправлены»
+    syncer.gift = TodayGift(clients["stars"], ApiClient(config.api_url, config.api_key)) if "stars" in clients else None
     syncer.wallet = open_wallet(config.usdt_wallets)
     server = serve(config, store, syncer)
     syncer.start()
@@ -85,6 +88,8 @@ def main():
         syncer.oneoff.start()
     if syncer.raffle:
         syncer.raffle.start()
+    if syncer.gift:
+        syncer.gift.start()
     if syncer.wallet:
         syncer.wallet.start()
 
@@ -100,6 +105,8 @@ def main():
             syncer.oneoff.stop_event.set()
         if syncer.raffle:
             syncer.raffle.stop_event.set()
+        if syncer.gift:
+            syncer.gift.stop_event.set()
         if syncer.wallet:
             syncer.wallet.stop_event.set()
         raise KeyboardInterrupt

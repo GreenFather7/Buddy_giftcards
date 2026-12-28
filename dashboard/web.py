@@ -24,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import (campaign, events, gptjourney, gptpeople, gptstats, green, insights, live as live_data, oneoff, paybot, raffle,
                queries, vpnactions, winback, weekdays, widget)
 from .sender import SEND_FROM, SEND_UNTIL
+from .todaygift import NOTHING as NO_GIFT
 from .partners import INVITE_DAYS, Partners
 
 log = logging.getLogger("web")
@@ -851,6 +852,10 @@ def make_handler(config, store, syncer):
                 if visitor.left and visitor.partner is not None:
                     out["partner"] = partners.name(visitor.partner)
                 self._json(200, out, extra)
+                return
+            if path == "/api/gift":                          # для бота звёзд, без входа: подарок дня и его эмодзи
+                gift = getattr(syncer, "gift", None)
+                self._json(200, gift.now if gift else NO_GIFT)
                 return
             if path == "/api/widget":
                 self._widget()
