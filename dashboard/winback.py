@@ -49,7 +49,7 @@ import zlib
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from . import campaign, friendtest, gptgroups, gptwinback, premiumgift, reffriend, vpngroups, vpnwinback
+from . import campaign, friendtest, gptgroups, gptwinback, premiumgift, reffriend, vpngroups, vpnhelp, vpnwinback
 from .gptjourney import SCHEMA as JOURNEY_SCHEMA
 from .gptpeople import SCHEMA as GPT_SCHEMA
 from .live import SCHEMA as LIVE_SCHEMA
@@ -862,6 +862,29 @@ def assign_gift(db, now, bots=None):
     return sum(1 for r in rows if not r[3])
 
 
+def assign_help(db, now, bots=None):
+    """В течение дня: новичок VPN-бота дошёл до «Готово» и 15 минут ничего не нажимает (ночью — утром) — письмо с его
+    ключом (vpnhelp.py). Контроль — обычный, 15%. Возвращает, скольким пишем."""
+    if not vpnhelp.is_open(now) or (bots is not None and vpngroups.BOT not in bots) or not sending(db)[0]:
+        return 0
+    active = [v for v in campaign.variants(db) if v["grp"] == vpngroups.HELP]
+    if not active or vpnwinback.own_mail(db):
+        return 0
+    t, day, learned = _dt(now), now[:10], campaign.weights(db) or {}
+    label = campaign.CLASSIC[vpngroups.HELP]
+    rows = []
+    for uid in vpnhelp.waiting(db, t):
+        if not _may_write(db, t, uid, REST_DAYS, vpngroups.BOT):
+            continue
+        control = int(in_control(day, uid))
+        variant = None if control else campaign.variant_for(uid, day, vpngroups.HELP, {}, active, learned.get("variants"))
+        rows.append((day, uid, vpngroups.HELP, control, now, None, label, variant, None, 1, str(int(now[11:13])), None))
+    db.executemany("INSERT OR IGNORE INTO winback(day,user_id,reason,control,at,qty,arm,variant,params,fresh,hour,hour_arm) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    db.commit()
+    return sum(1 for r in rows if not r[3])
+
+
 def assign_after(db, now, bots=None):
     """В течение дня: кто купил в боте звёзд 10 минут назад и кого можно просить посоветовать нас — в проверку «когда
     просить» (friendtest.py). Одной половине пишем сейчас, другой — на следующий день (assign). Правила те же: не чаще
@@ -895,14 +918,14 @@ def assign_after(db, now, bots=None):
     return len(rows)
 
 
-def _may_write(db, t, uid, friend_rest):
-    """Можно ли сейчас писать этому человеку: сегодня не выбран, на этой неделе не писали, бота звёзд не заблокировал.
+def _may_write(db, t, uid, friend_rest, bot="stars"):
+    """Можно ли сейчас писать этому человеку: сегодня не выбран, на этой неделе не писали, этого бота не заблокировал.
     friend_rest — столько дней молчим после письма про друга (для новой просьбы о друге — месяц или три).
     Неделя — от самого письма, как при отправке (sender._hold)."""
     ago = lambda days: _fmt(t - timedelta(days=days))   # noqa: E731
     for reason, at, day, ok, written in db.execute(
             "SELECT reason, COALESCE(sent, at), day, ok, sent IS NOT NULL OR control=1 FROM winback WHERE user_id=?", (uid,)):
-        if day == _fmt(t)[:10] or (ok == 0 and campaign.bot_of(reason) == "stars"):
+        if day == _fmt(t)[:10] or (ok == 0 and campaign.bot_of(reason) == bot):
             return False
         if written and at > ago(friend_rest if reason in campaign.REF_GROUPS else REST_DAYS):
             return False

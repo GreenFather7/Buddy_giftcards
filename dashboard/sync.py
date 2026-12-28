@@ -215,7 +215,9 @@ class Syncer(threading.Thread):
         try:
             sender = getattr(self, "sender", None)    # выбираем только для ботов, у которых есть токен
             bots = getattr(sender, "bots", ("stars",)) if sender else ("stars",)
-            n = winback.assign(self.store.db, self.store.now(), bots)
+            # Новичок VPN остановился на «Готово». Раньше общего списка: иначе в 10:00 он забрал бы ночных себе, на вечер.
+            n = winback.assign_help(self.store.db, self.store.now(), bots)
+            n += winback.assign(self.store.db, self.store.now(), bots)
             n += winback.assign_carts(self.store.db, self.store.now(), bots)   # бросил оплату — в течение дня
             n += winback.assign_gift(self.store.db, self.store.now(), bots)    # взял Premium себе — можно и подарить
             n += winback.assign_after(self.store.db, self.store.now(), bots)   # купил 10 минут назад — про друга

@@ -84,11 +84,14 @@ CREATE INDEX IF NOT EXISTS vpn_pays_user ON vpn_pays(user_id, ts);
 
 # Письмо уже неправда: пока человек ждал своего часа, он сделал то, о чём оно просит (вернул подписку, взял бесплатные
 # дни, подключился), или список обновился. Проверка перед самой отправкой — и так же для контроля (sender). Параметр — сейчас.
-_NO_TERM = ",".join("'%s'" % g for g in (vg.BACK, vg.OLD, vg.TRIAL, vg.PAST, vg.FREE, vg.JOIN, vg.SETUP, vg.LOST))
-CHANGED_SQL = ("EXISTS(SELECT 1 FROM vpn_people g WHERE g.user_id=winback.user_id AND (winback.reason IN (" + _NO_TERM
+_NO_TERM = ",".join("'%s'" % g for g in (vg.BACK, vg.OLD, vg.TRIAL, vg.PAST, vg.FREE, vg.JOIN, vg.HELP, vg.SETUP, vg.LOST))
+OPENED_KEY = "'my_key','copy_link','connect'"          # открыл ключ: помогать с ним уже не нужно (vpnhelp)
+CHANGED_SQL = ("(EXISTS(SELECT 1 FROM vpn_people g WHERE g.user_id=winback.user_id AND (winback.reason IN (" + _NO_TERM
                + ") AND g.paid_until>? OR winback.reason IN ('" + vg.FREE + "','" + vg.SETUP + "') AND g.trial_end IS NOT NULL "
-               "OR winback.reason IN ('" + vg.JOIN + "','" + vg.LOST + "') AND g.online IS NOT NULL "
-               "OR winback.reason='" + vg.LOST + "' AND g.trial_end>winback.at))")      # получил новые дни: друг уже пришёл
+               "OR winback.reason IN ('" + vg.JOIN + "','" + vg.HELP + "','" + vg.LOST + "') AND g.online IS NOT NULL "
+               "OR winback.reason='" + vg.LOST + "' AND g.trial_end>winback.at)) "      # получил новые дни: друг уже пришёл
+               "OR winback.reason='" + vg.HELP + "' AND EXISTS(SELECT 1 FROM vpn_actions a WHERE a.telegram_id=CAST(winback.user_id AS TEXT) "
+               "AND a.action IN (" + OPENED_KEY + ")))")
 
 
 def _dt(ts):
@@ -484,9 +487,9 @@ def joined(con, now, days=30):
     try:
         rows = con.execute(
             "SELECT w.reason, w.control, COUNT(*), SUM(COALESCE(g.online>w.at, 0)) FROM winback w LEFT JOIN vpn_people g "
-            "ON g.user_id=w.user_id WHERE w.reason IN (?,?,?) AND w.at>=? AND w.at<? AND COALESCE(w.skipped,0)=0 "
+            "ON g.user_id=w.user_id WHERE w.reason IN (?,?,?,?) AND w.at>=? AND w.at<? AND COALESCE(w.skipped,0)=0 "
             "AND (w.control=1 OR w.sent IS NOT NULL) GROUP BY 1, 2",
-            (vg.JOIN, vg.FREE, vg.LOST, (t - timedelta(days=days)).strftime(FMT), (t - timedelta(days=JOINED_AFTER)).strftime(FMT))).fetchall()
+            (vg.JOIN, vg.HELP, vg.FREE, vg.LOST, (t - timedelta(days=days)).strftime(FMT), (t - timedelta(days=JOINED_AFTER)).strftime(FMT))).fetchall()
     except sqlite3.OperationalError:              # списка людей ещё нет
         return out
     for group, control, n, k in rows:

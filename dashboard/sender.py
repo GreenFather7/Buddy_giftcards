@@ -28,7 +28,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import campaign, friendtest, gptgroups, gptjourney, premiumgift, reffriend, vpngroups, vpnwinback
+from . import campaign, friendtest, gptgroups, gptjourney, premiumgift, reffriend, vpngroups, vpnhelp, vpnwinback
 from .winback import CART_CAP, NEWBIE_CAP, REF_CAP, REST_DAYS, stream_limits, sending
 
 log = logging.getLogger("sender")
@@ -248,11 +248,12 @@ class Sender:
         # рассылку включили после выбора или лимит снизили.
         rows, capped, limits = [], False, stream_limits(cap, vpnwinback.saved_limits(self.db, day))
         big = tuple(vpngroups.QUOTA)
-        special = campaign.FIRST_GROUPS + (campaign.CART, premiumgift.GROUP) + campaign.REF_GROUPS + big
+        special = campaign.FIRST_GROUPS + (campaign.CART, premiumgift.GROUP, vpngroups.HELP) + campaign.REF_GROUPS + big
         for groups, limit in (([g for g in mine if g not in special], cap),
                               ([g for g in mine if g in campaign.FIRST_GROUPS], NEWBIE_CAP),
                               ([g for g in mine if g == campaign.CART], CART_CAP),
                               ([g for g in mine if g == premiumgift.GROUP], premiumgift.CAP),
+                              ([g for g in mine if g == vpngroups.HELP], vpnhelp.CAP),
                               ([g for g in mine if g in campaign.REF_GROUPS], REF_CAP + friendtest.CAP),
                               *(([g], limits[g]) for g in mine if g in big)):
             left = limit - self._sent_today(day, groups) if groups else 0
@@ -275,7 +276,7 @@ class Sender:
 
     def _due(self, day, now, groups, limit):
         """Кому пора писать: каждому — в его час (w.hour; старые выборы — в 17). Сначала те, чьё имя уже знаем;
-        без имени — когда после выбора прошло NAME_WAIT (имя не пришло). У групп GPT — только когда письма GPT-бота
+        без имени — когда после выбора прошло NAME_WAIT (имя не пришло); помощь новичку VPN имени не ждёт (спросим сами). У групп GPT — только когда письма GPT-бота
         этому человеку уже прочитаны (иначе непроверенные занимали бы пачку и держали остальных). У групп GPT и VPN —
         не раньше чем через сутки (APART) после разового письма бота звёзд."""
         if limit <= 0:
@@ -288,7 +289,7 @@ class Sender:
             ("SELECT w.user_id, w.reason, w.variant, w.params, p.name, w.at FROM winback w "
              "LEFT JOIN people p ON p.user_id=w.user_id WHERE w.day=? AND w.control=0 AND w.variant IS NOT NULL "
              "AND w.sent IS NULL AND COALESCE(w.tries,0)<? AND COALESCE(w.skipped,0)=0 "
-             "AND CAST(COALESCE(w.hour, ?) AS INTEGER)<=? AND (p.name IS NOT NULL AND p.name<>'' OR w.at<=?) "
+             "AND CAST(COALESCE(w.hour, ?) AS INTEGER)<=? AND (p.name IS NOT NULL AND p.name<>'' OR w.at<=? OR w.reason='" + vpngroups.HELP + "') "
              "AND %s AND %s AND w.reason IN (%s) ORDER BY (p.name IS NULL OR p.name=''), w.user_id LIMIT ?")
             % (letters_read, apart, marks),
             [day, MAX_TRIES, campaign.HOUR_DEFAULT, int(now[11:13]), waited, apart_since(now)] + groups + [limit]).fetchall()
