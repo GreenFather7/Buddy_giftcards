@@ -20,7 +20,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from dashboard import campaign, events, friendtest, gptstats, green, oneoff, sender, web, winback  # noqa: E402
+from dashboard import campaign, events, friendtest, gptstats, green, oneoff, raffle, sender, web, winback  # noqa: E402
 from dashboard.live import Live  # noqa: E402
 from dashboard import paybot  # noqa: E402
 from dashboard.paybot import PayBot  # noqa: E402
@@ -364,6 +364,21 @@ class DemoTelegram:
         return {"first_name": "Дима"} if method == "getChat" else {"rich_message": payload["rich_message"]}
 
 
+def seed_raffle(store, rnd, now):
+    """Письмо о розыгрыше: вчера и сегодня, половине людей без письма."""
+    db = store.db
+    db.executescript(raffle.SCHEMA)
+    people = [u for (u,) in db.execute("SELECT user_id FROM buyers LIMIT 400")]
+    for back, chosen in ((1, people[:200]), (0, people[200:])):
+        day = (now - dt.timedelta(days=back)).strftime("%Y-%m-%d")
+        db.execute("INSERT OR REPLACE INTO raffle_days(day,url,at) VALUES(?,?,?)",
+                   (day, "https://t.me/nft/LightSword-1923%d" % back, day + " 00:00:05"))
+        db.executemany("INSERT INTO raffle_letters(user_id,day,tickets,control,at,sent,ok) VALUES(?,?,?,?,?,?,?)",
+                       [(uid, day, rnd.choice([1, 2]), c, day + " 00:00:05", None if c else day + " 00:00:05", None if c else 1)
+                        for uid in chosen for c in [int(rnd.random() < raffle.HOLD)]])
+    db.commit()
+
+
 def seed_screens(store, rnd, now):
     """Экраны оплаты на выдуманных данных: новички платят редко, вернувшиеся — часто; часть бросивших возвращается."""
     db = store.db
@@ -684,6 +699,8 @@ def main():
         syncer.sender = DemoSender()
         syncer.oneoff = oneoff.Oneoff(store.db_path, DemoTelegram(), lambda: bot_now(store).strftime(FMT))
         syncer.oneoff.start()
+        seed_raffle(store, feeder.rnd, bot_now(store))
+        syncer.raffle = raffle.Raffle(store.db_path, DemoTelegram(), None, lambda: bot_now(store).strftime(FMT))   # не пишет: API нет
         syncer.wallet = DemoWallet()
         store.set_green(demo_green(store, feeder.rnd))
         server = web.serve(DemoConfig(args.port), store, syncer)

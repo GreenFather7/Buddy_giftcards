@@ -486,7 +486,8 @@
     ui.note.textContent = 'Бот пока не отправляет эти сообщения. До тех пор система каждый день выбирает людей '
       + 'и смотрит, сколько из них вернутся сами.';
     const once = lab && window.BuddyOneoff ? window.BuddyOneoff.card(lab.oneoff, message) : null;   // разовое письмо всем
-    if (ui.oneoff) ui.oneoff.replaceChildren(...(once ? [once] : []));
+    const draw = lab && window.BuddyRaffle ? window.BuddyRaffle.card(lab.raffle, message) : null;   // за час до розыгрыша NFT
+    if (ui.oneoff) ui.oneoff.replaceChildren(...[draw, once].filter(Boolean));
     if (ui.send) ui.send.replaceChildren(...(lab && C ? [C.panel(lab)] : []));
     if (ui.progress) ui.progress.replaceChildren(...(lab && C ? [C.progressBlock(lab)] : []));
     ui.total.replaceChildren(totalBlock(data));

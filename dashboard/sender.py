@@ -22,6 +22,7 @@ import calendar
 import http.client
 import json
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -44,6 +45,8 @@ MAX_TRIES = 3
 WAIT_MAX = 120                     # дольше по просьбе Telegram (429) за раз не ждём
 RETRY_BAD = 600                    # Telegram отклонил само сообщение — пауза, чтобы не слать вслепую
 SEND = "sendRichMessage"
+FILE_PATH = re.compile(r"[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*(\.[A-Za-z0-9]+)?")
+FILE_MAX = 1024 * 1024
 # Проба: имя — настоящее, из профиля получателя; Premium — на 12 месяцев; подарок — медведь (№1 каталога бота).
 TEST_EXAMPLE = dict({"друзья": "двух друзей", "раз": "5 раз", "где": "где взять звёзды", "брал": "stars", "звёзды": "500\u00a0звёзд", "дата": "20 декабря", "месяцев": 12, "подарок": 1,   # подарок — медведь
                      "gram": "25 Gram", "сервис": "Steam", "что": "500\u00a0звёзд", "баланс": "12,50 USDT"},
@@ -129,10 +132,26 @@ class BotClient:
             raise TelegramError(int(body.get("error_code") or 0), str(body.get("description") or "")[:200])
         return body.get("result")
 
+    def file(self, file_id):
+        """Содержимое файла, который лежит в Telegram (getFile). Токен — в адресе, поэтому в ошибку адрес не попадает."""
+        path = (self.call("getFile", {"file_id": file_id}) or {}).get("file_path")
+        if not isinstance(path, str) or not FILE_PATH.fullmatch(path):
+            raise TelegramError(400, "непонятный адрес файла")
+        try:
+            with self._opener.open(API + "/file/bot" + self._token + "/" + path, timeout=self.timeout) as resp:
+                return resp.read(FILE_MAX)
+        except urllib.error.HTTPError as exc:
+            raise TelegramError(exc.code, "Telegram не отдал файл") from None
+        except (urllib.error.URLError, OSError, http.client.HTTPException):
+            raise TelegramError(0, "нет связи с Telegram") from None
+
 
 APART = 86400                      # секунд между письмом GPT или VPN и разовым письмом бота звёзд (oneoff): это разные проекты,
                                    # два письма от наших ботов в один день человеку не нужны
-ONEOFF_SQL = "EXISTS(SELECT 1 FROM oneoff q WHERE q.user_id=w.user_id AND COALESCE(q.ok,1)=1 AND q.sent>?)"
+# …и письмом о розыгрыше (raffle) — сегодняшним или вчерашним: оно уходит в 19:00, рассылки следующего дня — с 10:00.
+ONEOFF_SQL = ("(EXISTS(SELECT 1 FROM oneoff q WHERE q.user_id=w.user_id AND COALESCE(q.ok,1)=1 AND q.sent>?) OR "
+              "EXISTS(SELECT 1 FROM raffle_letters r WHERE r.user_id=w.user_id AND r.control=0 AND r.sent IS NOT NULL "
+              "AND COALESCE(r.ok,1)=1 AND r.day>=date(w.day,'-1 day')))")
 NAME_WAIT = 600                    # секунд после выбора ждём имя из профиля, потом пишем без обращения
 
 
@@ -174,10 +193,10 @@ def apart_since(now):
 class Sender:
     def __init__(self, db_path, clients, now):
         """clients — {бот: BotClient} тех ботов, чей токен задан; один клиент — бот звёзд."""
-        from . import oneoff                   # здесь, а не наверху: oneoff сам берёт отсюда отправку
+        from . import oneoff, raffle           # здесь, а не наверху: они сами берут отсюда отправку
         self.db = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript(oneoff.SCHEMA)
+        self.db.executescript(oneoff.SCHEMA + raffle.SCHEMA)
         self.clients = dict(clients) if isinstance(clients, dict) else {"stars": clients}
         self.now = now                         # часы бота: store.now
         self.stop_event = threading.Event()

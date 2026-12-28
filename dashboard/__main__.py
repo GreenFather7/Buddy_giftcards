@@ -15,6 +15,7 @@ from .live import Live, LiveClient
 from .oneoff import Oneoff
 from .paybot import PayBot, PayClient
 from .people import People
+from .raffle import Raffle
 from .sender import BotClient, Sender
 from .store import Store
 from .sync import Syncer
@@ -68,6 +69,9 @@ def main():
     syncer.sender = Sender(config.db_path, clients, store.now) if clients else None
     # Разовое письмо всем от бота звёзд: уходит только после «Одобрить» во вкладке «Возвраты»
     syncer.oneoff = Oneoff(config.db_path, KeepClient(config.bot_tokens["stars"]), store.now) if "stars" in clients else None
+    # За час до розыгрыша NFT — тем, кому не хватает билета (проверка на неделю, половине людей)
+    syncer.raffle = (Raffle(config.db_path, clients["stars"], ApiClient(config.api_url, config.api_key), store.now)
+                     if "stars" in clients else None)
     syncer.wallet = open_wallet(config.usdt_wallets)
     server = serve(config, store, syncer)
     syncer.start()
@@ -79,6 +83,8 @@ def main():
         syncer.sender.start()
     if syncer.oneoff:
         syncer.oneoff.start()
+    if syncer.raffle:
+        syncer.raffle.start()
     if syncer.wallet:
         syncer.wallet.start()
 
@@ -92,6 +98,8 @@ def main():
             syncer.sender.stop_event.set()
         if syncer.oneoff:
             syncer.oneoff.stop_event.set()
+        if syncer.raffle:
+            syncer.raffle.stop_event.set()
         if syncer.wallet:
             syncer.wallet.stop_event.set()
         raise KeyboardInterrupt
