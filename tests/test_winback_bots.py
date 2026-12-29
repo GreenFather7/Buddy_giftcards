@@ -223,7 +223,7 @@ class SenderTest(Base):
     def test_letters_of_every_group_leave_only_from_their_own_bot_and_open_it(self):
         """Звёзды, GPT и VPN — разные проекты: письмо VPN не может уйти из бота звёзд, и наоборот."""
         self.db.commit()
-        s = sender.Sender(self.store.db_path, {bot: FakeBot() for bot in campaign.BOTS}, lambda: "2026-12-16 18:00:00")
+        s = sender.Sender(self.store.db_path, {bot: FakeBot() for bot in campaign.BOTS}, lambda: "2026-12-16 18:00:00", days=object())   # есть чем начислять дни
         self.addCleanup(s.db.close)
         s._due = lambda day, now, groups, limit: [(group,) for group in groups]           # пора писать всем группам сразу
         taken = []

@@ -17,6 +17,7 @@ VPN_BOT_TOKEN — `install.sh bot-token [stars|steam|gram|gpt|vpn]`) и расс
 Заблокировал бота (403) или Telegram прямо пишет, что чата нет, — отметка ok=0: больше не пишем.
 Другой отказ (400) — значит, что-то не так с самим сообщением: человека не трогаем, рассылку ставим на паузу.
 429 — ждём, сколько скажет Telegram. Токен не принят (401) — останавливаемся на час.
+Письмо о подаренных днях VPN — только после того, как дни начислены (_gift, vpndays.py).
 """
 import calendar
 import http.client
@@ -29,7 +30,9 @@ import time
 import urllib.error
 import urllib.request
 
-from . import campaign, friendtest, gptgroups, gptjourney, premiumgift, reffriend, vpngroups, vpnhelp, vpnwinback
+from . import campaign, friendtest, gptgroups, gptjourney, premiumgift, reffriend, vpndays, vpngroups, vpnhelp, vpnwinback
+from .client import ApiError, AuthError
+from .gptpeople import shift_of
 from .winback import CART_CAP, NEWBIE_CAP, REF_CAP, REST_DAYS, stream_limits, sending
 
 log = logging.getLogger("sender")
@@ -45,6 +48,7 @@ MAX_TRIES = 3
 WAIT_MAX = 120                     # дольше по просьбе Telegram (429) за раз не ждём
 RETRY_BAD = 600                    # Telegram отклонил само сообщение — пауза, чтобы не слать вслепую
 SEND = "sendRichMessage"
+PROBE = "sendChatAction"           # «печатает…»: дойдёт ли письмо, видно до того, как мы начислим подарок
 FILE_PATH = re.compile(r"[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*(\.[A-Za-z0-9]+)?")
 FILE_MAX = 1024 * 1024
 # Проба: имя — настоящее, из профиля получателя; Premium — на 12 месяцев; подарок — медведь (№1 каталога бота).
@@ -191,12 +195,16 @@ def apart_since(now):
 
 
 class Sender:
-    def __init__(self, db_path, clients, now):
-        """clients — {бот: BotClient} тех ботов, чей токен задан; один клиент — бот звёзд."""
+    def __init__(self, db_path, clients, now, days=None):
+        """clients — {бот: BotClient} тех ботов, чей токен задан; один клиент — бот звёзд. days — DaysClient: чем начислять
+        дни VPN в подарок; нет — письма о подарках не уходят."""
         from . import oneoff, raffle           # здесь, а не наверху: они сами берут отсюда отправку
         self.db = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript(oneoff.SCHEMA + raffle.SCHEMA)
+        self.db.executescript(oneoff.SCHEMA + raffle.SCHEMA + vpndays.SCHEMA)
+        self.days, self._days_after = days, 0.0          # сбой начисления — до какого времени подарки ждут
+        vpndays.set_open(self.db, days is not None)
+        self.db.commit()
         self.clients = dict(clients) if isinstance(clients, dict) else {"stars": clients}
         self.now = now                         # часы бота: store.now
         self.stop_event = threading.Event()
@@ -262,7 +270,8 @@ class Sender:
             self._set(bot, state="idle", error=None)          # бот не отвечает: письма уйдут, когда он оживёт
             return 0
         _, cap = sending(self.db)
-        mine = [g for g in campaign.ARMS if campaign.bot_of(g) == bot]
+        gifts = self.days is not None and time.time() >= self._days_after       # нечем начислить — подарки ждут, остальные идут
+        mine = [g for g in campaign.ARMS if campaign.bot_of(g) == bot and (gifts or g not in vpndays.GIFTS)]
         # Лимиты дня — отдельно покупателям (лимит вкладки), новичкам и большим группам VPN (winback.stream_limits); держатся, даже если
         # рассылку включили после выбора или лимит снизили.
         rows, capped, limits = [], False, stream_limits(cap, vpnwinback.saved_limits(self.db, day))
@@ -398,6 +407,12 @@ class Sender:
                 self._fail(day, uid, "нет подходящего текста", MAX_TRIES)
                 continue
             try:
+                if reason in vpndays.GIFTS:
+                    gift = self._gift(bot, client, day, uid, reason, now)
+                    if gift is None:
+                        break
+                    if not gift:
+                        continue
                 client.call(SEND, dict(msg, chat_id=uid))
             except TelegramError as exc:
                 if exc.code == 401:
@@ -420,7 +435,10 @@ class Sender:
                     self._fail(day, uid, exc.text, 1)
                     self._set(bot, state="error", error=exc.text)
                     break             # нет связи (до Telegram не дошли) — попробуем следующей пачкой
-                # Отказ из-за самого сообщения: человеку не пишем снова этим днём, этому боту — пауза.
+                # Отказ из-за самого сообщения: человеку не пишем снова этим днём, этому боту — пауза. А подарки — стоп до
+                # перезапуска: дни начисляются раньше письма, и без него уходили бы впустую.
+                if reason in vpndays.GIFTS:
+                    self._days_after = float("inf")
                 self._fail(day, uid, exc.text, MAX_TRIES)
                 self._paused_until[bot] = time.time() + RETRY_BAD
                 self._set(bot, state="error", error="Telegram отклонил сообщение %s: %s"
@@ -432,6 +450,35 @@ class Sender:
         if sent:
             self._set(bot, state="sending", error=None)
         return sent
+
+    def _gift(self, bot, client, day, uid, reason, now):
+        """Сначала дни, потом письмо о них. True — дни есть, можно писать; False — этому человеку не пишем; None — начислить
+        сейчас не вышло: подарки ждут, остальные письма идут. Заблокировал бота — узнаём до подарка (ошибка Telegram)."""
+        try:
+            client.call(PROBE, {"chat_id": uid, "action": "typing"})
+        except TelegramError as exc:
+            if exc.code == TIMEOUT:                # письма ещё не было — повторим, а не посчитаем отправленным
+                raise TelegramError(0, exc.text) from None
+            raise
+        try:
+            ok = vpndays.give(self.db, self.days, uid, reason, now, shift_of(self.db))
+        except AuthError:                          # повторять неверный ключ нельзя: ждём нового (перезапуск службы)
+            self.days = None
+            vpndays.set_open(self.db, False)
+            self.db.commit()
+            self._set(bot, state="error", error="ключ начисления дней не принят: подарки остановлены")
+            log.error("рассылка: ключ начисления дней VPN не принят, подарки остановлены")
+            return None
+        except ApiError as exc:
+            self._days_after = time.time() + RETRY_BAD
+            if 400 <= exc.status < 500 and exc.status != 429:           # отказ именно ему: завтра — другим, его не мучаем
+                self._fail(day, uid, "дни не начислились (%s)" % exc.status, MAX_TRIES)
+            self._set(bot, state="error", error="дни VPN не начисляются (%s): подарки ждут" % exc.status)
+            log.warning("рассылка: дни VPN не начислились (%s), подарки ждут %d мин", exc.status, RETRY_BAD // 60)
+            return None
+        if not ok:
+            self._fail(day, uid, "дни в подарок ему уже не положены", MAX_TRIES)
+        return ok
 
     def _vpn_name(self, bot, client, uid):
         """Имя человека VPN-бота, которого нет среди покупателей: вход его не отдаёт, спрашиваем Telegram (getChat).

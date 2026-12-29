@@ -9,6 +9,7 @@
 #   bash install.sh            установить или обновить (настройки и данные сохраняются)
 #   bash install.sh secrets    ввести или сменить ключ API и пароль входа
 #   bash install.sh green-key  ввести или сменить ключ статистики smartAIbot (раздел на странице)
+#   bash install.sh days-key   ввести или сменить ключ начисления дней VPN (подарки в рассылках)
 #   bash install.sh wallets АДРЕС [АДРЕС…]  кошельки TON, чей остаток USDT показать (без адресов — убрать)
 #   bash install.sh status     состояние службы и последние строки журнала
 #   bash install.sh remove     удалить всё, что поставил этот скрипт
@@ -272,6 +273,20 @@ cmd_live_key() {
   say "Вкладка «Проекты» появится на странице в течение минуты."
 }
 
+cmd_days_key() {   # пишущий ключ: им начисляем дни VPN в подарок
+  need_root
+  [ -e "$MARK" ] || fail "сначала установите: bash install.sh"
+  local key
+  say "Ключ начисления дней VPN. Вставьте его один раз и сразу нажмите Enter (на экране он не появится)."
+  say "Сами по себе дни никому не уйдут: только вместе с письмом, которое вы одобрите."
+  read -rsp "Ключ: " key || [ -n "$key" ]; echo
+  case "$key" in ""|*[[:space:]]*) fail "ключ пустой или с пробелами — ничего не изменено";; esac
+  printf '%s' "$key" | grep -Eq '^[A-Za-z0-9._~+/=-]{20,}$' || fail "не похоже на ключ — ничего не изменено"
+  set_env VPN_DAYS_KEY "$key"
+  start_service
+  say "Ключ начисления дней сохранён."
+}
+
 cmd_pay_key() {
   need_root
   [ -e "$MARK" ] || fail "сначала установите: bash install.sh"
@@ -351,6 +366,7 @@ case "${1:-install}" in
   secrets) cmd_secrets ;;
   green-key) cmd_green_key ;;
   live-key) cmd_live_key ;;
+  days-key) cmd_days_key ;;
   pay-key) cmd_pay_key ;;
   bot-token) cmd_bot_token "${2:-stars}" ;;
   wallets) shift; cmd_wallets "$@" ;;
@@ -358,5 +374,5 @@ case "${1:-install}" in
   review-propose) review_run propose ;;
   status)  cmd_status ;;
   remove)  cmd_remove ;;
-  *) fail "неизвестная команда: $1 (install, secrets, green-key, live-key, pay-key, bot-token, wallets, review-export, review-propose, status, remove)" ;;
+  *) fail "неизвестная команда: $1 (install, secrets, green-key, live-key, days-key, pay-key, bot-token, wallets, review-export, review-propose, status, remove)" ;;
 esac

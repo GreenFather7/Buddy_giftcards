@@ -271,13 +271,13 @@ class TextsTest(Base):
         for v in rows:
             self.assertEqual(v["status"], "pending")
             self.assertIsNone(campaign.check_variant(v["grp"], v["text"], v["button"]))
-            head, body = v["text"].split("\n")
+            head, body = v["text"].split("\n", 1)
             self.assertEqual(head, "Привет, {имя}!")
             for bad in ("—", "магазин", "блокиров", "Buddy", "пробный") + (() if v["grp"] in (vg.INVITE, vg.JOIN, vg.HELP, vg.FREE, vg.LOST, vg.SETUP) else ("бесплатн",)):
                 self.assertNotIn(bad, body.lower() if bad != "Buddy" else body)
             self.assertLessEqual(len(body), 170)
         self.assertEqual(len({v["text"] for v in rows}), len(rows))
-        self.assertEqual({v["product"] for v in rows if v["note"] and v["button"] != vg.GIFT_BUTTON}, {"noapp"})
+        self.assertEqual({v["product"] for v in rows if v["note"] and v["button"] != vg.GIFT_BUTTON}, {None})   # только «7 дней в подарок»
         self.assertEqual({v["note"] for v in rows if v["button"] == vg.GIFT_BUTTON}, {vg.GIFT_NOTE})
 
     def test_gift_letter_has_the_gift_icon_and_opens_prices(self):
@@ -337,7 +337,7 @@ class TextsTest(Base):
             icons.add(blocks[0]["text"][0]["custom_emoji_id"])
             button = {k: v for k, v in blocks[-1]["buttons"][0].items() if k not in ("text", "style")}
             menu = {"url": "https://t.me/Buddy_vpnbot?start=buddy_return"}
-            own = {"noapp": {"callback_data": "app_no"}, "silent": menu, vg.JOIN: menu, vg.HELP: {"callback_data": "my_key"}, vg.FREE: menu, vg.INVITE: {"callback_data": "invite"},
+            own = {"noapp": {"callback_data": "app_no"}, "silent": menu, vg.JOIN: menu, vg.HELP: {"callback_data": "my_key"}, vg.FREE: menu, vg.WEEK: menu, vg.INVITE: {"callback_data": "invite"},
                    "lost_friend": {"callback_data": "invite"}}
             self.assertEqual(button, own.get(product or group, {"url": "https://t.me/Buddy_vpnbot?start=renew"}), group)
         self.assertEqual(len(icons), len(vg.base_texts()) - len(vg.LIKE))

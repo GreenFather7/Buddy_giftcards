@@ -17,6 +17,7 @@
   vpn_invite — платит и пользуется: «позовите друга, 3 дня бесплатно обоим». Самое последнее по старшинству (winback._candidates).
   vpn_lost — взял пробный, ни разу не подключился, и пробный кончился (таких больше всего): один раз. Половине —
               «позовите друга, 3 дня обоим» (дни за друга бот даёт и после конца пробного), половине — месяц за деньги.
+  vpn_week — то же, но пришёл не раньше vg.WEEK_DAYS дней назад: дарим 7 дней, пока есть чем начислять (vpndays.py).
 Большие группы идут частями, и части растут, пока бота редко блокируют (vpngroups.QUOTA и GROW).
 Общие правила — как у остальных ботов (winback.pick): одному человеку одно сообщение в неделю на все боты, купил где
 угодно за 3 дня — не пишем, заблокировал VPN-бот — VPN-бот ему больше не пишет, админам ботов не пишем.
@@ -29,7 +30,7 @@ import sqlite3
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from . import campaign, friendtest, reffriend, vpngroups as vg, vpnpeople
+from . import campaign, friendtest, reffriend, vpndays, vpngroups as vg, vpnpeople
 
 FMT = "%Y-%m-%d %H:%M:%S"
 MONTH_DAYS = 30
@@ -80,7 +81,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS vpn_pays(id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, ts TEXT NOT NULL, rub REAL,
   title TEXT, units REAL, no INTEGER, name TEXT) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS vpn_pays_user ON vpn_pays(user_id, ts);
-""" + vpnpeople.SCHEMA
+""" + vpnpeople.SCHEMA + vpndays.SCHEMA
 
 # Письмо уже неправда: пока человек ждал своего часа, он сделал то, о чём оно просит (вернул подписку, взял бесплатные
 # дни, подключился), или список обновился. Проверка перед самой отправкой — и так же для контроля (sender). Параметр — сейчас.
@@ -88,7 +89,7 @@ _NO_TERM = ",".join("'%s'" % g for g in (vg.BACK, vg.OLD, vg.TRIAL, vg.PAST, vg.
 OPENED_KEY = "'my_key','copy_link','connect'"          # открыл ключ: помогать с ним уже не нужно (vpnhelp)
 CHANGED_SQL = ("(EXISTS(SELECT 1 FROM vpn_people g WHERE g.user_id=winback.user_id AND (winback.reason IN (" + _NO_TERM
                + ") AND g.paid_until>? OR winback.reason IN ('" + vg.FREE + "','" + vg.SETUP + "') AND g.trial_end IS NOT NULL "
-               "OR winback.reason IN ('" + vg.JOIN + "','" + vg.HELP + "','" + vg.LOST + "') AND g.online IS NOT NULL "
+               "OR winback.reason IN ('" + vg.JOIN + "','" + vg.HELP + "','" + vg.LOST + "','" + vg.WEEK + "') AND g.online IS NOT NULL "
                "OR winback.reason='" + vg.LOST + "' AND g.trial_end>winback.at)) "      # получил новые дни: друг уже пришёл
                "OR winback.reason='" + vg.HELP + "' AND EXISTS(SELECT 1 FROM vpn_actions a WHERE a.telegram_id=CAST(winback.user_id AS TEXT) "
                "AND a.action IN (" + OPENED_KEY + ")))")
@@ -307,12 +308,12 @@ def _invite(pays, acts, t, arm, who=None):
     return (vg.INVITE, t - timedelta(days=INVITE_EVERY), label, {}, age - after < FRESH_DAYS) if age >= after else None
 
 
-def _free(acts, t, arm, who=None):
+def _free(acts, t, arm, who=None, gifts=False):
     """Тот, кто не платил. Взял пробный: не подключался — «бесплатные дни идут», подключался — «попробовали». Не взял:
     недавно спрашивал — «не подключился», давно пришёл — «для вас есть 3 дня»."""
     key, asked = _first(acts, KEY), _first(acts, ASKED)
     if who is not None and who.trial_end is not None:
-        return _tried(key, t, arm, who)
+        return _tried(key, t, arm, who, gifts)
     if key is not None:                                     # ключ получил после списка: подключался ли, пока не знаем
         return None
     if asked is not None and _days(t, asked) <= SETUP_MAX:
@@ -327,13 +328,14 @@ def _free(acts, t, arm, who=None):
     return (vg.FREE, datetime.min, label, {}, age - after < FRESH_DAYS) if age >= after else None
 
 
-def _tried(key, t, arm, who):
+def _tried(key, t, arm, who, gifts=False):
     """Взял пробный и не платил: группа по тому, подключался ли он к VPN и сколько прошло."""
     since = key or who.trial_end - timedelta(days=TRIAL_DAYS)
     if who.online is None and who.trial_end <= t:           # пробный прошёл впустую; кому какое письмо — в picks
-        label, after = arm(vg.LOST)
+        group = vg.WEEK if gifts and who.registered is not None and _days(t, who.registered) <= vg.WEEK_DAYS else vg.LOST
+        label, after = arm(group)
         age = _days(t, who.trial_end)
-        return (vg.LOST, datetime.min, label, {}, age - after < FRESH_DAYS) if age >= after else None
+        return (group, datetime.min, label, {}, age - after < FRESH_DAYS) if age >= after else None
     if who.online is None:
         label, after = arm(vg.JOIN)
         if _days(t, since) < after or _days(who.trial_end, t) < JOIN_LEFT:
@@ -349,16 +351,17 @@ def _tried(key, t, arm, who):
     return vg.PAST, datetime.min, label, {"дата": "в " + MONTHS_IN[who.online.month - 1]}, age - after < FRESH_DAYS
 
 
-def reason(pays, acts, t, arm, quiet=False, who=None):
+def reason(pays, acts, t, arm, quiet=False, who=None, gifts=False):
     """Группа человека сейчас: (группа, с какого момента «уже выбирали», срок, подстановки, свежий) или None.
-    quiet — тем, кто не платил, VPN-бот пишет сам: мы — только покупателям. who — человек из списка входа."""
+    quiet — тем, кто не платил, VPN-бот пишет сам: мы — только покупателям. who — человек из списка входа. gifts — есть
+    чем начислить дни в подарок (vpndays.is_open)."""
     bought = bool(pays or (who is not None and who.payments))
     if not bought and (quiet or any(a in acts for a in PAID)):
         return None
     found = _soon(pays, acts, t, arm, who) or _cart(pays, acts, t, arm, who)
     if found or bought or (EXPIRED in acts and who is None):
         return found or _back(pays, acts, t, arm, who) or _invite(pays, acts, t, arm, who)
-    return _free(acts, t, arm, who)
+    return _free(acts, t, arm, who, gifts)
 
 
 def _unreachable(who, acts):
@@ -380,14 +383,19 @@ def picks(con, t, past, blocked, arm_weights=None, last_any=None):
     pays, journal, people = _pays(con), _journal(con, _shift(con)), vpnpeople.load(con)
     last_any = _orders_last(con) if last_any is None else last_any
     skip, quiet, out = admins(con), own_mail(con), []
+    gifts, given, owed = vpndays.is_open(con), vpndays.until(con), vpndays.owed(con, t)
     tested = friendtest.running(con, t)              # проверка «когда просить о друге»: вторая просьба её испортит
     for uid in set(pays) | set(journal) | set(people):
         mine, who, acts = past.get(uid, ()), people.get(uid), journal.get(uid, {})
         if (uid, vg.BOT) in blocked or uid in skip or any((t.date() - at.date()).days < REST_DAYS for _, at in mine) \
                 or _unreachable(who, acts):
             continue
+        if who is not None and uid in given and who.trial_end is not None:       # подаренные дни — продолжение бесплатных
+            who = who._replace(trial_end=max(who.trial_end, given[uid]))
         own = pays.get(uid, [])
-        found = reason(own, acts, t, lambda g, uid=uid: campaign.arm_for(uid, g, arm_weights), quiet, who)
+        found = reason(own, acts, t, lambda g, uid=uid: campaign.arm_for(uid, g, arm_weights), quiet, who, gifts and uid not in owed)
+        if gifts and owed.get(uid) and not quiet and not own and who is not None and not who.payments and who.online is None:
+            found = vg.WEEK, datetime.min, campaign.CLASSIC[vg.WEEK], {}, True      # дни уже начислены, а письмо не дошло
         if not found or any(r == found[0] and at > found[1] for r, at in mine):
             continue
         group, _, label, params, fresh = found
@@ -449,19 +457,20 @@ def hours(con, uids):
 
 def big_limits(con, day):
     """Сколько писем в день большим группам (vg.QUOTA, vg.GROW): по тому, сколько писем группы дошло до сегодня и сколько
-    человек после письма заблокировали бота (список людей)."""
-    out = dict(vg.QUOTA)
+    человек после письма заблокировали бота (список людей). У подарка — сколько осталось от первой части: он сам не растёт."""
+    out = {g: n for g, n in vg.QUOTA.items() if g != vg.WEEK}
+    gift = {vg.WEEK: vpndays.left(con) + sum(vpndays.owed(con, _dt(day + " 10:00:00")).values())}
     try:
         rows = con.execute(
             "SELECT w.reason, COUNT(*), SUM(COALESCE(g.blocked>w.sent, 0)) FROM winback w LEFT JOIN vpn_people g ON "
             "g.user_id=w.user_id WHERE w.day<? AND w.ok=1 AND w.reason IN (%s) GROUP BY 1" % ",".join("?" * len(out)),
             (day, *out)).fetchall()
     except sqlite3.OperationalError:              # списка людей ещё нет
-        return out
+        return {**out, **gift}
     for group, came, blocked in rows:
         if blocked <= came * vg.BLOCKED_OK:
             out[group] = max([out[group]] + [limit for enough, limit in vg.GROW if came >= enough])
-    return out
+    return {**out, **gift}
 
 
 def save_limits(db, day, limits):
@@ -487,9 +496,9 @@ def joined(con, now, days=30):
     try:
         rows = con.execute(
             "SELECT w.reason, w.control, COUNT(*), SUM(COALESCE(g.online>w.at, 0)) FROM winback w LEFT JOIN vpn_people g "
-            "ON g.user_id=w.user_id WHERE w.reason IN (?,?,?,?) AND w.at>=? AND w.at<? AND COALESCE(w.skipped,0)=0 "
+            "ON g.user_id=w.user_id WHERE w.reason IN (?,?,?,?,?) AND w.at>=? AND w.at<? AND COALESCE(w.skipped,0)=0 "
             "AND (w.control=1 OR w.sent IS NOT NULL) GROUP BY 1, 2",
-            (vg.JOIN, vg.HELP, vg.FREE, vg.LOST, (t - timedelta(days=days)).strftime(FMT), (t - timedelta(days=JOINED_AFTER)).strftime(FMT))).fetchall()
+            (vg.JOIN, vg.HELP, vg.FREE, vg.LOST, vg.WEEK, (t - timedelta(days=days)).strftime(FMT), (t - timedelta(days=JOINED_AFTER)).strftime(FMT))).fetchall()
     except sqlite3.OperationalError:              # списка людей ещё нет
         return out
     for group, control, n, k in rows:

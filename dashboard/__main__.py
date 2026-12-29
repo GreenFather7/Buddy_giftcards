@@ -20,6 +20,7 @@ from .sender import BotClient, Sender
 from .store import Store
 from .sync import Syncer
 from .todaygift import TodayGift
+from .vpndays import DaysClient
 from .wallet import Wallet, parse as parse_wallets
 from .web import serve
 
@@ -67,7 +68,8 @@ def main():
     # Рассылки возврата от имени ботов звёзд, Steam и Gram: каждый — только со своим токеном и только когда
     # рассылка включена во вкладке «Возвраты»
     clients = {bot: BotClient(token) for bot, token in config.bot_tokens.items() if token}
-    syncer.sender = Sender(config.db_path, clients, store.now) if clients else None
+    days = DaysClient(config.days_url, config.days_key) if config.days_key else None     # дни VPN в подарок
+    syncer.sender = Sender(config.db_path, clients, store.now, days) if clients else None
     # Разовое письмо всем от бота звёзд: уходит только после «Одобрить» во вкладке «Возвраты»
     syncer.oneoff = Oneoff(config.db_path, KeepClient(config.bot_tokens["stars"]), store.now) if "stars" in clients else None
     # За час до розыгрыша NFT — тем, кому не хватает билета (проверка на неделю, половине людей)

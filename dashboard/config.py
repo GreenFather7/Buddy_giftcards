@@ -42,6 +42,9 @@ class Config:
         # Живые данные проектов smartAIbot и BuddyVPN (необязательно). Без ключа вкладка «Проекты» их не показывает.
         self.live_url = env.get("GREEN_LIVE_URL", "https://si.buddygpt.ru/api/green-metrics/live").strip()
         self.live_key = env.get("GREEN_LIVE_KEY", "").strip()
+        # Дни VPN в подарок (необязательно): метод VPN-бота и отдельный пишущий ключ. Без ключа подарки не выбираем и не шлём.
+        self.days_url = env.get("VPN_DAYS_URL", "https://bot.buddygpt.ru/api/green/grant-days").strip()
+        self.days_key = env.get("VPN_DAYS_KEY", "").strip()
         # Buddy Pay (PRO в музыкальных ботах): сводка его входа для аналитика. Без ключа карточки нет.
         self.pay_url = env.get("BUDDY_PAY_URL", "https://buddygpt.ru/buddypaybot/api/agent").strip()
         self.pay_key = env.get("BUDDY_PAY_KEY", "").strip()

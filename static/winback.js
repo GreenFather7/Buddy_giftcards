@@ -125,7 +125,7 @@
   }
 
   // Письма по списку всех людей VPN берут рисунки других писем (vpngroups.LIKE).
-  const VPN_LIKE = { join: 'cart', help: 'outage', free: 'invite', past: 'trial', old: 'many', lost_friend: 'invite', lost_price: 'noapp', cart_first: 'cart', cart_again: 'cart' };
+  const VPN_LIKE = { join: 'cart', help: 'outage', free: 'invite', week: 'invite', past: 'trial', old: 'many', lost_friend: 'invite', lost_price: 'noapp', cart_first: 'cart', cart_again: 'cart' };
 
   /** «Посоветуйте другу», «постоянные» GPT-бота (gptgroups.HEAD) и письма VPN-бота: в Telegram перед заголовком анимированный значок (reffriend.ICONS,
    *  vpngroups.HEAD), здесь — он же картинкой. */
@@ -190,7 +190,7 @@
       : grp.startsWith('gpt_') ? 'Кнопка открывает GPT-бота (он получит /start и покажет своё меню)'
       : grp === 'vpn_free' || group.product === 'silent' ? 'Кнопка открывает VPN-бота: он спросит, есть ли приложение, и включит 3 дня'
       : grp.startsWith('vpn_') ? 'Кнопка открывает VPN-бота: ' + (group.product === 'noapp' ? 'как установить приложение'
-        : grp === 'vpn_help' ? 'сразу его ключ' : grp === 'vpn_join' ? 'он покажет, как подключиться' : 'выбор срока и оплату')
+        : grp === 'vpn_help' ? 'сразу его ключ' : grp === 'vpn_join' || grp === 'vpn_week' ? 'он покажет, как подключиться' : 'выбор срока и оплату')
       : 'Кнопка как в меню бота: сразу открывает раздел';
     bubble.append(btn);
     return bubble;
