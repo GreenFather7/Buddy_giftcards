@@ -553,7 +553,9 @@ class Sender:
         for uid, until, name in vpnmonth.untold(self.db, now, awake):
             params = vpnmonth.params(until, name or self._vpn_name(bot, client, uid))
             try:
-                client.call(SEND, dict(message(vpnmonth.letter(now), params, uid), chat_id=uid))
+                months = vpnmonth.autopay(self.db, uid)
+                msg = message(vpnmonth.letter(now, months), params, uid)
+                client.call(SEND, dict(vpnmonth.with_autopay(msg, months), chat_id=uid))
             except TelegramError as exc:
                 if exc.code == 401:
                     self._auth_failed(bot)

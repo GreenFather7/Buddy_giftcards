@@ -105,6 +105,18 @@ class GiveTest(MonthBase):
         self.assertIn("С Новым годом", str(blocks))
         self.assertEqual(blocks[-1]["buttons"][0]["callback_data"], "my_key")
 
+    def test_answer_tells_when_the_next_charge_comes(self):
+        cases = ((1, "1 мес.", 1, "спишется сама через месяц"), (2, "12 мес.", 1, "спишется сама через год"),
+                 (3, "1 мес.", None, None), (4, "1 мес.", 0, None))                      # звёзды и отключённое автосписание
+        for uid, title, auto, _ in cases:
+            self.promised(uid), self.paid(uid, title=title, auto=auto)
+        self.sender(FakeDays(left=60)).tick()
+        got = {p["chat_id"]: p["rich_message"]["blocks"] for p in self.answers()}
+        for uid, _, _, want in cases:
+            self.assertEqual([b.get("url") for b in got[uid][-1]["buttons"]], [None] + ([vg.BOT_URL + vg.START_RENEW] if want else []))
+            self.assertIn(want or "работает до", str(got[uid]))
+            self.assertEqual("спишется" in str(got[uid]), bool(want))
+
     def test_only_a_paid_term_after_a_letter_that_could_arrive(self):
         self.promised(1), self.paid(1, ago(2))                                           # платил до письма
         self.promised(2, ok=0), self.paid(2)                                             # письмо не дошло
@@ -268,9 +280,13 @@ class TextTest(MonthBase):
         self.assertIn("Новым годом", vm.letter("2027-01-10 12:00:00")["text"])
         self.assertNotIn("Новым годом", vm.letter("2027-01-11 12:00:00")["text"])
 
-    def test_letters_open_prices_and_speak_of_autorenewal(self):
+    def test_letters_open_prices_and_promise_no_month_without_a_charge(self):
+        """Tribute спишет следующий месяц в свой срок: «второй месяц бесплатно» было бы неправдой."""
         for product, text in (("month_paid", vg.TEXTS[vg.MONTH]), ("month_tried", vg.PRODUCT_TEXTS[(vg.MONTH, "month_tried")][0])):
-            self.assertIn("Автопродление можно отключить", text)
+            self.assertIn("Автосписание будет через месяц, его можно отключить", text)
+            self.assertIn("ещё 30 дней", text)
+            for lie in ("бесплатно", "второй"):
+                self.assertNotIn(lie, text + vg.MONTH_BUTTON)
             button = campaign.rich_message(text.replace("{имя}", "Аня"), vg.MONTH, vg.MONTH_BUTTON, product=product)["blocks"][-1]["buttons"][0]
             self.assertEqual(button["url"], vg.BOT_URL + vg.START_RENEW)
 

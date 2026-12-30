@@ -275,7 +275,7 @@ class TextsTest(Base):
             self.assertEqual(head, "Привет, {имя}!")
             for bad in ("—", "магазин", "блокиров", "Buddy", "пробный") + (() if v["grp"] in (vg.INVITE, vg.JOIN, vg.HELP, vg.FREE, vg.LOST, vg.SETUP, vg.MONTH) else ("бесплатн",)):
                 self.assertNotIn(bad, body.lower() if bad != "Buddy" else body)
-            self.assertLessEqual(len(body), 185 if v["grp"] == vg.MONTH else 170)      # у подарка — ещё честно про автопродление
+            self.assertLessEqual(len(body), 215 if v["grp"] == vg.MONTH else 170)      # у подарка — ещё честно про автосписание
         self.assertEqual(len({v["text"] for v in rows}), len(rows))
         self.assertEqual({v["product"] for v in rows if v["note"] and v["button"] != vg.GIFT_BUTTON}, {None, "month_paid", "month_tried"})   # только подарки, которые начисляем сами
         self.assertEqual({v["note"] for v in rows if v["button"] == vg.GIFT_BUTTON}, {vg.GIFT_NOTE})

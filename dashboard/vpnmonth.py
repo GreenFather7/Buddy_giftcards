@@ -45,9 +45,31 @@ def told(db, uid, now):
     db.commit()
 
 
-def letter(now):
-    """Ответ на оплату; с Новым годом поздравляем, пока идут праздники."""
-    return dict(vg.MONTH_DONE, text=vg.MONTH_DONE["text"] + (vg.MONTH_WISH if now[:10] <= vg.MONTH_UNTIL else ""))
+def autopay(con, uid):
+    """На сколько месяцев последняя оплата срока, если следующую Tribute спишет сам; None — автосписания нет (звёзды, крипта)."""
+    for title, units, recurring in con.execute(
+            "SELECT v.title, v.units, l.recurring FROM vpn_pays v LEFT JOIN live_payments l ON l.product='vpn' AND l.id=v.id "
+            "WHERE v.user_id=? ORDER BY v.ts DESC", (uid,)):
+        months = vpnwinback.months_of(title, units)
+        if months != 0:
+            return (months or 0) if recurring else None
+    return None
+
+
+def letter(now, months=None):
+    """Ответ на оплату; months — автосписание через столько месяцев (0 — срок неизвестен), None — его нет. С Новым годом
+    поздравляем, пока идут праздники."""
+    auto = "" if months is None else vg.MONTH_AUTOPAY % vg.MONTH_WHEN.get(months, "в конце оплаченного срока")
+    return dict(vg.MONTH_DONE, text=vg.MONTH_DONE["text"] + auto + (vg.MONTH_WISH if now[:10] <= vg.MONTH_UNTIL else ""))
+
+
+def with_autopay(msg, months):
+    """Кнопка туда, где автосписание отключают, — тем, у кого оно есть."""
+    if months is None:
+        return msg
+    *blocks, last = msg["rich_message"]["blocks"]
+    extra = {"text": vg.MONTH_AUTOPAY_BUTTON, "url": vg.BOT_URL + vg.START_RENEW}
+    return {"rich_message": dict(msg["rich_message"], blocks=[*blocks, dict(last, buttons=[*last["buttons"], extra])])}
 
 
 def params(until, name):
