@@ -647,6 +647,8 @@ def queue_key(item, day):
     first = (0 if fresh else 1) if reason in campaign.FIRST_GROUPS else reffriend.rank(params) if reason in reffriend.GROUPS else 1
     if reason == vpngroups.MONTH:                 # заходят в пять раз чаще тех, кто только пробовал (письма 24–30.12.2026)
         first = 0 if (params or {}).get("товар") == "month_paid" else 1
+    if reason == vpngroups.MONTH_NEW:             # кто пришёл недавно — раньше
+        first = (params or {}).get("очередь", 0)
     if arm == friendtest.NEXT_DAY:                # проверка «когда просить»: им обещан именно следующий день
         first = -1
     return TIER[reason], KEYS.index(reason), first, campaign.unit(uid, "order:" + day)

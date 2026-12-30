@@ -125,7 +125,7 @@
   }
 
   // Письма по списку всех людей VPN берут рисунки других писем (vpngroups.LIKE).
-  const VPN_LIKE = { join: 'cart', help: 'outage', free: 'invite', week: 'invite', month_paid: 'invite', month_tried: 'soon_holiday', past: 'trial', old: 'many', lost_friend: 'invite', lost_price: 'noapp', cart_first: 'cart', cart_again: 'cart' };
+  const VPN_LIKE = { join: 'cart', help: 'outage', free: 'invite', week: 'invite', month_new: 'invite', month_paid: 'invite', month_tried: 'soon_holiday', past: 'trial', old: 'many', lost_friend: 'invite', lost_price: 'noapp', cart_first: 'cart', cart_again: 'cart' };
 
   /** «Посоветуйте другу», «постоянные» GPT-бота (gptgroups.HEAD) и письма VPN-бота: в Telegram перед заголовком анимированный значок (reffriend.ICONS,
    *  vpngroups.HEAD), здесь — он же картинкой. */

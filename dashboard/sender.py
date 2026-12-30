@@ -280,7 +280,7 @@ class Sender:
             return 0
         _, cap = sending(self.db)
         gifts = self.days is not None and time.time() >= self._days_after       # нечем начислить — подарки ждут, остальные идут
-        held = (() if gifts else tuple(vpndays.GIFTS)) + ((vpngroups.MONTH,) if self.days is None or self._months_down else ())
+        held = (() if gifts else tuple(vpndays.GIFTS)) + (vpngroups.MONTHS if self.days is None or self._months_down else ())
         mine = [g for g in campaign.ARMS if campaign.bot_of(g) == bot and g not in held]
         # Лимиты дня — отдельно покупателям (лимит вкладки), новичкам и большим группам VPN (winback.stream_limits); держатся, даже если
         # рассылку включили после выбора или лимит снизили.

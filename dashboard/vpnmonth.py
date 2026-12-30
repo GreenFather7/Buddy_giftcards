@@ -1,4 +1,4 @@
-"""Второй месяц VPN в подарок: человек оплатил месяц после нашего письма (vpn_month) — сервер сам добавляет 30 дней и пишет,
+"""Второй месяц VPN в подарок: человек оплатил месяц после нашего письма (vpngroups.MONTHS) — сервер сам добавляет 30 дней и пишет,
 что они включены. Разработчик бота для этого не нужен: дни начисляет его метод (vpndays.py).
 
 Обещание держим по письму, а не по группе: месяц получает тот, кому письмо ушло, за первую оплату срока после него. Срока в письме
@@ -26,9 +26,9 @@ def due(con, now):
     обещание в силе. Доплата за устройство срока не даёт — это не месяц. CROSS JOIN — идём от оплат: их в разы меньше писем."""
     rows = con.execute(
         "SELECT v.user_id, v.title, v.units FROM vpn_pays v CROSS JOIN winback w ON w.user_id=v.user_id AND w.at<v.ts AND w.sent<v.ts "
-        "LEFT JOIN vpn_days d ON d.user_id=v.user_id AND d.label=? WHERE w.reason=? AND COALESCE(w.ok,1)=1 "
+        "LEFT JOIN vpn_days d ON d.user_id=v.user_id AND d.label=? WHERE w.reason IN (?,?) AND COALESCE(w.ok,1)=1 "
         "AND (d.state IS NULL OR d.state<>? AND d.at<=?) AND v.ts<=? ORDER BY d.at IS NOT NULL, d.at, v.ts",
-        (LABEL, vg.MONTH, vpndays.GIVEN, _ago(now, minutes=RETRY_MIN), _ago(now, minutes=SETTLE_MIN))).fetchall()
+        (LABEL, *vg.MONTHS, vpndays.GIVEN, _ago(now, minutes=RETRY_MIN), _ago(now, minutes=SETTLE_MIN))).fetchall()
     return list(dict.fromkeys(uid for uid, title, units in rows if vpnwinback.months_of(title, units) != 0))
 
 

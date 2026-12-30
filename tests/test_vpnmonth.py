@@ -67,6 +67,32 @@ class WhoTest(MonthBase):
         got = self.groups()
         self.assertEqual((got.get(1), got.get(2)), (vg.BACK, vg.PAST if 2 in got else None))
 
+    def test_never_connected_get_the_offer_recent_first(self):
+        self.people((20, ago(150), None, None, None, ago(147), None, 0), (21, ago(30), None, None, None, ago(27), None, 0),
+                    (22, ago(9), None, None, None, ago(6), None, 0), (23, ago(300), None, None, None, ago(297), None, 0),
+                    (24, ago(300), None, None, None, None, None, 0))                     # 24 — бесплатные дни не брал: ему их и предлагаем
+        self.db.execute("UPDATE wb_variants SET status='pending' WHERE grp=?", (vg.WEEK,))   # «7 дней» одобрят — недавние уйдут туда
+        self.assertEqual(self.groups().get(20), vg.LOST)                                 # текст ещё не одобрен
+        self.db.execute("UPDATE wb_variants SET status='active' WHERE grp=?", (vg.MONTH_NEW,))
+        got = self.groups()
+        self.assertEqual({u for u, g in got.items() if g == vg.MONTH_NEW}, {4, 20, 21, 23})
+        self.assertEqual(got.get(24), vg.FREE)
+        items = [i for i in winback.pick(self.db, NOW) if i[1] == vg.MONTH_NEW]
+        order = [i[0] for i in sorted(items, key=lambda i: winback.queue_key(i, NOW[:10]))]
+        self.assertEqual((set(order[:2]), order[2:]), ({4, 21}, [20, 23]))
+        self.written(21, vg.LOST, days=8)                                                # прошлое письмо не мешает
+        self.written(20, vg.MONTH_NEW, days=8)                                           # а это — один раз
+        got = self.groups()
+        self.assertEqual((got.get(21), got.get(20)), (vg.MONTH_NEW, vg.LOST))
+        vd.set_open(self.db, False)
+        self.assertNotIn(vg.MONTH_NEW, self.groups().values())
+
+    def test_promised_month_is_not_spoiled_by_the_seven_days(self):
+        self.people((21, ago(30), None, None, None, ago(27), None, 0), (22, ago(30), None, None, None, ago(27), None, 0))
+        self.written(21, vg.MONTH_NEW, days=8)                                           # «7 дней» одобрили позже
+        got = self.groups()
+        self.assertEqual((got.get(21), got.get(22)), (vg.LOST, vg.WEEK))
+
     def test_those_who_paid_are_first_in_the_queue(self):
         items = [i for i in winback.pick(self.db, NOW) if i[1] == vg.MONTH]
         got = [i[4]["товар"] for i in sorted(items, key=lambda i: winback.queue_key(i, NOW[:10]))]
@@ -92,6 +118,23 @@ class GiveTest(MonthBase):
 
     def answers(self):
         return [p for p in self.bot.sent if "rich_message" in p]
+
+    def test_connected_himself_before_his_hour_gets_no_letter(self):
+        vid = self.db.execute("SELECT id FROM wb_variants WHERE grp=?", (vg.MONTH_NEW,)).fetchone()[0]
+        self.db.execute("UPDATE wb_variants SET status='active' WHERE id=?", (vid,))
+        self.people((1, ago(30), None, ago(0, 1), None, ago(27), None, 0), (2, ago(30), None, None, None, ago(27), None, 0))
+        self.db.executemany("INSERT INTO winback(day,user_id,reason,control,at,variant,params,hour) VALUES(?,?,?,0,?,?,?,'10')",
+                            [(NOW[:10], uid, vg.MONTH_NEW, ago(0, 5), vid, '{"имя": "Аня", "очередь": 0}') for uid in (1, 2)])
+        self.db.commit()
+        mine = self.sender(FakeDays())
+        mine.tick(), mine.tick()
+        self.assertEqual([p["chat_id"] for p in self.answers()], [2])
+
+    def test_never_connected_who_paid_get_the_same_gift(self):
+        self.written(1, vg.MONTH_NEW, days=1), self.paid()
+        api = FakeDays(left=60)
+        self.assertEqual(self.sender(api).tick(), 1)
+        self.assertEqual(api.calls, [(1, 30, vm.LABEL)])
 
     def test_payment_after_the_letter_brings_the_month_and_an_answer_once(self):
         self.promised(), self.paid()
