@@ -35,6 +35,7 @@ from .green import save_history as save_green_history
 from .people import SCHEMA as PEOPLE_SCHEMA
 from .campaign import VARIANT_COLUMNS, WINBACK_COLUMNS
 from .live import PAYMENT_COLUMNS
+from .vpndays import COLUMNS as VPN_DAYS_COLUMNS
 from .winback import SCHEMA as WINBACK_SCHEMA
 
 # Заказ выполнен (выдан) — только он считается оплатой.
@@ -351,6 +352,9 @@ class Store:
         have = columns("live_payments")  # оплаты проектов: с автопродлением ли покупка
         steps += ["ALTER TABLE live_payments ADD COLUMN %s %s" % (name, kind)
                   for name, kind in PAYMENT_COLUMNS.items() if name not in have]
+        have = columns("vpn_days")       # подаренные дни VPN: написали ли человеку, что второй месяц включён
+        steps += ["ALTER TABLE vpn_days ADD COLUMN %s %s" % (name, kind)
+                  for name, kind in VPN_DAYS_COLUMNS.items() if have and name not in have]
         if not steps:
             return
         db.execute("BEGIN")          # всё или ничего: прерванное обновление не оставит базу наполовину переделанной

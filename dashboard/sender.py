@@ -17,7 +17,8 @@ VPN_BOT_TOKEN — `install.sh bot-token [stars|steam|gram|gpt|vpn]`) и расс
 Заблокировал бота (403) или Telegram прямо пишет, что чата нет, — отметка ok=0: больше не пишем.
 Другой отказ (400) — значит, что-то не так с самим сообщением: человека не трогаем, рассылку ставим на паузу.
 429 — ждём, сколько скажет Telegram. Токен не принят (401) — останавливаемся на час.
-Письмо о подаренных днях VPN — только после того, как дни начислены (_gift, vpndays.py).
+Письмо о подаренных днях VPN — только после того, как дни начислены (_gift, vpndays.py). Второй месяц тем, кто оплатил после
+письма о нём, начисляем и подтверждаем сами — в любой час, даже когда рассылка выключена (_months, vpnmonth.py).
 """
 import calendar
 import http.client
@@ -30,7 +31,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import campaign, friendtest, gptgroups, gptjourney, premiumgift, reffriend, vpndays, vpngroups, vpnhelp, vpnwinback
+from . import campaign, friendtest, gptgroups, gptjourney, premiumgift, reffriend, vpndays, vpngroups, vpnhelp, vpnmonth, vpnwinback
 from .client import ApiError, AuthError
 from .gptpeople import shift_of
 from .winback import CART_CAP, NEWBIE_CAP, REF_CAP, REST_DAYS, stream_limits, sending
@@ -46,6 +47,8 @@ IDLE = 20
 RETRY_AUTH = 3600
 MAX_TRIES = 3
 WAIT_MAX = 120                     # дольше по просьбе Telegram (429) за раз не ждём
+OVER = "второй месяц VPN обещан, но вышел бы за потолок подарков — не начислен"
+DOWN_AFTER = 2                     # столько сбоев начисления подряд — дело не в человеке
 RETRY_BAD = 600                    # Telegram отклонил само сообщение — пауза, чтобы не слать вслепую
 SEND = "sendRichMessage"
 PROBE = "sendChatAction"           # «печатает…»: дойдёт ли письмо, видно до того, как мы начислим подарок
@@ -203,6 +206,9 @@ class Sender:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(oneoff.SCHEMA + raffle.SCHEMA + vpndays.SCHEMA)
         self.days, self._days_after = days, 0.0          # сбой начисления — до какого времени подарки ждут
+        self._months_after, self._months_error, self._over = 0.0, None, set()     # то же для второго месяца; кому он вышел бы за потолок
+        self._months_down = False                                                 # не начисляется никому: новым второй месяц не обещаем
+        self._tell_after, self._tell_error = 0.0, None                            # то же для ответа «второй месяц включён»
         vpndays.set_open(self.db, days is not None)
         self.db.commit()
         self.clients = dict(clients) if isinstance(clients, dict) else {"stars": clients}
@@ -260,6 +266,7 @@ class Sender:
                     self._set(bot, state="hours", error=None)
                 else:
                     sent += self._tick_bot(bot, client, now)
+            sent += self._months(now, hours)
             if sent:
                 self.version += 1
             return sent
@@ -271,7 +278,8 @@ class Sender:
             return 0
         _, cap = sending(self.db)
         gifts = self.days is not None and time.time() >= self._days_after       # нечем начислить — подарки ждут, остальные идут
-        mine = [g for g in campaign.ARMS if campaign.bot_of(g) == bot and (gifts or g not in vpndays.GIFTS)]
+        held = (() if gifts else tuple(vpndays.GIFTS)) + ((vpngroups.MONTH,) if self.days is None or self._months_down else ())
+        mine = [g for g in campaign.ARMS if campaign.bot_of(g) == bot and g not in held]
         # Лимиты дня — отдельно покупателям (лимит вкладки), новичкам и большим группам VPN (winback.stream_limits); держатся, даже если
         # рассылку включили после выбора или лимит снизили.
         rows, capped, limits = [], False, stream_limits(cap, vpnwinback.saved_limits(self.db, day))
@@ -462,12 +470,8 @@ class Sender:
             raise
         try:
             ok = vpndays.give(self.db, self.days, uid, reason, now, shift_of(self.db))
-        except AuthError:                          # повторять неверный ключ нельзя: ждём нового (перезапуск службы)
-            self.days = None
-            vpndays.set_open(self.db, False)
-            self.db.commit()
-            self._set(bot, state="error", error="ключ начисления дней не принят: подарки остановлены")
-            log.error("рассылка: ключ начисления дней VPN не принят, подарки остановлены")
+        except AuthError:
+            self._key_refused(bot)
             return None
         except ApiError as exc:
             self._days_after = time.time() + RETRY_BAD
@@ -479,6 +483,92 @@ class Sender:
         if not ok:
             self._fail(day, uid, "дни в подарок ему уже не положены", MAX_TRIES)
         return ok
+
+    def _key_refused(self, bot):
+        """Повторять неверный ключ нельзя: ждём нового (перезапуск службы)."""
+        self.days = None
+        vpndays.set_open(self.db, False)
+        self.db.commit()
+        self._set(bot, state="error", error="ключ начисления дней не принят: подарки остановлены")
+        log.error("рассылка: ключ начисления дней VPN не принят, подарки остановлены")
+
+    def _months(self, now, awake):
+        """Второй месяц тем, кто оплатил после письма о нём, и ответ «он включён». Возвращает, сколько ответов ушло."""
+        bot = vpngroups.BOT
+        client = self.clients.get(bot)
+        if client is None:
+            return 0
+        if self.days is None:
+            self._months_error = "второй месяц VPN: нечем начислить, а люди оплатили" if vpnmonth.due(self.db, now) else None
+        elif time.time() >= self._months_after:
+            self._months_error = self._give_months(bot, now)
+        sent = 0
+        if time.time() >= max(self._paused_until.get(bot, 0), self._tell_after):
+            sent = self._tell_months(bot, client, now, awake)
+        trouble = self._months_error or self._tell_error
+        if trouble:                                # видно на странице, пока не исправится, а не до следующей пачки писем
+            self._set(bot, state="error", error=trouble)
+        return sent
+
+    def _give_months(self, bot, now):
+        """Начислить всем, кто ждёт. Возвращает, что не вышло, или None. Сбой на одном остальных не держит; подряд на
+        DOWN_AFTER — не работает само начисление: ждём и новым ничего не обещаем."""
+        trouble, failed, self._months_down = None, 0, False
+        for uid in vpnmonth.due(self.db, now):
+            if uid in self._over:
+                trouble = trouble or OVER
+                continue
+            try:
+                end = vpndays.credit(self.db, self.days, uid, vpnmonth.LABEL, vpnmonth.DAYS, now, shift_of(self.db))
+            except AuthError:
+                self._key_refused(bot)
+                return "ключ начисления дней не принят: второй месяц не начисляется"
+            except ApiError as exc:
+                trouble = "второй месяц VPN не начисляется (%s): человек оплатил и ждёт" % exc.status
+                log.error("рассылка: второй месяц VPN не начислился (%s)", exc.status)
+                self._months_after = time.time() + RETRY_BAD
+                if exc.status == 429:              # на сегодня всё: остальным — завтра
+                    return trouble
+                failed += 0 if 400 <= exc.status < 500 else 1               # 4xx — отказ именно этому человеку
+                self._months_down = failed >= DOWN_AFTER
+                if self._months_down:
+                    return trouble
+                continue
+            failed = 0
+            if end is None:
+                self._over.add(uid)
+                trouble = trouble or OVER
+                log.error("рассылка: " + OVER)
+        return trouble
+
+    def _tell_months(self, bot, client, now, awake):
+        """Ответ «второй месяц включён». Не принят Telegram — человек остаётся в очереди: повторим, и это видно на странице."""
+        sent, refused = 0, 0
+        self._tell_error = None
+        for uid, until, name in vpnmonth.untold(self.db, now, awake):
+            params = vpnmonth.params(until, name or self._vpn_name(bot, client, uid))
+            try:
+                client.call(SEND, dict(message(vpnmonth.letter(now), params, uid), chat_id=uid))
+            except TelegramError as exc:
+                if exc.code == 401:
+                    self._auth_failed(bot)
+                    break
+                if exc.code == 429:
+                    self.stop_event.wait(min(WAIT_MAX, int(exc.retry_after or 5)))
+                    break
+                if exc.code == 0:                  # до Telegram не дошли — в следующий раз
+                    break
+                if not blocked(exc) and exc.code != TIMEOUT:
+                    refused += 1
+                    self._tell_after = time.time() + RETRY_BAD
+                    self._tell_error = "второй месяц VPN начислен, но ответ людям Telegram не принял (%s)" % exc.code
+                    log.error("рассылка: %s", self._tell_error)
+                    if refused >= MAX_TRIES:       # дело в самом сообщении, а не в человеке
+                        break
+                    continue
+            vpnmonth.told(self.db, uid, now)       # месяц уже есть; второй раз о нём не пишем
+            sent += 1
+        return sent
 
     def _vpn_name(self, bot, client, uid):
         """Имя человека VPN-бота, которого нет среди покупателей: вход его не отдаёт, спрашиваем Telegram (getChat).

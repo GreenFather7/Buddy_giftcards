@@ -28,12 +28,14 @@ OPEN_META = "vpn_days"             # 'on' — ключ задан и его пр
 
 # Группа рассылки → (метка акции, сколько дней). Новая акция — новая метка: старая тем же людям ничего не добавит.
 GIFTS = {vg.WEEK: ("week_2026_12", 7)}
+MONTH = ("month_2026_12", 30)      # второй месяц: не до письма, а после оплаты (vpnmonth.py)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS vpn_days(
   user_id INTEGER NOT NULL, label TEXT NOT NULL, days INTEGER NOT NULL, state TEXT NOT NULL, at TEXT NOT NULL,
-  until TEXT, created INTEGER, error TEXT, PRIMARY KEY(user_id, label)) WITHOUT ROWID;
+  until TEXT, created INTEGER, error TEXT, told TEXT, PRIMARY KEY(user_id, label)) WITHOUT ROWID;
 """
+COLUMNS = {"told": "TEXT"}         # добавлены позже (store.py): когда написали, что второй месяц включён
 ASKED, GIVEN, REFUSED = "asked", "given", "refused"      # спросили, а ответа (ещё) нет · начислено · отказ
 
 
@@ -102,15 +104,28 @@ def owed(con, t, group=vg.WEEK):
     return {uid: end is None or datetime.strptime(end, FMT) - t >= timedelta(days=LEFT_MIN) for uid, end in rows}
 
 
+def ready(con, group):
+    """Для каких «товаров» группы подарок можно обещать: есть ключ, и текст одобрен."""
+    try:
+        if con.execute("SELECT value FROM meta WHERE key=?", (OPEN_META,)).fetchone() != ("on",):
+            return set()
+        return {product for product, in con.execute("SELECT product FROM wb_variants WHERE grp=? AND status='active'", (group,))}
+    except sqlite3.OperationalError:              # таблиц рассылки ещё нет
+        return set()
+
+
 def is_open(con, group=vg.WEEK):
     """Держать ли этих людей для подарка: есть ключ и текст одобрен. Первая часть разошлась — остальные ждут её итогов
     (vpnwinback.big_limits), другими письмами их не тратим."""
+    return bool(ready(con, group))
+
+
+def gifted(con):
+    """Кому уже дарили дни (или спрашивали, а ответа нет): целый месяц сверху вышел бы за потолок MAX_DAYS."""
     try:
-        on = con.execute("SELECT value FROM meta WHERE key=?", (OPEN_META,)).fetchone() == ("on",)
-        return on and con.execute("SELECT 1 FROM wb_variants WHERE grp=? AND status='active' LIMIT 1", (group,)).fetchone() \
-            is not None
-    except sqlite3.OperationalError:              # таблиц рассылки ещё нет
-        return False
+        return {uid for uid, in con.execute("SELECT DISTINCT user_id FROM vpn_days WHERE state<>?", (REFUSED,))}
+    except sqlite3.OperationalError:
+        return set()
 
 
 def until(con):
@@ -122,31 +137,42 @@ def until(con):
         return {}
 
 
-def give(db, client, uid, group, now, shift):
-    """Начислить человеку подарок группы, если он ещё не получен. True — дни у него есть; False — ему не положено (больше
-    месяца на человека, первая часть разошлась или дни акции уже прошли). Не вышло — ApiError: письмо не посылаем. shift — часы бота против UTC."""
-    label, days = GIFTS[group]
+def credit(db, client, uid, label, days, now, shift):
+    """Начислить человеку дни акции, если ещё не начислены. → до какого времени у него доступ (часы бота) или None: вышло бы
+    больше месяца на человека. Не вышло — ApiError. shift — часы бота против UTC."""
     row = db.execute("SELECT state, until FROM vpn_days WHERE user_id=? AND label=?", (uid, label)).fetchone()
-    if row is None or row[0] != GIVEN:
-        given = db.execute("SELECT COALESCE(SUM(days),0) FROM vpn_days WHERE user_id=? AND label<>? AND state<>?",
-                           (uid, label, REFUSED)).fetchone()[0]
-        if given + days > MAX_DAYS or row is None and left(db, group) <= 0:
-            return False
-        if db.execute("SELECT COUNT(*) FROM vpn_days WHERE at>=?", (now[:10],)).fetchone()[0] >= DAY_CAP:
-            raise ApiError(429, "сегодня подарков уже %d" % DAY_CAP)
-        db.execute("INSERT INTO vpn_days(user_id,label,days,state,at) VALUES(?,?,?,?,?) ON CONFLICT(user_id,label) "
-                   "DO UPDATE SET state=excluded.state, at=excluded.at", (uid, label, days, ASKED, now[:19]))
-        db.commit()                                # сначала запись: ответ не придёт — будет видно, что спрашивали
-        try:
-            end, created = client.grant(uid, days, label)
-        except ApiError as exc:
-            unsure = row is not None and row[0] == ASKED      # прошлый ответ потерялся: могло и начислиться — отказ этого не отменяет
-            db.execute("UPDATE vpn_days SET state=?, error=? WHERE user_id=? AND label=?",
-                       (REFUSED if 400 <= exc.status < 500 and not unsure else ASKED, str(exc)[:200], uid, label))
-            db.commit()
-            raise
-        row = (GIVEN, (end.replace(tzinfo=None) + timedelta(seconds=shift)).strftime(FMT))
-        db.execute("UPDATE vpn_days SET state=?, until=?, created=?, error=NULL WHERE user_id=? AND label=?",
-                   (*row, int(created), uid, label))
+    if row is not None and row[0] == GIVEN:
+        return datetime.strptime(row[1], FMT)
+    given = db.execute("SELECT COALESCE(SUM(days),0) FROM vpn_days WHERE user_id=? AND label<>? AND state<>?",
+                       (uid, label, REFUSED)).fetchone()[0]
+    if given + days > MAX_DAYS:
+        return None
+    if db.execute("SELECT COUNT(*) FROM vpn_days WHERE at>=?", (now[:10],)).fetchone()[0] >= DAY_CAP:
+        raise ApiError(429, "сегодня подарков уже %d" % DAY_CAP)
+    db.execute("INSERT INTO vpn_days(user_id,label,days,state,at) VALUES(?,?,?,?,?) ON CONFLICT(user_id,label) "
+               "DO UPDATE SET state=excluded.state, at=excluded.at", (uid, label, days, ASKED, now[:19]))
+    db.commit()                                    # сначала запись: ответ не придёт — будет видно, что спрашивали
+    try:
+        end, created = client.grant(uid, days, label)
+    except ApiError as exc:
+        unsure = row is not None and row[0] == ASKED          # прошлый ответ потерялся: могло и начислиться — отказ этого не отменяет
+        db.execute("UPDATE vpn_days SET state=?, error=? WHERE user_id=? AND label=?",
+                   (REFUSED if 400 <= exc.status < 500 and not unsure else ASKED, str(exc)[:200], uid, label))
         db.commit()
-    return datetime.strptime(row[1], FMT) - datetime.strptime(now[:19], FMT) >= timedelta(days=LEFT_MIN)
+        raise
+    until = end.replace(tzinfo=None) + timedelta(seconds=shift)
+    db.execute("UPDATE vpn_days SET state=?, until=?, created=?, error=NULL WHERE user_id=? AND label=?",
+               (GIVEN, until.strftime(FMT), int(created), uid, label))
+    db.commit()
+    return until
+
+
+def give(db, client, uid, group, now, shift):
+    """Начислить человеку подарок группы перед письмом. True — дни у него есть; False — ему не положено (больше месяца на
+    человека, первая часть разошлась или дни акции уже прошли). Не вышло — ApiError: письмо не посылаем."""
+    label, days = GIFTS[group]
+    asked = db.execute("SELECT 1 FROM vpn_days WHERE user_id=? AND label=?", (uid, label)).fetchone()
+    if asked is None and left(db, group) <= 0:
+        return False
+    end = credit(db, client, uid, label, days, now, shift)
+    return end is not None and end - datetime.strptime(now[:19], FMT) >= timedelta(days=LEFT_MIN)

@@ -18,6 +18,8 @@
   vpn_lost — взял пробный, ни разу не подключился, и пробный кончился (таких больше всего): один раз. Половине —
               «позовите друга, 3 дня обоим» (дни за друга бот даёт и после конца пробного), половине — месяц за деньги.
   vpn_week — то же, но пришёл не раньше vg.WEEK_DAYS дней назад: дарим 7 дней, пока есть чем начислять (vpndays.py).
+  vpn_month — платил и ушёл или пробовал и не купил: оплатит месяц — второй дарим (vpnmonth.py). Один раз, до vg.MONTH_UNTIL;
+              пока письмо можно слать, оно вместо vpn_back, vpn_old и vpn_past.
 Большие группы идут частями, и части растут, пока бота редко блокируют (vpngroups.QUOTA и GROW).
 Общие правила — как у остальных ботов (winback.pick): одному человеку одно сообщение в неделю на все боты, купил где
 угодно за 3 дня — не пишем, заблокировал VPN-бот — VPN-бот ему больше не пишет, админам ботов не пишем.
@@ -85,7 +87,7 @@ CREATE INDEX IF NOT EXISTS vpn_pays_user ON vpn_pays(user_id, ts);
 
 # Письмо уже неправда: пока человек ждал своего часа, он сделал то, о чём оно просит (вернул подписку, взял бесплатные
 # дни, подключился), или список обновился. Проверка перед самой отправкой — и так же для контроля (sender). Параметр — сейчас.
-_NO_TERM = ",".join("'%s'" % g for g in (vg.BACK, vg.OLD, vg.TRIAL, vg.PAST, vg.FREE, vg.JOIN, vg.HELP, vg.SETUP, vg.LOST))
+_NO_TERM = ",".join("'%s'" % g for g in (vg.BACK, vg.OLD, vg.TRIAL, vg.PAST, vg.FREE, vg.JOIN, vg.HELP, vg.SETUP, vg.LOST, vg.MONTH))
 OPENED_KEY = "'my_key','copy_link','connect'"          # открыл ключ: помогать с ним уже не нужно (vpnhelp)
 CHANGED_SQL = ("(EXISTS(SELECT 1 FROM vpn_people g WHERE g.user_id=winback.user_id AND (winback.reason IN (" + _NO_TERM
                + ") AND g.paid_until>? OR winback.reason IN ('" + vg.FREE + "','" + vg.SETUP + "') AND g.trial_end IS NOT NULL "
@@ -291,6 +293,27 @@ def _old(end, age, t, arm):
     return (vg.OLD, max(end, t - timedelta(days=OLD_EVERY)), label, {}, age - after < FRESH_DAYS) if age >= after else None
 
 
+def _month(pays, acts, t, arm, who, products):
+    """Второй месяц в подарок. Только из списка людей: по нему видно, что доступа сейчас нет. Первые дни после конца срока
+    не трогаем: многие платят сами."""
+    if not products or who is None or (who.paid_until is not None and who.paid_until > t):
+        return None
+    bought = bool(pays or who.payments)
+    if bought:
+        end, paid, product = _end(pays, acts, who), _last(acts, PAID), "month_paid"
+        if end is None or (paid is not None and paid > end):        # заплатил, а среди оплат этого ещё нет
+            return None
+    else:
+        end, product = who.trial_end if who.online is not None else None, "month_tried"
+    if end is None or product not in products:
+        return None
+    label, after = arm(vg.MONTH)
+    age = _days(t, end)
+    if age < after or (not bought and age > PAST_MAX):
+        return None
+    return vg.MONTH, datetime.min, label, {"товар": product}, age - after < FRESH_DAYS
+
+
 def _invite(pays, acts, t, arm, who=None):
     """Платит и пользуется уже несколько дней: самое время позвать друга."""
     terms, end = [p for p in pays if p["months"] != 0], _end(pays, acts, who)
@@ -351,14 +374,14 @@ def _tried(key, t, arm, who, gifts=False):
     return vg.PAST, datetime.min, label, {"дата": "в " + MONTHS_IN[who.online.month - 1]}, age - after < FRESH_DAYS
 
 
-def reason(pays, acts, t, arm, quiet=False, who=None, gifts=False):
+def reason(pays, acts, t, arm, quiet=False, who=None, gifts=False, months=()):
     """Группа человека сейчас: (группа, с какого момента «уже выбирали», срок, подстановки, свежий) или None.
     quiet — тем, кто не платил, VPN-бот пишет сам: мы — только покупателям. who — человек из списка входа. gifts — есть
-    чем начислить дни в подарок (vpndays.is_open)."""
+    чем начислить дни в подарок (vpndays.is_open). months — кому можно обещать второй месяц (vpndays.ready)."""
     bought = bool(pays or (who is not None and who.payments))
     if not bought and (quiet or any(a in acts for a in PAID)):
         return None
-    found = _soon(pays, acts, t, arm, who) or _cart(pays, acts, t, arm, who)
+    found = _soon(pays, acts, t, arm, who) or _cart(pays, acts, t, arm, who) or _month(pays, acts, t, arm, who, months)
     if found or bought or (EXPIRED in acts and who is None):
         return found or _back(pays, acts, t, arm, who) or _invite(pays, acts, t, arm, who)
     return _free(acts, t, arm, who, gifts)
@@ -384,6 +407,8 @@ def picks(con, t, past, blocked, arm_weights=None, last_any=None):
     last_any = _orders_last(con) if last_any is None else last_any
     skip, quiet, out = admins(con), own_mail(con), []
     gifts, given, owed = vpndays.is_open(con), vpndays.until(con), vpndays.owed(con, t)
+    months = vpndays.ready(con, vg.MONTH) if t.strftime("%Y-%m-%d") <= vg.MONTH_UNTIL else set()
+    gifted = vpndays.gifted(con) if months else set()
     tested = friendtest.running(con, t)              # проверка «когда просить о друге»: вторая просьба её испортит
     for uid in set(pays) | set(journal) | set(people):
         mine, who, acts = past.get(uid, ()), people.get(uid), journal.get(uid, {})
@@ -393,7 +418,8 @@ def picks(con, t, past, blocked, arm_weights=None, last_any=None):
         if who is not None and uid in given and who.trial_end is not None:       # подаренные дни — продолжение бесплатных
             who = who._replace(trial_end=max(who.trial_end, given[uid]))
         own = pays.get(uid, [])
-        found = reason(own, acts, t, lambda g, uid=uid: campaign.arm_for(uid, g, arm_weights), quiet, who, gifts and uid not in owed)
+        month = () if uid in gifted or any(r == vg.MONTH for r, _ in mine) else months       # один раз и не больше месяца на человека
+        found = reason(own, acts, t, lambda g, uid=uid: campaign.arm_for(uid, g, arm_weights), quiet, who, gifts and uid not in owed, month)
         if gifts and owed.get(uid) and not quiet and not own and who is not None and not who.payments and who.online is None:
             found = vg.WEEK, datetime.min, campaign.CLASSIC[vg.WEEK], {}, True      # дни уже начислены, а письмо не дошло
         if not found or any(r == found[0] and at > found[1] for r, at in mine):
