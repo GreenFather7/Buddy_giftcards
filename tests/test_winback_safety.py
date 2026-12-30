@@ -133,6 +133,25 @@ class SendTest(Base):
         self.assertEqual(bot.sent, [])
         self.assertIn("не повторяем", self.row(1)[3])
 
+    def test_letter_a_week_ago_later_in_the_day_makes_the_new_one_wait(self):
+        """24.12 писали в 18:30, 31.12 выбрали на 17: письмо ждёт 18:30, а не пропадает — и других не держит."""
+        old = "2026-12-09"
+        busy = range(1, sender.BATCH + 6)
+        self.db.executemany("INSERT INTO winback(day,user_id,reason,control,at,variant,sent,ok) VALUES(?,?,'rhythm',0,?,?,?,1)",
+                            [(old, uid, old + " 10:00:00", self.vid, old + " 18:30:00") for uid in busy])
+        for uid in (*busy, 500):
+            self.queue(uid)
+        self.db.execute("UPDATE winback SET at=? WHERE day=?", (PICKED, DAY)); self.db.commit()
+        bot = FakeBot()
+        s = self.sender(bot, DAY + " 18:00:00")
+        s.tick()
+        self.assertEqual([p["chat_id"] for p in bot.sent], [500])
+        self.assertEqual(self.row(1), (None, None, None, None))                    # не отменено
+        for _ in range(3):
+            s.tick(DAY + " 18:31:00")
+        self.assertEqual({p["chat_id"] for p in bot.sent}, {*busy, 500})
+        self.assertTrue(campaign.safety(self.db, DAY + " 19:00:00")["ok"])         # чаще раза в неделю никому не написали
+
     def test_no_answer_from_telegram_counts_as_sent(self):
         self.queue(1)
         bot = FakeBot({1: sender.TelegramError(sender.TIMEOUT, "Telegram не ответил вовремя")})

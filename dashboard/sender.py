@@ -316,21 +316,24 @@ class Sender:
         """Кому пора писать: каждому — в его час (w.hour; старые выборы — в 17). Сначала те, чьё имя уже знаем;
         без имени — когда после выбора прошло NAME_WAIT (имя не пришло); помощь новичку VPN имени не ждёт (спросим сами). У групп GPT — только когда письма GPT-бота
         этому человеку уже прочитаны (иначе непроверенные занимали бы пачку и держали остальных). У групп GPT и VPN —
-        не раньше чем через сутки (APART) после разового письма бота звёзд."""
+        не раньше чем через сутки (APART) после разового письма бота звёзд. Выбираем по дням, а неделя — от самого письма (_hold): писали
+        ровно неделю назад, но позже этого часа, — письмо ждёт его, а не отменяется."""
         if limit <= 0:
             return []
         marks = ",".join("?" * len(groups))
         waited = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(_ts(now) - NAME_WAIT))
         letters_read = "(w.reason NOT LIKE 'gpt\\_%%' ESCAPE '\\' OR %s)" % gptjourney.CHECKED_SQL.replace("winback.", "w.")
         apart = "NOT (%s AND %s)" % (campaign.PROJECT_LETTER_SQL, ONEOFF_SQL)
+        week = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(_ts(now) - REST_DAYS * 86400))
         return self.db.execute(
             ("SELECT w.user_id, w.reason, w.variant, w.params, p.name, w.at FROM winback w "
              "LEFT JOIN people p ON p.user_id=w.user_id WHERE w.day=? AND w.control=0 AND w.variant IS NOT NULL "
              "AND w.sent IS NULL AND COALESCE(w.tries,0)<? AND COALESCE(w.skipped,0)=0 "
              "AND CAST(COALESCE(w.hour, ?) AS INTEGER)<=? AND (p.name IS NOT NULL AND p.name<>'' OR w.at<=? OR w.reason='" + vpngroups.HELP + "') "
+             "AND NOT EXISTS(SELECT 1 FROM winback q WHERE q.user_id=w.user_id AND q.sent>? AND q.sent<=?) "
              "AND %s AND %s AND w.reason IN (%s) ORDER BY (p.name IS NULL OR p.name=''), w.user_id LIMIT ?")
             % (letters_read, apart, marks),
-            [day, MAX_TRIES, campaign.HOUR_DEFAULT, int(now[11:13]), waited, apart_since(now), apart_since(now)] + groups + [limit]).fetchall()
+            [day, MAX_TRIES, campaign.HOUR_DEFAULT, int(now[11:13]), waited, week, week[:10] + " 23:59:59", apart_since(now), apart_since(now)] + groups + [limit]).fetchall()
 
     def _settle_control(self, now):
         """Контроль, чей час настал: купил после выбора и до своего часа — не считаем (skipped=1), как и тех, кому
