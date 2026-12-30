@@ -19,7 +19,7 @@ import threading
 import time
 from datetime import date, timedelta
 
-from . import campaign, oneoff, prizeicon, sender
+from . import campaign, newyear, oneoff, prizeicon, sender
 from .client import ApiError
 
 log = logging.getLogger("raffle")
@@ -69,6 +69,7 @@ WHERE EXISTS(SELECT 1 FROM users u WHERE u.user_id=t.user_id AND {eligible})
   AND NOT EXISTS(SELECT 1 FROM raffle_letters r WHERE r.user_id=t.user_id AND r.day>:rest)
   AND NOT EXISTS(SELECT 1 FROM orders o WHERE o.user_id=t.user_id AND o.state=1 AND o.seen>:fresh)
   AND NOT EXISTS(SELECT 1 FROM oneoff q WHERE q.user_id=t.user_id AND q.sent>:quiet)
+  AND NOT EXISTS(SELECT 1 FROM newyear n WHERE n.user_id=t.user_id AND COALESCE(n.ok,1)=1 AND n.sent>:apart)
   AND NOT EXISTS(SELECT 1 FROM winback w WHERE w.user_id=t.user_id AND w.control=0 AND (w.sent>:quiet OR ({project}
         AND (w.sent>:apart OR (w.day=:day AND w.sent IS NULL AND w.variant IS NOT NULL AND COALESCE(w.skipped,0)=0)))))
 ORDER BY t.tickets DESC, t.user_id"""
@@ -145,7 +146,7 @@ class Raffle:
         """client — sender.BotClient бота звёзд; api — client.ApiClient (только чтение); now — часы бота (store.now)."""
         self.db = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript(oneoff.SCHEMA + SCHEMA)
+        self.db.executescript(oneoff.SCHEMA + newyear.SCHEMA + SCHEMA)
         self.path, self.client, self.api, self.now, self._find = db_path, client, api, now, find
         self.stop_event = threading.Event()
         self.version = 0

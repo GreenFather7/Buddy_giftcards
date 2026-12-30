@@ -156,7 +156,9 @@ class BotClient:
 APART = 86400                      # секунд между письмом GPT или VPN и разовым письмом бота звёзд (oneoff): это разные проекты,
                                    # два письма от наших ботов в один день человеку не нужны
 # …и письмом о розыгрыше (raffle) — сегодняшним или вчерашним: оно уходит в 19:00, рассылки следующего дня — с 10:00.
+# …и новогодним письмом GPT-бота (newyear).
 ONEOFF_SQL = ("(EXISTS(SELECT 1 FROM oneoff q WHERE q.user_id=w.user_id AND COALESCE(q.ok,1)=1 AND q.sent>?) OR "
+              "EXISTS(SELECT 1 FROM newyear n WHERE n.user_id=w.user_id AND COALESCE(n.ok,1)=1 AND n.sent>?) OR "
               "EXISTS(SELECT 1 FROM raffle_letters r WHERE r.user_id=w.user_id AND r.control=0 AND r.sent IS NOT NULL "
               "AND COALESCE(r.ok,1)=1 AND r.day>=date(w.day,'-1 day')))")
 NAME_WAIT = 600                    # секунд после выбора ждём имя из профиля, потом пишем без обращения
@@ -201,10 +203,10 @@ class Sender:
     def __init__(self, db_path, clients, now, days=None):
         """clients — {бот: BotClient} тех ботов, чей токен задан; один клиент — бот звёзд. days — DaysClient: чем начислять
         дни VPN в подарок; нет — письма о подарках не уходят."""
-        from . import oneoff, raffle           # здесь, а не наверху: они сами берут отсюда отправку
+        from . import newyear, oneoff, raffle  # здесь, а не наверху: они сами берут отсюда отправку
         self.db = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript(oneoff.SCHEMA + raffle.SCHEMA + vpndays.SCHEMA)
+        self.db.executescript(oneoff.SCHEMA + newyear.SCHEMA + raffle.SCHEMA + vpndays.SCHEMA)
         self.days, self._days_after = days, 0.0          # сбой начисления — до какого времени подарки ждут
         self._months_after, self._months_error, self._over = 0.0, None, set()     # то же для второго месяца; кому он вышел бы за потолок
         self._months_down = False                                                 # не начисляется никому: новым второй месяц не обещаем
@@ -328,7 +330,7 @@ class Sender:
              "AND CAST(COALESCE(w.hour, ?) AS INTEGER)<=? AND (p.name IS NOT NULL AND p.name<>'' OR w.at<=? OR w.reason='" + vpngroups.HELP + "') "
              "AND %s AND %s AND w.reason IN (%s) ORDER BY (p.name IS NULL OR p.name=''), w.user_id LIMIT ?")
             % (letters_read, apart, marks),
-            [day, MAX_TRIES, campaign.HOUR_DEFAULT, int(now[11:13]), waited, apart_since(now)] + groups + [limit]).fetchall()
+            [day, MAX_TRIES, campaign.HOUR_DEFAULT, int(now[11:13]), waited, apart_since(now), apart_since(now)] + groups + [limit]).fetchall()
 
     def _settle_control(self, now):
         """Контроль, чей час настал: купил после выбора и до своего часа — не считаем (skipped=1), как и тех, кому
@@ -347,7 +349,7 @@ class Sender:
             + ") OR (" + (campaign.PROJECT_LETTER_SQL + " AND " + ONEOFF_SQL).replace("w.", "winback.") + ") THEN 1 ELSE 0 END "
             "WHERE day=? AND control=1 AND skipped IS NULL AND CAST(COALESCE(hour, ?) AS INTEGER)<=? "
             "AND (NOT " + gpt + " OR " + gptjourney.CHECKED_SQL + ")",
-            (now[:19], now[:19], now[:19], now[:19], apart_since(now), now[:10], campaign.HOUR_DEFAULT, int(now[11:13])))
+            (now[:19], now[:19], now[:19], now[:19], apart_since(now), apart_since(now), now[:10], campaign.HOUR_DEFAULT, int(now[11:13])))
         self.db.commit()
 
     def _hold(self, uid, at, now, reason=None):

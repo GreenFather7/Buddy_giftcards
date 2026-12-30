@@ -112,12 +112,17 @@ def _eligible():
 
 
 class Oneoff:
+    """Отправка разового письма. Другое такое письмо (newyear) берёт её целиком: своя таблица, свой бот, свои люди и текст."""
+    KEY = TABLE = "oneoff"                   # приставка отметок в meta и таблица очереди (рядом — <TABLE>_stat)
+    SCHEMA, UNTIL = SCHEMA, UNTIL
+    BOT_TITLE, BOT_NAME = "Бот звёзд", "бота звёзд"
+
     def __init__(self, db_path, client, now, flights=FLIGHTS):
-        """client — клиент бота звёзд (keepclient.KeepClient); now — часы бота (store.now); flights — сколько пачек сразу в пути."""
+        """client — клиент бота (keepclient.KeepClient); now — часы бота (store.now); flights — сколько пачек сразу в пути."""
         self.db = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA temp_store=MEMORY")
-        self.db.executescript(SCHEMA)
+        self.db.executescript(self.SCHEMA)
         self.client, self.now = client, now
         self.period = BATCH / RATE               # секунд на пачку; после 429 — больше
         self.paused_until = 0
@@ -125,10 +130,10 @@ class Oneoff:
         self.version, self._shown = 0, 0
         self.status = {"state": "wait", "error": None}
         self.flights, self._flight = flights, []  # пачки, чьих ответов ещё ждём: [(люди, ответы)]
-        self._pool = ThreadPoolExecutor(BATCH * flights, thread_name_prefix="oneoff")
+        self._pool = ThreadPoolExecutor(BATCH * flights, thread_name_prefix=self.KEY)
 
     def start(self):
-        threading.Thread(target=self._run, name="oneoff", daemon=True).start()
+        threading.Thread(target=self._run, name=self.KEY, daemon=True).start()
 
     def close(self):
         self.stop_event.set()
@@ -156,15 +161,15 @@ class Oneoff:
         """Одна пачка. True — письма ещё уходят, следующую пачку можно брать без долгой паузы."""
         now = now or self.now()
         self._collect(self.flights)              # ответы ушедших пачек сохраняем и на паузе, и ночью
-        if now >= UNTIL:
+        if now >= self.UNTIL:
             self._set("over")
             return bool(self._flight)
         self._fill()
-        state = _meta(self.db, "oneoff_state")
+        state = _meta(self.db, self.KEY + "_state")
         if state != "on":
             self._set("paused" if state else "pending")
             return bool(self._flight)
-        if not sender.SEND_FROM <= int(now[11:13]) < sender.SEND_UNTIL:
+        if not self._open(now):
             self._set("hours")
             return bool(self._flight)
         if time.time() < self.paused_until:
@@ -173,11 +178,19 @@ class Oneoff:
         if not rows:
             if self._flight:                     # кого-то из них Telegram ещё может вернуть в очередь
                 return True
-            self._set("done")
+            self._set(self._idle(now))
             return False
         self._flight.append((rows, [self._pool.submit(self._send, row) for row in rows]))
         self._collect(self.flights)
         return bool(self._flight) or time.time() >= self.paused_until
+
+    def _open(self, now):
+        """Можно ли сейчас писать людям."""
+        return sender.SEND_FROM <= int(now[11:13]) < sender.SEND_UNTIL
+
+    def _idle(self, now):
+        """Почему писать больше некому (для карточки)."""
+        return "done"
 
     def _collect(self, most):
         """Ответы пачек, которые уже пришли целиком, — на диск; пачек в пути не меньше most — ждём самую старую."""
@@ -249,18 +262,26 @@ class Oneoff:
             "WHERE q.sent IS NULL AND q.wave<=? AND NOT EXISTS(SELECT 1 FROM winback w WHERE w.user_id=q.user_id AND "
             + campaign.PROJECT_LETTER_SQL + " AND w.control=0 AND COALESCE(w.ok,1)=1 AND w.sent>?) "
             "ORDER BY q.wave, q.user_id LIMIT ?", (top, sender.apart_since(now), BATCH)).fetchall()
-        self.db.executemany("UPDATE oneoff SET sent=? WHERE user_id=?", [(now[:19], uid) for uid, _, _ in rows])
-        self._count("sent", [wave for _, wave, _ in rows], 1)
-        self.db.commit()
+        self._take(rows, now)
         return rows
 
+    def _take(self, rows, now):
+        """Отметка «взяли в отправку» — до самой отправки."""
+        self.db.executemany("UPDATE %s SET sent=? WHERE user_id=?" % self.TABLE, [(now[:19], row[0]) for row in rows])
+        self._count("sent", [row[1] for row in rows], 1)
+        self.db.commit()
+
     def _count(self, column, waves, sign):
-        self.db.executemany("UPDATE oneoff_stat SET %s=%s+? WHERE wave=?" % (column, column), [(sign, w) for w in waves])
+        self.db.executemany("UPDATE %s_stat SET %s=%s+? WHERE wave=?" % (self.TABLE, column, column), [(sign, w) for w in waves])
+
+    def _letter(self, row):
+        """Письмо человеку из очереди: row — (человек, волна, имя, …)."""
+        return message(campaign.clean_name(row[2]))
 
     def _send(self, row):
         """Письмо одному человеку (в своём потоке, базу не трогаем): None — ушло, иначе отказ Telegram."""
         try:
-            letter = dict(message(campaign.clean_name(row[2])), chat_id=row[0])
+            letter = dict(self._letter(row), chat_id=row[0])
         except Exception as exc:                     # письмо не собралось — людям оно точно не ушло
             log.exception("разовое письмо не собралось")
             return sender.TelegramError(400, "письмо не собралось: %s" % type(exc).__name__)
@@ -276,7 +297,7 @@ class Oneoff:
     def _settle(self, rows, answers):
         """Ответы Telegram на одну пачку — на диск; отказ всей пачке — пауза."""
         back, odd, lost, offline, trouble = [], [], [], [], None
-        for (uid, wave, _), exc in zip(rows, answers):
+        for (uid, wave), exc in zip((row[:2] for row in rows), answers):
             if exc is None:
                 self._mark(uid, wave, 1, None)
             elif sender.blocked(exc):
@@ -302,7 +323,7 @@ class Oneoff:
             trouble = trouble or offline[0]
         if len(lost) * 2 > len(rows) and len(lost) > 1:   # Telegram лежит — ждём, а не жжём очередь
             trouble = trouble or lost[0]
-        self.db.executemany("UPDATE oneoff SET sent=NULL WHERE user_id=?", [(uid,) for uid, _ in back])
+        self.db.executemany("UPDATE %s SET sent=NULL WHERE user_id=?" % self.TABLE, [(uid,) for uid, _ in back])
         self._count("sent", [wave for _, wave in back], -1)
         self.db.commit()
         if trouble is None:
@@ -321,7 +342,7 @@ class Oneoff:
             log.warning("разовое письмо: Telegram просит подождать %d с, дальше пачка раз в %.1f с", wait, self.period)
         elif exc.code == 401:
             wait = sender.RETRY_AUTH
-            self._set("error", "токен бота звёзд не принят — пауза на час")
+            self._set("error", "токен %s не принят — пауза на час" % self.BOT_NAME)
         elif exc.code == 0 or exc.code == sender.TIMEOUT or exc.code >= 500:
             wait = RETRY_DOWN
             self._set("error", exc.text)
@@ -333,19 +354,22 @@ class Oneoff:
         self.paused_until = time.time() + wait
 
     def _mark(self, uid, wave, ok, error):
-        self.db.execute("UPDATE oneoff SET ok=?, error=? WHERE user_id=?", (ok, error and error[:200], uid))
+        self.db.execute("UPDATE %s SET ok=?, error=? WHERE user_id=?" % self.TABLE, (ok, error and error[:200], uid))
         if ok is not None:
             self._count("ok" if ok else "gone", [wave], 1)
+
+    def _sample(self, chat_id, name):
+        """Письмо для пробы: как его увидит этот человек."""
+        return self._letter((chat_id, None, name))
 
     def test(self, chat_id):
         """Это же письмо одному человеку (себе), очередь не трогаем. Возвращает (текст ошибки или None, пояснение)."""
         try:
-            name = campaign.clean_name((self.client.call("getChat", {"chat_id": chat_id}) or {}).get("first_name"))
-            letter = message(name)
+            letter = self._sample(chat_id, (self.client.call("getChat", {"chat_id": chat_id}) or {}).get("first_name"))
             sent = self.client.call(sender.SEND, dict(letter, chat_id=chat_id))
         except sender.TelegramError as exc:
             if sender.blocked(exc):
-                return "Бот звёзд не может вам написать: сначала откройте его и нажмите «Старт»", None
+                return "%s не может вам написать: сначала откройте его и нажмите «Старт»" % self.BOT_TITLE, None
             return exc.text, None
         return None, sender.emoji_note(len(campaign.emoji_ids(letter)), sent)
 

@@ -10,7 +10,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from dashboard import campaign, prizeicon, raffle, sender, web, winback  # noqa: E402
+from dashboard import campaign, newyear, prizeicon, raffle, sender, web, winback  # noqa: E402
 from dashboard.client import ApiError  # noqa: E402
 from tests import test_web  # noqa: E402
 from tests.test_oneoff import Base, FakeBot  # noqa: E402
@@ -50,7 +50,7 @@ def letter_side(uid):
 class RaffleBase(Base):
     def setUp(self):
         super().setUp()
-        self.db.executescript(winback.SCHEMA)
+        self.db.executescript(winback.SCHEMA + newyear.SCHEMA)
         self.write = [u for u in range(1, 400) if letter_side(u)][:30]      # им письмо уходит
         self.hold = [u for u in range(1, 400) if not letter_side(u)][:30]   # а этим — нет, для сравнения
 
@@ -295,8 +295,17 @@ class Neighbours(RaffleBase):
                 self.db.execute("INSERT INTO winback(day,user_id,reason,control,at,variant) VALUES(?,?,'vpn_soon',0,?,1)",
                                 (day, uid, day + " 10:00:00"))
         self.db.commit()
-        found = self.db.execute("SELECT w.day, w.user_id FROM winback w WHERE " + sender.ONEOFF_SQL, ("2026-12-01",)).fetchall()
+        found = self.db.execute("SELECT w.day, w.user_id FROM winback w WHERE " + sender.ONEOFF_SQL, ("2026-12-01",) * 2).fetchall()
         self.assertEqual(sorted(found), [("2026-12-28", a), ("2026-12-29", a)])
+
+    def test_no_raffle_letter_within_a_day_after_the_new_year_one(self):
+        a, b = self.write[:2]
+        self.users(a, b)
+        self.db.execute("INSERT INTO newyear(user_id,wave,sent,ok) VALUES(?,1,?,1)", (a, NOW))
+        self.db.commit()
+        bot = FakeBot()
+        self.run_all(self.make(bot, FakeApi({a: 2, b: 2})))
+        self.assertEqual(bot.ids(), [b])
 
 
 class Result(RaffleBase):

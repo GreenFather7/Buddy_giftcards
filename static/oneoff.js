@@ -122,5 +122,6 @@
     return box;
   }
 
-  window.BuddyOneoff = { card, howLong, progressLine, liveLine, boughtLine };
+  // kit — тем же пользуется карточка новогоднего письма (newyear.js)
+  window.BuddyOneoff = { card, howLong, progressLine, liveLine, boughtLine, kit: { el, button, int, pct, people, plural, STATE } };
 })();

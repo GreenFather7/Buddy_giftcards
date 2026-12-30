@@ -12,6 +12,7 @@ from .events import Events
 from .green import GreenClient
 from .keepclient import KeepClient
 from .live import Live, LiveClient
+from .newyear import NewYear
 from .oneoff import Oneoff
 from .paybot import PayBot, PayClient
 from .people import People
@@ -72,6 +73,8 @@ def main():
     syncer.sender = Sender(config.db_path, clients, store.now, days) if clients else None
     # Разовое письмо всем от бота звёзд: уходит только после «Одобрить» во вкладке «Возвраты»
     syncer.oneoff = Oneoff(config.db_path, KeepClient(config.bot_tokens["stars"]), store.now) if "stars" in clients else None
+    # Новогоднее письмо GPT-бота на 31 декабря — тоже только после «Одобрить»
+    syncer.newyear = NewYear(config.db_path, KeepClient(config.bot_tokens["gpt"]), store.now) if "gpt" in clients else None
     # За час до розыгрыша NFT — тем, кому не хватает билета (проверка на неделю, половине людей)
     syncer.raffle = (Raffle(config.db_path, clients["stars"], ApiClient(config.api_url, config.api_key), store.now)
                      if "stars" in clients else None)
@@ -88,6 +91,8 @@ def main():
         syncer.sender.start()
     if syncer.oneoff:
         syncer.oneoff.start()
+    if syncer.newyear:
+        syncer.newyear.start()
     if syncer.raffle:
         syncer.raffle.start()
     if syncer.gift:
@@ -105,6 +110,8 @@ def main():
             syncer.sender.stop_event.set()
         if syncer.oneoff:
             syncer.oneoff.stop_event.set()
+        if syncer.newyear:
+            syncer.newyear.stop_event.set()
         if syncer.raffle:
             syncer.raffle.stop_event.set()
         if syncer.gift:

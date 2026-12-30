@@ -21,7 +21,7 @@ import typing
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import (campaign, events, gptjourney, gptpeople, gptstats, green, insights, live as live_data, oneoff, paybot, raffle,
+from . import (campaign, events, gptjourney, gptpeople, gptstats, green, insights, live as live_data, newyear, oneoff, paybot, raffle,
                queries, vpnactions, winback, weekdays, widget)
 from .sender import SEND_FROM, SEND_UNTIL
 from .todaygift import NOTHING as NO_GIFT
@@ -235,6 +235,7 @@ def make_handler(config, store, syncer):
     pay = getattr(syncer, "pay", None)             # Buddy Pay (None — ключа нет)
     sender = getattr(syncer, "sender", None)       # рассылки возврата (None — нет токена бота)
     letter = getattr(syncer, "oneoff", None)       # разовое письмо всем (None — нет токена бота звёзд)
+    holiday = getattr(syncer, "newyear", None)     # новогоднее письмо GPT-бота (None — нет его токена)
     draw = getattr(syncer, "raffle", None)         # письмо за час до розыгрыша NFT (None — нет токена бота звёзд)
     wallet = getattr(syncer, "wallet", None)       # остаток USDT на кошельках (None — адресов нет)
     campaign_version = [0]                         # решения по рассылкам со страницы: одобрили, включили — пересчитать
@@ -259,6 +260,7 @@ def make_handler(config, store, syncer):
         """Ответы пересчитываются и при новых оплатах, и когда узнали новых людей."""
         return (store.version, people.version if people else 0, live.version if live else 0, pay.version if pay else 0,
                 sender.version if sender else 0, letter.version if letter else 0,
+                holiday.version if holiday else 0,
                 draw.version if draw else 0, campaign_version[0])
 
     holds = threading.BoundedSemaphore(HOLD_MAX)
@@ -395,6 +397,7 @@ def make_handler(config, store, syncer):
                                              bot_state=dict(getattr(sender, "bot_status", {})) if sender else {},
                                              titles=campaign.BOT_TITLES)
                 out["lab"]["oneoff"] = oneoff.report(con, now, letter.status) if letter else None
+                out["lab"]["newyear"] = newyear.report(con, now, holiday.status) if holiday else None
                 out["lab"]["raffle"] = raffle.report(con, now, draw.status) if draw else None
                 return out
             if path == "/api/missed":
@@ -719,7 +722,8 @@ def make_handler(config, store, syncer):
                 if refusal:
                     self._json(*refusal)
                     return
-            elif path in ("/api/winback/sending", "/api/winback/test", "/api/winback/oneoff", "/api/winback/raffle"):
+            elif path in ("/api/winback/sending", "/api/winback/test", "/api/winback/oneoff", "/api/winback/newyear",
+                          "/api/winback/raffle"):
                 # Без пароля страницу может открыть любой, кто дошёл до порта: писать людям так не даём.
                 self._json(403, {"error": "чтобы включать рассылку, задайте пароль страницы (install.sh secrets)"})
                 return
@@ -737,6 +741,10 @@ def make_handler(config, store, syncer):
                     if letter is None:
                         raise ValueError("нет токена бота звёзд")
                     campaign_write(lambda con: oneoff.decide(con, body.get("action"), now))
+                elif path == "/api/winback/newyear":
+                    if holiday is None:
+                        raise ValueError("нет токена GPT-бота")
+                    campaign_write(lambda con: newyear.decide(con, body.get("action"), now))
                 elif path == "/api/winback/raffle":
                     if draw is None:
                         raise ValueError("нет токена бота звёзд")
@@ -798,6 +806,8 @@ def make_handler(config, store, syncer):
             test_sends.append(time.time())
             if body.get("oneoff") is True and letter is not None:
                 problem, note = letter.test(int(chat))
+            elif body.get("newyear") is True and holiday is not None:
+                problem, note = holiday.test(int(chat))
             elif body.get("raffle") is True and draw is not None:
                 problem, note = draw.test(int(chat))
             else:
