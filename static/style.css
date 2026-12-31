@@ -1229,6 +1229,17 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wallet-rows { display: grid; grid-template-columns: auto auto; justify-content: end; gap: 4px 14px; margin: 0; }
 .wallet-rows dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; }
 .wallet-note { margin: 8px 0 0; font-size: 11px; }
+/* четыре кошелька в одну строку и на узком телефоне: мельче и теснее, а не за край экрана */
+@media (max-width: 380px) {
+  .wallet { font-size: 11px; }
+  .wallet-sums { gap: 9px; }
+  .wallet-one { gap: 4px; }
+  .wallet summary img { width: 14px; height: 14px; }
+}
+@media (max-width: 340px) {
+  .wallet summary { padding: 8px 0; }
+  .wallet-sums { gap: 6px; }
+}
 
 /* полоска света, как подсветка салона; вспыхивает, когда комета долетает */
 .glow-line {

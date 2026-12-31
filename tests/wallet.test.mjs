@@ -82,3 +82,12 @@ test('давно не обновлялось — видно, что цифра �
   assert.equal(parts.note.textContent, 'USDT в сети TON · обновлено только что');
   assert.equal(box.className, 'wallet');
 });
+
+test('четыре кошелька — четыре суммы в строке и четыре имени внутри', () => {
+  const { render, box, parts } = load();
+  const rows = [['…aaaa', 1200.25], ['…bbbb', 540.1], ['…cccc', 285.76], ['…dddd', 1402.4]].map(([name, usdt]) => ({ name, usdt }));
+  render(box, { usdt: 3428.51, age: 5, rows });
+  assert.deepEqual(sums(parts), [['1 200,25', false], ['540,10', false], ['285,76', true], ['1 402,40', false]]);
+  assert.equal(parts.rows.kids.length, 10);
+  assert.equal(plain(parts.rows.kids.at(-1).textContent), '3 428,51');
+});
