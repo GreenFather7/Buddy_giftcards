@@ -13,6 +13,7 @@ FMT = vpndays.FMT
 LABEL, DAYS = vpndays.MONTH
 SETTLE_MIN = 2                     # сначала бот сам продлит доступ и ответит на оплату, потом — мы
 RETRY_MIN = 10                     # не начислилось — этого человека повторим не раньше
+STUCK, STUCK_MIN = 2, 30           # столько не начисленных месяцев за столько минут — дело не в человеке
 SOON_MIN = 60                      # начислили только что — пишем и ночью: человек сам сейчас платил
 
 
@@ -23,13 +24,21 @@ def _ago(now, **gap):
 def due(con, now):
     """Кто оплатил после письма, а месяца ещё не получил: [человек]. Сначала те, кому ещё не начисляли, потом — кого давно не
     повторяли: сбой на одном не держит остальных. Письмо, на которое Telegram не ответил вовремя (ok пуст), могло дойти —
-    обещание в силе. Доплата за устройство срока не даёт — это не месяц. CROSS JOIN — идём от оплат: их в разы меньше писем."""
+    обещание в силе. Доплата за устройство срока не даёт — это не месяц. Письмо — обычное или новогоднее всем (vpnnewyear)."""
     rows = con.execute(
-        "SELECT v.user_id, v.title, v.units FROM vpn_pays v CROSS JOIN winback w ON w.user_id=v.user_id AND w.at<v.ts AND w.sent<v.ts "
-        "LEFT JOIN vpn_days d ON d.user_id=v.user_id AND d.label=? WHERE w.reason IN (?,?) AND COALESCE(w.ok,1)=1 "
-        "AND (d.state IS NULL OR d.state<>? AND d.at<=?) AND v.ts<=? ORDER BY d.at IS NOT NULL, d.at, v.ts",
-        (LABEL, *vg.MONTHS, vpndays.GIVEN, _ago(now, minutes=RETRY_MIN), _ago(now, minutes=SETTLE_MIN))).fetchall()
+        "SELECT v.user_id, v.title, v.units FROM vpn_pays v LEFT JOIN vpn_days d ON d.user_id=v.user_id AND d.label=? "
+        "WHERE (EXISTS(SELECT 1 FROM winback w WHERE w.user_id=v.user_id AND w.at<v.ts AND w.sent<v.ts AND w.reason IN (?,?) "
+        "AND COALESCE(w.ok,1)=1) OR EXISTS(SELECT 1 FROM vpn_newyear n WHERE n.user_id=v.user_id AND n.sent<v.ts AND n.wave<>? "
+        "AND COALESCE(n.ok,1)=1)) AND (d.state IS NULL OR d.state<>? AND d.at<=?) AND v.ts<=? ORDER BY d.at IS NOT NULL, d.at, v.ts",
+        (LABEL, *vg.MONTHS, vpnwinback.NEWYEAR_FRIEND, vpndays.GIVEN, _ago(now, minutes=RETRY_MIN), _ago(now, minutes=SETTLE_MIN))).fetchall()
     return list(dict.fromkeys(uid for uid, title, units in rows if vpnwinback.months_of(title, units) != 0))
+
+
+def stuck(con, now):
+    """Начисление стоит: за последние STUCK_MIN минут не вышло у STUCK человек. Новым 30 дней пока не обещаем. Отказ одному
+    человеку (REFUSED) и запрос, на который ещё ждём ответа (error пуст), — не поломка."""
+    return con.execute("SELECT COUNT(*) FROM vpn_days WHERE label=? AND state=? AND error IS NOT NULL AND at>=?",
+                       (LABEL, vpndays.ASKED, _ago(now, minutes=STUCK_MIN))).fetchone()[0] >= STUCK
 
 
 def untold(con, now, awake):

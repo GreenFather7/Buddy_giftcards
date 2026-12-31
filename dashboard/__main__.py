@@ -21,6 +21,7 @@ from .sender import BotClient, Sender
 from .store import Store
 from .sync import Syncer
 from .todaygift import TodayGift
+from .vpnnewyear import VpnNewYear
 from .vpndays import DaysClient
 from .wallet import Wallet, parse as parse_wallets
 from .web import serve
@@ -75,6 +76,8 @@ def main():
     syncer.oneoff = Oneoff(config.db_path, KeepClient(config.bot_tokens["stars"]), store.now) if "stars" in clients else None
     # Новогоднее письмо GPT-бота на 31 декабря — тоже только после «Одобрить»
     syncer.newyear = NewYear(config.db_path, KeepClient(config.bot_tokens["gpt"]), store.now) if "gpt" in clients else None
+    # Новогоднее письмо VPN-бота — всем его людям, 31 декабря
+    syncer.vpnyear = VpnNewYear(config.db_path, KeepClient(config.bot_tokens["vpn"]), store.now) if "vpn" in clients else None
     # За час до розыгрыша NFT — тем, кому не хватает билета (проверка на неделю, половине людей)
     syncer.raffle = (Raffle(config.db_path, clients["stars"], ApiClient(config.api_url, config.api_key), store.now)
                      if "stars" in clients else None)
@@ -93,6 +96,8 @@ def main():
         syncer.oneoff.start()
     if syncer.newyear:
         syncer.newyear.start()
+    if syncer.vpnyear:
+        syncer.vpnyear.start()
     if syncer.raffle:
         syncer.raffle.start()
     if syncer.gift:
@@ -112,6 +117,8 @@ def main():
             syncer.oneoff.stop_event.set()
         if syncer.newyear:
             syncer.newyear.stop_event.set()
+        if syncer.vpnyear:
+            syncer.vpnyear.stop_event.set()
         if syncer.raffle:
             syncer.raffle.stop_event.set()
         if syncer.gift:

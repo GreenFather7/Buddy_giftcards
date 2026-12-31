@@ -86,6 +86,20 @@ CREATE TABLE IF NOT EXISTS vpn_pays(id TEXT PRIMARY KEY, user_id INTEGER NOT NUL
 CREATE INDEX IF NOT EXISTS vpn_pays_user ON vpn_pays(user_id, ts);
 """ + vpnpeople.SCHEMA + vpndays.SCHEMA
 
+# Очередь новогоднего письма всем (vpnnewyear.py). Здесь — потому что отбор обычных писем должен о нём знать.
+NEWYEAR = "vpn_newyear"
+NEWYEAR_SCHEMA = """
+CREATE TABLE IF NOT EXISTS vpn_newyear(
+  user_id INTEGER PRIMARY KEY, wave INTEGER NOT NULL, sent TEXT, ok INTEGER, error TEXT);
+CREATE INDEX IF NOT EXISTS vpn_newyear_next ON vpn_newyear(wave, user_id) WHERE sent IS NULL;
+CREATE TABLE IF NOT EXISTS vpn_newyear_stat(
+  wave INTEGER PRIMARY KEY, total INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0,
+  ok INTEGER NOT NULL DEFAULT 0, gone INTEGER NOT NULL DEFAULT 0);
+"""
+SCHEMA += NEWYEAR_SCHEMA
+NEWYEAR_FRIEND = 0                 # волна тех, кто платит: им месяц не обещали
+AFTER_NEWYEAR = (vg.CART, vg.SOON, vg.BACK, vg.HELP)     # откликнулся или срок кончается — неделю после письма всем не ждём
+
 # Письмо уже неправда: пока человек ждал своего часа, он сделал то, о чём оно просит (вернул подписку, взял бесплатные
 # дни, подключился), или список обновился. Проверка перед самой отправкой — и так же для контроля (sender). Параметр — сейчас.
 _NO_TERM = ",".join("'%s'" % g for g in (vg.BACK, vg.OLD, vg.TRIAL, vg.PAST, vg.FREE, vg.JOIN, vg.HELP, vg.SETUP, vg.LOST, *vg.MONTHS))
@@ -152,6 +166,21 @@ def in_outage(end):
 def in_holidays(end):
     first, last = vg.HOLIDAYS
     return end.strftime("%m-%d") >= first or end.strftime("%m-%d") <= last
+
+
+def newyear_letters(con):
+    """Кому ушло новогоднее письмо всем: {человек: (волна, когда, дошло ли)}."""
+    try:
+        return {uid: (wave, _dt(sent), ok) for uid, wave, sent, ok in
+                con.execute("SELECT user_id, wave, sent, ok FROM vpn_newyear WHERE sent IS NOT NULL")}
+    except sqlite3.OperationalError:              # таблицы ещё нет
+        return {}
+
+
+def newyear_today(con, day):
+    """Идёт ли сегодня новогоднее письмо всем: предложения купить месяц в этот день — только оно (sender)."""
+    row = con.execute("SELECT value FROM meta WHERE key=?", (NEWYEAR + "_started",)).fetchone()
+    return row is not None and row[0][:10] == day
 
 
 def own_mail(con):
@@ -415,16 +444,20 @@ def picks(con, t, past, blocked, arm_weights=None, last_any=None):
     if t.strftime("%Y-%m-%d") <= vg.MONTH_UNTIL:
         months = vpndays.ready(con, vg.MONTH) | ({vg.MONTH_NEW} if vpndays.ready(con, vg.MONTH_NEW) else set())
     gifted = vpndays.gifted(con) if months else set()
+    greeted = newyear_letters(con)
     tested = friendtest.running(con, t)              # проверка «когда просить о друге»: вторая просьба её испортит
     for uid in set(pays) | set(journal) | set(people):
         mine, who, acts = past.get(uid, ()), people.get(uid), journal.get(uid, {})
         if (uid, vg.BOT) in blocked or uid in skip or any((t.date() - at.date()).days < REST_DAYS for _, at in mine) \
                 or _unreachable(who, acts):
             continue
+        wave, greeted_at, reached = greeted.get(uid, (None, None, None))
+        if reached == 0 and (who is None or who.seen is None or who.seen <= greeted_at):
+            continue
         if who is not None and uid in given and who.trial_end is not None:       # подаренные дни — продолжение бесплатных
             who = who._replace(trial_end=max(who.trial_end, given[uid]))
         own = pays.get(uid, [])
-        promised = any(r in vg.MONTHS for r, _ in mine)
+        promised = any(r in vg.MONTHS for r, _ in mine) or wave not in (None, NEWYEAR_FRIEND)
         month = () if uid in gifted or promised else months              # один раз и не больше месяца на человека
         found = reason(own, acts, t, lambda g, uid=uid: campaign.arm_for(uid, g, arm_weights), quiet, who,
                        gifts and uid not in owed and not promised, month)        # подарил бы 7 дней — обещанные 30 вышли бы за потолок
@@ -433,6 +466,9 @@ def picks(con, t, past, blocked, arm_weights=None, last_any=None):
         if not found or any(r == found[0] and at > found[1] for r, at in mine):
             continue
         group, _, label, params, fresh = found
+        if wave is not None and group not in AFTER_NEWYEAR and (t.date() - greeted_at.date()).days < (
+                INVITE_EVERY if group == vg.INVITE else REST_DAYS):
+            continue
         if group == vg.LOST:                              # пополам и навсегда: сравниваем два предложения
             params = {"товар": "lost_friend" if campaign.unit(uid, "vpn_lost") < 0.5 else "lost_price"}
         if group == vg.LOST and uid in tested:
