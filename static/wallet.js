@@ -1,11 +1,11 @@
 /* Баланс USDT (TON) — тихая строка в углу главного экрана: значок и остаток каждого кошелька, под ним — сколько там
-   TON на комиссии; мало — красным.
+   Gram (монета сети TON) на комиссии; мало — красным.
    Нажатие раскрывает, где какой кошелёк, сколько всего и когда обновлено. Данные — поле wallet в api/live. */
 (() => {
   'use strict';
 
   const LOW_USDT = 300;                     // меньше — пора пополнять, сумма красная
-  const LOW_TON = 2;                        // меньше — комиссии хватит примерно на день
+  const LOW_GRAM = 2;                        // меньше — комиссии хватит примерно на день
   const STALE_SECONDS = 3600;               // дольше часа без обновления — цифра бледнее
   const money = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -29,12 +29,12 @@
     return icon;
   }
 
-  /** Один кошелёк в строке: значок и остаток USDT, под ними — значок и остаток TON. */
+  /** Один кошелёк в строке: значок и остаток USDT, под ними — значок и остаток Gram. */
   function makeSum() {
     const node = document.createElement('span');
     node.className = 'wallet-one';
     node.append(makeIcon('icons/usdt-ton.svg', 'USDT TON', 16), document.createElement('span'),
-      makeIcon('icons/ton.svg', 'TON', 12), document.createElement('span'));
+      makeIcon('icons/gram.svg', 'Gram', 12), document.createElement('span'));
     return node;
   }
 
@@ -51,14 +51,14 @@
       showAmount(usdt, row.usdt, row.usdt < LOW_USDT, 'Меньше ' + LOW_USDT + ' USDT');
       put(tonIcon, 'hidden', !known);
       put(ton, 'hidden', !known);
-      if (known) showAmount(ton, row.ton, row.ton < LOW_TON, 'Меньше ' + LOW_TON + ' TON: комиссии хватит примерно на день');
+      if (known) showAmount(ton, row.ton, row.ton < LOW_GRAM, 'Меньше ' + LOW_GRAM + ' Gram: комиссии хватит примерно на день');
     });
   }
 
   function showRows(holder, data) {
-    // TON всего — только когда известен по каждому кошельку: сумма без одного из них — неправда
+    // Gram всего — только когда известен по каждому кошельку: сумма без одного из них — неправда
     const tonAll = data.rows.reduce((sum, row) => (typeof row.ton === 'number' ? sum + row.ton : NaN), 0);
-    const lines = [...data.rows.map((row) => [row.name, row.usdt, row.ton, row.usdt < LOW_USDT, row.ton < LOW_TON]),
+    const lines = [...data.rows.map((row) => [row.name, row.usdt, row.ton, row.usdt < LOW_USDT, row.ton < LOW_GRAM]),
       ['всего', data.usdt, tonAll, false, false]];
     if (holder.children.length !== lines.length * 3) {
       holder.replaceChildren(...lines.flatMap(() => ['dt', 'dd', 'dd'].map((tag) => document.createElement(tag))));
@@ -68,7 +68,7 @@
       put(holder.children[i * 3], 'textContent', name);
       put(holder.children[i * 3 + 1], 'textContent', money.format(usdt));
       put(holder.children[i * 3 + 1], 'className', usdtLow ? 'low' : '');
-      put(holder.children[i * 3 + 2], 'textContent', known ? money.format(ton) + ' TON' : '');
+      put(holder.children[i * 3 + 2], 'textContent', known ? money.format(ton) + ' Gram' : '');
       put(holder.children[i * 3 + 2], 'className', known && tonLow ? 'low' : '');
     });
   }
@@ -86,7 +86,7 @@
     put(box, 'className', age > STALE_SECONDS ? 'wallet stale' : 'wallet');
     showSums(box.querySelector('.wallet-sums'), last.data.rows);
     showRows(box.querySelector('.wallet-rows'), last.data);
-    put(box.querySelector('.wallet-note'), 'textContent', 'USDT и TON на комиссии · обновлено ' + ago(age));
+    put(box.querySelector('.wallet-note'), 'textContent', 'USDT и Gram на комиссии · обновлено ' + ago(age));
   }
 
   window.BuddyWallet = { render };

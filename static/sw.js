@@ -1,7 +1,7 @@
 /* Оболочка приложения: страница открывается сразу и без сети показывает «нет связи».
    Данные (api/…) никогда не кешируются — только свежие с сервера. */
-const CACHE = 'buddy-shell-v136';
-const SHELL = ['./', 'style.css', 'weekday.js', 'weekcard.js', 'land.js', 'wall.js', 'replay.js', 'logos.js', 'ai.js', 'gptstats.js', 'vpnacts.js', 'project.js', 'projects.js', 'campaign.js', 'oneoff.js', 'newyear.js', 'raffle.js', 'winback.js', 'sound.js', 'partners.js', 'widget.js', 'people.js', 'wallet.js', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/stars.svg', 'icons/premium.svg', 'icons/gram.svg', 'icons/usdt-ton.svg', 'icons/ton.svg'];
+const CACHE = 'buddy-shell-v137';
+const SHELL = ['./', 'style.css', 'weekday.js', 'weekcard.js', 'land.js', 'wall.js', 'replay.js', 'logos.js', 'ai.js', 'gptstats.js', 'vpnacts.js', 'project.js', 'projects.js', 'campaign.js', 'oneoff.js', 'newyear.js', 'raffle.js', 'winback.js', 'sound.js', 'partners.js', 'widget.js', 'people.js', 'wallet.js', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/stars.svg', 'icons/premium.svg', 'icons/gram.svg', 'icons/usdt-ton.svg'];
 const ROOT = new URL('./', self.location).pathname;
 
 self.addEventListener('install', (event) => {

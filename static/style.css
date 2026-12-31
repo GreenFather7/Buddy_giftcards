@@ -1213,7 +1213,7 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wall .feed-open:focus-visible::after { display: none; }
 
 /* баланс USDT — в правом верхнем углу, вполголоса: значок и остаток каждого кошелька, меньше 300 — красным; под ним —
-   TON на комиссии, меньше 2 — красным; где какой кошелёк и сколько всего — по нажатию */
+   Gram на комиссии, меньше 2 — красным; где какой кошелёк и сколько всего — по нажатию */
 .wallet { position: absolute; right: 0; top: 0; z-index: 3; color: rgba(255, 255, 255, .5); font-size: 12px; text-align: right; }
 .wallet summary { display: inline-block; padding: 8px 6px; border-radius: 8px; list-style: none; cursor: pointer;
   font-variant-numeric: tabular-nums; white-space: nowrap; transition: color var(--duration-fast, .15s) ease; }
@@ -1221,7 +1221,7 @@ a.who:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; border-ra
 .wallet-sums { display: flex; gap: 14px; }
 .wallet-one { display: inline-grid; grid-template-columns: 16px auto; align-items: center; justify-items: start; gap: 3px 6px; }
 .wallet summary img { width: 16px; height: 16px; opacity: .75; }
-.wallet summary img[src$="/ton.svg"] { width: 12px; height: 12px; justify-self: center; }
+.wallet summary img[src$="/gram.svg"] { width: 12px; height: 12px; justify-self: center; }
 .wallet-one > :nth-child(4) { font-size: 11px; }
 .wallet .low { color: var(--low); font-weight: 600; }
 .wallet summary:hover, .wallet[open] summary { color: var(--text); }
