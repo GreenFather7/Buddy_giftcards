@@ -202,7 +202,8 @@ class Letter(Base):
 
     def test_first_line_is_about_the_person(self):
         head, thanks, offer = self.text("Аня", 22)
-        self.assertEqual((head[1], offer), (" С наступающим, Аня!", newyear.TEXT))
+        self.assertEqual(head[1], " С наступающим, Аня!")
+        self.assertEqual([p["text"] for p in offer if isinstance(p, dict)], [["Дед Мороз, Снегурочка или Санта-Клаус"]])
         self.assertIn("22 раза", str(thanks))
         self.assertIn("заглядывали", str(self.text("Аня", 4)[1]))
         self.assertIn("ещё толком не поговорили", str(self.text(None, None)[1]))
@@ -218,6 +219,14 @@ class Letter(Base):
         (button,) = blocks[-1]["buttons"]
         self.assertEqual(button["callback_data"], "sh:greeting")
         self.assertNotIn("₽", str(blocks))
+        self.assertNotIn("**", str(blocks))
+
+    def test_card_shows_the_offer_without_markup(self):
+        self.crowd()
+        self.make(FakeBot(), EVE).tick()
+        card = newyear.report(self.db, EVE)
+        self.assertEqual(card["text"], newyear.TEXT.replace("**", ""))
+        self.assertNotIn("**", card["text"] + card["thanks"])
 
     def test_names_and_counts_come_from_the_bot_data(self):
         uid = self.half(1)[0]

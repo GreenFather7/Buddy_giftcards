@@ -22,9 +22,10 @@ MANY = 5                                       # от стольких обра�
 THANKS_MANY = "Спасибо, что были со мной в этом году: вы обращались ко мне уже **{раз}**."
 THANKS_FEW = "Спасибо, что заглядывали ко мне в этом году."
 THANKS_NEW = "Мы ещё толком не поговорили, а тут такой хороший повод."
-TEXT = ("Давайте сегодня удивим близких: ребёнка поздравит Дед Мороз, любимое фото оживёт, а друзьям сделаем смешное "
-        "видео. Выберите, кого поздравим первым.")
-BUTTON, BUTTON_ACTION = "Поздравить близких", "sh:greeting"      # раздел «Поздравление» GPT-бота
+TEXT = ("Давайте создадим видео для ваших близких: с Новым годом их поздравит **Дед Мороз, Снегурочка или Санта-Клаус**. "
+        "Напишите, кого поздравить и что пожелать, остальное сделаю я.")
+# Раздел «Поздравление» GPT-бота: Дед Мороз ребёнку и взрослым, Санта-Клаус, Снегурочка, своё фото, питомец, свой сюжет.
+BUTTON, BUTTON_ACTION = "Создать видео", "sh:greeting"
 # Ролик уже лежит в Telegram: номер файла работает только у GPT-бота. Исходник — previews/gpt-newyear.
 CLIP = {"type": "animation", "media": "CgACAgQAAxkDAAEO3QxrNWeERKEUe0MaUS2NsPI5JAHV4gACaSUAAjoIqFF9OuyZypWDBT0E",
         "width": 1200, "height": 900, "duration": 6}
@@ -73,7 +74,7 @@ def message(name, requests):
     blocks = [{"type": "animation", "animation": dict(CLIP)},
               {"type": "heading", "size": 1, "text": [campaign._emoji(*HEAD_ICON), " " + head]},
               {"type": "paragraph", "text": campaign.rich_text(thanks, {})},
-              {"type": "paragraph", "text": TEXT},
+              {"type": "paragraph", "text": campaign.rich_text(TEXT, {})},
               {"type": "buttons", "buttons": [{"text": BUTTON, "style": "success", "callback_data": BUTTON_ACTION}]}]
     return {"rich_message": {"blocks": blocks, "skip_entity_detection": True}}
 
@@ -176,7 +177,7 @@ def report(con, now, status=None):
     else:
         state = "done" if left <= 0 else "on"
     return {"title": TITLE, "head": HEAD.replace("{имя}", "Аня"), "thanks": THANKS_MANY.replace("**", "").replace("{раз}", times(37)),
-            "text": TEXT, "button": BUTTON, "state": state, "started": started, "waves": waves, "main": main, "left": left,
+            "text": TEXT.replace("**", ""), "button": BUTTON, "state": state, "started": started, "waves": waves, "main": main, "left": left,
             "rest": dict(empty), "rate": oneoff.RATE, "live": status,
             "bought": _bought(con, started, now) if main["sent"] else None, "effect": _effect(con, now) if main["sent"] else None}
 
