@@ -22,7 +22,9 @@ const plain = (text) => text.replace(/\s/g, ' ');
 const two = (first, second, age = 60) => ({ usdt: first + second, age,
   rows: [{ name: '…aaaa', usdt: first }, { name: '…bbbb', usdt: second }] });
 /** Суммы в строке: [текст, красная ли] */
-const sums = (parts) => parts.sums.kids.map((k) => [plain(k.kids[1].textContent), /\blow\b/.test(k.className)]);
+const sums = (parts) => parts.sums.kids.map((k) => [plain(k.kids[1].textContent), k.kids[1].className === 'low']);
+/** Остатки TON под суммами: [текст, красный ли], null — строки нет */
+const tons = (parts) => parts.sums.kids.map((k) => (k.kids[3].hidden ? null : [plain(k.kids[3].textContent), k.kids[3].className === 'low']));
 
 test('кошельки в строке — по отдельности, внутри — имена и всего', () => {
   const { render, box, parts } = load();
@@ -30,8 +32,8 @@ test('кошельки в строке — по отдельности, внут
   assert.equal(box.hidden, false);
   assert.deepEqual(sums(parts), [['1 266,72', false], ['769,35', false]]);
   assert.equal(parts.sums.kids[0].kids[0].src, 'icons/usdt-ton.svg');
-  assert.deepEqual(parts.rows.kids.map((k) => plain(k.textContent)), ['…aaaa', '1 266,72', '…bbbb', '769,35', 'всего', '2 036,07']);
-  assert.equal(parts.note.textContent, 'USDT в сети TON · обновлено 1 мин назад');
+  assert.deepEqual(parts.rows.kids.map((k) => plain(k.textContent)), ['…aaaa', '1 266,72', '', '…bbbb', '769,35', '', 'всего', '2 036,07', '']);
+  assert.equal(parts.note.textContent, 'USDT и TON на комиссии · обновлено 1 мин назад');
   assert.equal(box.className, 'wallet');
 });
 
@@ -39,7 +41,7 @@ test('на кошельке меньше 300 — красный только о�
   const { render, box, parts } = load();
   render(box, two(1266.72, 299.99));
   assert.deepEqual(sums(parts), [['1 266,72', false], ['299,99', true]]);
-  assert.equal(parts.sums.kids[1].title, 'Меньше 300 USDT');
+  assert.equal(parts.sums.kids[1].kids[1].title, 'Меньше 300 USDT');
   assert.deepEqual(parts.rows.kids.filter((k) => k.className === 'low').map((k) => plain(k.textContent)), ['299,99']);
   render(box, two(300, 0));
   assert.deepEqual(sums(parts), [['300,00', false], ['0,00', true]]);
@@ -60,7 +62,7 @@ test('обновление меняет только цифры: значки т
   parts.rows.kids.forEach((k, i) => assert.equal(k, names[i]));
   render(box, two(1200, 900));
   assert.deepEqual(sums(parts)[1], ['900,00', false]);                       // пополнили — снова обычный
-  assert.equal(parts.sums.kids[1].title, '');
+  assert.equal(parts.sums.kids[1].kids[1].title, '');
 });
 
 test('сервер перезапустился и ещё не знает остатка — прошлая цифра на месте, её возраст растёт', () => {
@@ -70,16 +72,16 @@ test('сервер перезапустился и ещё не знает ост
   render(box, null);
   assert.equal(box.hidden, false);
   assert.equal(sums(parts).length, 2);
-  assert.equal(parts.note.textContent, 'USDT в сети TON · обновлено 5 мин назад');
+  assert.equal(parts.note.textContent, 'USDT и TON на комиссии · обновлено 5 мин назад');
 });
 
 test('давно не обновлялось — видно, что цифра старая', () => {
   const { render, box, parts } = load();
   render(box, two(1000, 1000, 3 * 3600));
   assert.equal(box.className, 'wallet stale');
-  assert.equal(parts.note.textContent, 'USDT в сети TON · обновлено 3 ч назад');
+  assert.equal(parts.note.textContent, 'USDT и TON на комиссии · обновлено 3 ч назад');
   render(box, two(1000, 1000, 5));
-  assert.equal(parts.note.textContent, 'USDT в сети TON · обновлено только что');
+  assert.equal(parts.note.textContent, 'USDT и TON на комиссии · обновлено только что');
   assert.equal(box.className, 'wallet');
 });
 
@@ -88,6 +90,27 @@ test('четыре кошелька — четыре суммы в строке 
   const rows = [['…aaaa', 1200.25], ['…bbbb', 540.1], ['…cccc', 285.76], ['…dddd', 1402.4]].map(([name, usdt]) => ({ name, usdt }));
   render(box, { usdt: 3428.51, age: 5, rows });
   assert.deepEqual(sums(parts), [['1 200,25', false], ['540,10', false], ['285,76', true], ['1 402,40', false]]);
-  assert.equal(parts.rows.kids.length, 10);
-  assert.equal(plain(parts.rows.kids.at(-1).textContent), '3 428,51');
+  assert.equal(parts.rows.kids.length, 15);
+  assert.equal(plain(parts.rows.kids.at(-2).textContent), '3 428,51');
+});
+
+test('под USDT — остаток TON того же кошелька, меньше 2 — красным', () => {
+  const { render, box, parts } = load();
+  const rows = [['…aaaa', 1200, 4.35], ['…bbbb', 900, 1.99], ['…cccc', 250, 1530.74], ['…dddd', 400, 2]].map(([name, usdt, ton]) => ({ name, usdt, ton }));
+  render(box, { usdt: 2750, age: 5, rows });
+  assert.deepEqual(tons(parts), [['4,35', false], ['1,99', true], ['1 530,74', false], ['2,00', false]]);
+  assert.deepEqual(sums(parts).map(([, low]) => low), [false, false, true, false]);      // мало USDT — TON рядом не краснеет
+  assert.equal(parts.sums.kids[0].kids[2].src, 'icons/ton.svg');
+  assert.match(plain(parts.sums.kids[1].kids[3].title), /Меньше 2 TON/);
+  assert.deepEqual(parts.rows.kids.slice(0, 3).map((k) => plain(k.textContent)), ['…aaaa', '1 200,00', '4,35 TON']);
+  assert.equal(plain(parts.rows.kids.at(-1).textContent), '1 539,08 TON');
+});
+
+test('остаток TON неизвестен — строки TON нет, а не ноль', () => {
+  const { render, box, parts } = load();
+  render(box, { usdt: 2100, age: 5, rows: [{ name: '…aaaa', usdt: 1200, ton: null }, { name: '…bbbb', usdt: 900, ton: 0 }] });
+  assert.deepEqual(tons(parts), [null, ['0,00', true]]);
+  assert.equal(parts.rows.kids.at(-1).textContent, '');                       // сумма без одного кошелька — неправда
+  render(box, { usdt: 2100, age: 5, rows: [{ name: '…aaaa', usdt: 1200, ton: 7.1 }, { name: '…bbbb', usdt: 900, ton: 3 }] });
+  assert.deepEqual(tons(parts), [['7,10', false], ['3,00', false]]);
 });
