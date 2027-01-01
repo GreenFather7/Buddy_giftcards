@@ -1,0 +1,109 @@
+/* Анкета «Хочу стать партнёром» внутри Telegram. Кто открыл, подтверждает подпись Telegram (initData): её
+   проверяет сервер (dashboard/joinform.py), он же решает, приглашён ли человек. */
+(function () {
+  'use strict';
+
+  const OFFLINE = 'Нет связи. Проверьте интернет и нажмите ещё раз';
+  const OUTSIDE = 'Анкета открывается в Telegram, кнопкой из письма';
+
+  /** Чего не хватает в ответах: {поле: подсказка}. Сервер проверяет то же самое. */
+  function problems(answers) {
+    const out = {};
+    if (answers.place.replace(/\s+/g, ' ').trim().length < 3) out.place = 'Напишите, где ваши люди';
+    if (!answers.size) out.size = 'Выберите, сколько там людей';
+    return out;
+  }
+
+  async function ask(body) {
+    let response;
+    try {
+      response = await fetch('api/join', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    } catch (error) {
+      return { error: OFFLINE };
+    }
+    const answer = await response.json().catch(() => ({}));
+    return response.ok ? answer : { error: answer.error || 'Не получилось. Нажмите ещё раз', status: response.status };
+  }
+
+  function start(tg) {
+    const $ = (id) => document.getElementById(id);
+    const form = $('form');
+    const init = (tg && tg.initData) || '';
+
+    function show(id, text) {
+      for (const part of ['form', 'done', 'closed']) $(part).hidden = part !== id;
+      for (const part of document.querySelectorAll('.pitch')) part.hidden = id !== 'form';   // условия — только над вопросами
+      if (text) $('closedText').textContent = text;
+    }
+
+    function buzz(kind) {
+      if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred(kind);
+    }
+
+    function hint(field, text) {
+      $(field + 'Error').textContent = text || '';
+      if (field === 'place') $('place').setAttribute('aria-invalid', String(Boolean(text)));
+    }
+
+    function theme() {
+      if (tg && tg.colorScheme) document.documentElement.dataset.theme = tg.colorScheme;
+    }
+
+    async function send(event) {
+      event.preventDefault();
+      const data = new FormData(form);
+      const answers = { place: data.get('place') || '', size: data.get('size') || '', how: data.get('how') || '' };
+      const wrong = problems(answers);
+      hint('place', wrong.place);
+      hint('size', wrong.size);
+      hint('form', '');
+      if (wrong.place || wrong.size) {
+        buzz('error');
+        (wrong.place ? $('place') : form.querySelector('[name="size"]')).focus();
+        return;
+      }
+      $('send').disabled = true;
+      $('send').textContent = 'Отправляем…';
+      const answer = await ask(Object.assign({ init: init, send: true }, answers));
+      $('send').disabled = false;
+      $('send').textContent = 'Отправить заявку';
+      if (answer.error) {
+        buzz('error');
+        hint('form', answer.error);
+        return;
+      }
+      buzz('success');
+      show('done');
+      window.scrollTo(0, 0);
+      $('done').focus();
+    }
+
+    async function open() {
+      if (!init) {
+        show('closed', OUTSIDE);
+        return;
+      }
+      const answer = await ask({ init: init });
+      if (answer.error) show('closed', answer.error);
+      else show(answer.sent ? 'done' : 'form');
+    }
+
+    theme();
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      tg.onEvent('themeChanged', theme);
+    }
+    form.addEventListener('submit', send);
+    form.addEventListener('input', (event) => {
+      if (event.target.name === 'place') hint('place', '');
+      if (event.target.name === 'size') hint('size', '');
+    });
+    $('again').addEventListener('click', () => show('form'));
+    $('close').addEventListener('click', () => { if (tg) tg.close(); });
+    open();
+  }
+
+  window.BuddyJoin = { problems: problems };
+  if (document.getElementById && document.getElementById('form')) start(window.Telegram && window.Telegram.WebApp);
+})();

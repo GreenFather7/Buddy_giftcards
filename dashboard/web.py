@@ -24,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import (campaign, events, gptjourney, gptpeople, gptstats, green, insights, live as live_data, newyear, oneoff, paybot, raffle,
                queries, vpnactions, winback, weekdays, widget)
 from .sender import SEND_FROM, SEND_UNTIL
+from .joinform import Refused
 from .todaygift import NOTHING as NO_GIFT
 from .partners import INVITE_DAYS, Partners
 
@@ -58,6 +59,11 @@ LOGIN_TRIES = 8          # неверных паролей с одного ад�
 LOGIN_TRIES_ALL = 200    # …и со всех адресов вместе…
 LOGIN_WINDOW = 600       # …за столько секунд
 MAX_BODY = 4096
+# Анкета партнёра открывается внутри Telegram: его скрипт на странице и его веб-версия вокруг неё. Остальные — как были.
+JOIN_PAGE = "join.html"
+JOIN_HEADERS = {"X-Frame-Options": None,
+                "Content-Security-Policy": "default-src 'self'; script-src 'self' https://telegram.org; img-src 'self' data:; "
+                                           "frame-ancestors https://web.telegram.org; base-uri 'none'"}
 PREFIX_RE = re.compile(r"^/[A-Za-z0-9._~/-]{0,80}$")
 DIGITS_RE = re.compile(r"[0-9]{1,12}")       # срок и номер в куке: только ASCII-цифры (у «²» isdigit() тоже правда)
 
@@ -466,15 +472,14 @@ def make_handler(config, store, syncer):
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", extra.pop("Cache-Control", "no-store"))
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header(
-                "Content-Security-Policy",
-                "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
-            for key, value in (extra or {}).items():
-                self.send_header(key, value)
+            headers = dict({
+                "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
+                "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
+            }, **extra)
+            for key, value in headers.items():
+                if value is not None:                # None — этой странице такой заголовок не нужен (анкета в Telegram)
+                    self.send_header(key, value)
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
@@ -550,6 +555,17 @@ def make_handler(config, store, syncer):
                     body = json.dumps(widget.summary(api("/api/live", {})), ensure_ascii=False).encode("utf-8")
                     cache.put("widget", version, body)
                 self._send(200, body, "application/json; charset=utf-8")
+
+        def _join(self, body):
+            """Анкета «Хочу стать партнёром»: без входа, человека подтверждает подпись Telegram (joinform)."""
+            form = getattr(syncer, "join", None)
+            if form is None:
+                self._json(404, {"error": "нет такого адреса"})
+                return
+            try:
+                self._json(200, form.handle(body))
+            except Refused as exc:
+                self._json(exc.status, {"error": exc.text})
 
         def _widgets(self, body=None):
             """Окно «Виджет»: подключённые телефоны, новый код, отключение. Только владелец."""
@@ -638,6 +654,9 @@ def make_handler(config, store, syncer):
                 return
             if path == "/api/widget/key":
                 self._widget_key(body)
+                return
+            if path == "/api/join":
+                self._join(body or {})
                 return
             if path.startswith("/api/winback/"):
                 self._campaign(path, body or {})
@@ -930,7 +949,7 @@ def make_handler(config, store, syncer):
             if ctype.startswith("text/") or ctype in ("application/javascript", "application/manifest+json", "image/svg+xml"):
                 ctype += "; charset=utf-8"
             with open(full, "rb") as fh:
-                self._send(200, fh.read(), ctype)
+                self._send(200, fh.read(), ctype, JOIN_HEADERS if rel == JOIN_PAGE else None)
 
     return Handler
 

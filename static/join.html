@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Партнёр Buddy</title>
+<link rel="stylesheet" href="join.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="join.js" defer></script>
+</head>
+<body>
+<main>
+  <header class="hero">
+    <img src="icons/friend-inviter.webp" width="88" height="88" alt="">
+    <div class="pitch">
+      <h1>Половина прибыли ваша</h1>
+      <p>С каждой покупки тех, кого вы привели</p>
+    </div>
+  </header>
+
+  <dl class="deal pitch" aria-label="Сколько вы получите">
+    <div><dt>Купили 100 звёзд</dt><dd>≈ 14 ₽</dd></div>
+    <div><dt>100 таких покупок</dt><dd>≈ 1 400 ₽</dd></div>
+  </dl>
+
+  <form id="form" novalidate hidden>
+    <div class="field">
+      <label for="place">Где ваши люди?</label>
+      <input id="place" name="place" type="text" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false"
+             enterkeyhint="done" placeholder="@канал, чат или «друзья»" aria-describedby="placeError">
+      <p class="error" id="placeError" role="alert"></p>
+    </div>
+
+    <fieldset class="field">
+      <legend>Сколько их там?</legend>
+      <div class="sizes">
+        <label><input type="radio" name="size" value="s"><span>до 1 000</span></label>
+        <label><input type="radio" name="size" value="m"><span>1–10 тысяч</span></label>
+        <label><input type="radio" name="size" value="l"><span>10–100 тысяч</span></label>
+        <label><input type="radio" name="size" value="xl"><span>больше 100 тысяч</span></label>
+      </div>
+      <p class="error" id="sizeError" role="alert"></p>
+    </fieldset>
+
+    <div class="field">
+      <label for="how">Как будете приглашать? <small>по желанию</small></label>
+      <textarea id="how" name="how" rows="3" maxlength="500" placeholder="Например, пост в канале раз в неделю"></textarea>
+    </div>
+
+    <p class="error" id="formError" role="alert"></p>
+    <button id="send" type="submit">Отправить заявку</button>
+  </form>
+
+  <section id="done" class="note" tabindex="-1" hidden>
+    <h2>Спасибо, заявка у нас!</h2>
+    <p>Посмотрим и напишем вам в Telegram.</p>
+    <button id="close" type="button">Готово</button>
+    <button id="again" type="button" class="quiet">Исправить ответы</button>
+  </section>
+
+  <section id="closed" class="note" hidden>
+    <h2 id="closedText"></h2>
+  </section>
+</main>
+</body>
+</html>

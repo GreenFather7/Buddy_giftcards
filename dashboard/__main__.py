@@ -10,6 +10,7 @@ from .client import ApiClient
 from .config import Config
 from .events import Events
 from .green import GreenClient
+from .joinform import JoinForm
 from .keepclient import KeepClient
 from .live import Live, LiveClient
 from .newyear import NewYear
@@ -83,6 +84,8 @@ def main():
                      if "stars" in clients else None)
     # Подарок дня и его эмодзи — боту звёзд по адресу /api/gift, для сообщения «Звёзды отправлены»
     syncer.gift = TodayGift(clients["stars"], ApiClient(config.api_url, config.api_key)) if "stars" in clients else None
+    # Анкета «Хочу стать партнёром»: открыта только тем, кому ушло письмо с приглашением
+    syncer.join = JoinForm(config.db_path, clients["stars"], config.bot_tokens["stars"]) if "stars" in clients else None
     syncer.wallet = open_wallet(config.usdt_wallets)
     server = serve(config, store, syncer)
     syncer.start()
