@@ -1,5 +1,5 @@
 /* Анкета «Хочу стать партнёром» внутри Telegram: цвета берёт из темы самого Telegram (--tg-theme-…),
-   запасные — его же светлая и тёмная. Янтарь — цвет звёзд: только там, где деньги. */
+   запасные — его же светлая и тёмная. Золото — цвет звёзд: только там, где доход. */
 :root {
   color-scheme: light dark;
   --page: var(--tg-theme-secondary-bg-color, #efeff4);
@@ -10,8 +10,6 @@
   --on-button: var(--tg-theme-button-text-color, #fff);
   --bad: var(--tg-theme-destructive-text-color, #d3302f);
   --line: color-mix(in srgb, var(--text) 12%, transparent);
-  --money: #9a5b00;
-  --money-back: #ffedc9;
   --r: 14px;
   --ease: cubic-bezier(.2, .8, .2, 1);
 }
@@ -26,7 +24,6 @@
 }
 /* Тему Telegram человек мог выбрать другую, чем в телефоне: её ставит join.js */
 :root[data-theme="dark"], :root[data-theme="dark"] body { color-scheme: dark; }
-:root[data-theme="dark"] { --money: #ffc35a; --money-back: #3a2c12; }
 :root[data-theme="light"] { color-scheme: light; }
 
 * { box-sizing: border-box; }
@@ -43,28 +40,49 @@ main { max-width: 480px; margin: 0 auto; padding: 12px 16px calc(24px + env(safe
 h1 { margin: 0; font-size: 28px; line-height: 1.12; letter-spacing: -.02em; text-wrap: balance; }
 .hero p { margin: 6px 0 0; color: var(--soft); text-wrap: balance; }
 
-/* Ползунок «сколько купят → сколько вам»: закрашенную часть дорожки (--fill) ставит join.js */
-.deal { margin: 0 0 26px; padding: 16px 16px 14px; border-radius: var(--r); background: var(--money-back); color: var(--money); text-align: center; }
-.deal p { margin: 0; }
-.deal label { display: block; margin-top: 2px; }
-.sum output { font-size: 38px; line-height: 1.1; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ends { display: flex; justify-content: space-between; font-size: 14px; }
-.deal .why { margin-top: 10px; font-size: 14px; text-wrap: balance; }
+/* Ползунок дохода (income.js ставит --knob, --fill, --left, --tail, --tilt). Вид и движение — как в нашем GiftFit. */
+.income { margin: 0 0 26px; padding: 0 16px 16px; border-radius: 22px; background: var(--card); text-align: center; overflow: hidden; }
+.income p { margin: 0; text-wrap: balance; }
+.slider { position: relative; isolation: isolate; }
+#sparks { position: absolute; z-index: 1; left: -16px; top: 0; width: calc(100% + 32px); height: 124px; pointer-events: none; }
+.air { position: relative; height: 96px; }
+#bubble {
+  position: absolute; z-index: 2; left: var(--left, 0); bottom: 14px; display: flex; align-items: center; padding: 9px 17px;
+  isolation: isolate; color: #fff; font-size: 30px; line-height: 1.15; font-weight: 700; font-variant-numeric: tabular-nums;
+  white-space: nowrap; transform: rotate(var(--tilt, 0deg)); transform-origin: var(--tail, 50%) calc(100% + 8px);
+  transition: transform 380ms cubic-bezier(.2, 1.5, .4, 1); will-change: transform;
+}
+#bubble::before { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: 28px; background: linear-gradient(110deg, #ffbe2b, #f79a00); }
+#bubble::after {
+  content: ""; position: absolute; z-index: -2; bottom: -8px; left: calc(var(--tail, 50%) - 8px); width: 16px; height: 25px;
+  background: #fbac12; clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+#money { display: inline-flex; height: 1.15em; }
+.rub { margin-left: .2em; }
+.digit { position: relative; display: inline-block; width: .62em; height: 1.15em; overflow: hidden; }
+.digit > span { display: block; width: 100%; text-align: center; }
+.gap { width: .22em; }
+.was { position: absolute; inset: 0; animation: digit-out 170ms cubic-bezier(.2, .7, .3, 1) both; }
+.now { animation: digit-in 170ms cubic-bezier(.2, .7, .3, 1) both; }
+@keyframes digit-in { from { transform: translateY(calc(var(--way, 1) * 100%)); } }
+@keyframes digit-out { to { transform: translateY(calc(var(--way, 1) * -100%)); } }
+
+.track { position: relative; height: 28px; border-radius: 14px; background: rgba(127, 127, 137, .26); }
+.fill { position: absolute; inset: 0 auto 0 0; width: var(--fill, 28px); border-radius: inherit; background: linear-gradient(to right, #ffc431, #fba100); }
+.knob { position: absolute; z-index: 2; top: 4px; left: calc(var(--knob, 14px) - 10px); width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
+/* Сам ползунок невидимый и выше дорожки: пальцу 44 точки, глазу — 28 */
 input[type="range"] {
-  --track: linear-gradient(to right, var(--money) var(--fill, 41.7%), color-mix(in srgb, var(--money) 24%, transparent) 0);
-  display: block; width: 100%; height: 44px; margin: 4px 0 0; padding: 0; background: none; cursor: pointer;
-  -webkit-appearance: none; appearance: none; touch-action: pan-y;
+  position: absolute; z-index: 3; left: 0; top: -8px; display: block; width: 100%; height: 44px; margin: 0; padding: 0; border: 0;
+  border-radius: 14px; background: transparent; cursor: pointer; touch-action: none; -webkit-appearance: none; appearance: none;
 }
-input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--track); }
-input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--track); }
-input[type="range"]::-webkit-slider-thumb {
-  width: 30px; height: 30px; margin-top: -12px; border: 0; border-radius: 50%; background: #fff;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, .28); -webkit-appearance: none; transition: transform 150ms var(--ease);
-}
-input[type="range"]::-moz-range-thumb { width: 30px; height: 30px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, .28); }
-input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.1); }
+input[type="range"]::-webkit-slider-runnable-track { height: 44px; background: transparent; }
+input[type="range"]::-moz-range-track { height: 44px; background: transparent; }
+input[type="range"]::-webkit-slider-thumb { width: 28px; height: 44px; border: 0; background: transparent; box-shadow: none; -webkit-appearance: none; }
+input[type="range"]::-moz-range-thumb { width: 28px; height: 44px; border: 0; background: transparent; }
 input[type="range"]:focus { outline: 0; }
-input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--money); }
+input[type="range"]:focus-visible { outline: 2px solid var(--button); }
+.income .if { margin-top: 16px; font-variant-numeric: tabular-nums; }
+.income .why { margin-top: 6px; font-size: 14px; color: var(--soft); }
 
 .field { margin: 0 0 22px; padding: 0; border: 0; min-width: 0; }
 .field > label, legend { display: block; padding: 0; margin: 0 0 8px; font-weight: 600; }
@@ -107,4 +125,4 @@ button.quiet { margin-top: 6px; background: none; color: var(--button); font-wei
 .note { text-align: center; padding: 6px 0; outline: 0; }
 .note h2 { margin: 0 0 6px; font-size: 22px; line-height: 1.2; text-wrap: balance; }
 .note p { margin: 0 0 22px; color: var(--soft); }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } .was, #sparks { display: none; } }

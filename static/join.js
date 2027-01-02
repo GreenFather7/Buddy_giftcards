@@ -6,19 +6,6 @@
   const OFFLINE = 'Нет связи. Проверьте интернет и нажмите ещё раз';
   const OUTSIDE = 'Анкета открывается в Telegram, кнопкой из письма';
 
-  const BUYERS = [10, 20, 30, 50, 75, 100, 150, 200, 300, 400, 500, 750, 1000];   // деления ползунка
-  // Заработок с одного покупателя в месяц: в среднем он берёт 300 звёзд (октябрь–декабрь 2026: 279–351 на человека),
-  // половина прибыли со 100 звёзд — около 14 ₽.
-  const PER_BUYER = 42;
-
-  const spaced = (number) => String(number).replace(/\B(?=(\d{3})+$)/g, '\u00a0');
-
-  /** Деление ползунка → {count: «100 человек», money: «≈ 4 200 ₽»}. */
-  function earnings(step) {
-    const buyers = BUYERS[step];
-    return { count: spaced(buyers) + ' человек', money: '≈\u00a0' + spaced(buyers * PER_BUYER) + '\u00a0₽' };
-  }
-
   /** Чего не хватает в ответах: {поле: подсказка}. Сервер проверяет то же самое. */
   function problems(answers) {
     const out = {};
@@ -60,17 +47,6 @@
 
     function theme() {
       if (tg && tg.colorScheme) document.documentElement.dataset.theme = tg.colorScheme;
-    }
-
-    function count() {
-      const slider = $('buyers');
-      const shown = earnings(Number(slider.value));
-      if (shown.count === $('count').textContent) return;
-      $('count').textContent = shown.count;
-      $('money').textContent = shown.money;
-      slider.setAttribute('aria-valuetext', shown.count + ', вам ' + shown.money + ' в месяц');
-      slider.style.setProperty('--fill', (slider.value / slider.max) * 100 + '%');
-      if (tg && tg.HapticFeedback) tg.HapticFeedback.selectionChanged();
     }
 
     async function send(event) {
@@ -119,7 +95,7 @@
       if (tg.isVersionAtLeast && tg.isVersionAtLeast('7.7')) tg.disableVerticalSwipes();   // палец ведёт ползунок — анкета не закрывается
       tg.onEvent('themeChanged', theme);
     }
-    $('buyers').addEventListener('input', count);
+    window.BuddyIncome.start(tg);
     form.addEventListener('submit', send);
     form.addEventListener('input', (event) => {
       if (event.target.name === 'place') hint('place', '');
@@ -130,6 +106,6 @@
     open();
   }
 
-  window.BuddyJoin = { problems: problems, earnings: earnings, steps: BUYERS.length };
+  window.BuddyJoin = { problems: problems };
   if (document.getElementById && document.getElementById('form')) start(window.Telegram && window.Telegram.WebApp);
 })();

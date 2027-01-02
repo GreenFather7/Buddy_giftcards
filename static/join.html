@@ -7,6 +7,7 @@
 <title>Партнёр Buddy</title>
 <link rel="stylesheet" href="join.css">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="income.js" defer></script>
 <script src="join.js" defer></script>
 </head>
 <body>
@@ -19,11 +20,16 @@
     </div>
   </header>
 
-  <section class="deal pitch" aria-label="Сколько вы заработаете">
-    <p class="sum"><output id="money" for="buyers">≈ 4 200 ₽</output> в месяц</p>
-    <label for="buyers">если купят <b id="count">100 человек</b></label>
-    <input id="buyers" type="range" min="0" max="12" step="1" value="5" aria-valuetext="100 человек, вам около 4 200 ₽ в месяц">
-    <p class="ends" aria-hidden="true"><span>10</span><span>1 000</span></p>
+  <section id="income" class="income pitch" aria-label="Сколько вы заработаете">
+    <div class="slider">
+      <canvas id="sparks" aria-hidden="true"></canvas>
+      <div class="air"><output id="bubble" for="buyers" aria-hidden="true">+<span id="money"></span><span class="rub">₽</span></output></div>
+      <div class="track">
+        <div class="fill"></div><div class="knob"></div>
+        <input id="buyers" type="range" min="0" max="10000" step="1" value="0" aria-label="Сколько людей купит за месяц">
+      </div>
+    </div>
+    <p class="if">в месяц, если <span id="verb">купят</span> <b id="count"></b></p>
     <p class="why">В среднем человек берёт 300 звёзд в месяц, вам с них около 42 ₽</p>
   </section>
 
