@@ -40,7 +40,7 @@ main { max-width: 480px; margin: 0 auto; padding: 12px 16px calc(24px + env(safe
 
 .hero { text-align: center; padding: 4px 0 18px; }
 .hero img { display: block; }
-#sticker { position: relative; width: 152px; height: 152px; margin: 0 auto 10px; }
+#sticker { position: relative; width: 200px; height: 200px; margin: -4px auto 12px; }
 #sticker svg { position: absolute; inset: 0; }
 #sticker.live img { visibility: hidden; }
 h1 { margin: 0; font-size: 28px; line-height: 1.12; letter-spacing: -.02em; text-wrap: balance; }
