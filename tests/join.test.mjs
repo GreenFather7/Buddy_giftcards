@@ -44,6 +44,13 @@ test('нужны место и число людей, «как» — по жел
   assert.deepEqual(Object.keys(problems({ place: 'друзья', size: '', how: '' })), ['size']);
 });
 
+test('в анкете и в письме одни и те же условия: 50% вместо 40%', () => {
+  const page = readFileSync(join(STATIC, 'join.html'), 'utf8');
+  const server = readFileSync(join(STATIC, '..', 'dashboard', 'joinform.py'), 'utf8');
+  for (const text of [page, server]) assert.ok(text.includes('50% прибыли') && /обычн\S*[^.]* 40%/i.test(text));
+  assert.ok(page.includes('Спецусловия'));
+});
+
 test('на странице и на сервере одни и те же варианты «сколько людей»', () => {
   const page = readFileSync(join(STATIC, 'join.html'), 'utf8');
   const server = readFileSync(join(STATIC, '..', 'dashboard', 'joinform.py'), 'utf8');

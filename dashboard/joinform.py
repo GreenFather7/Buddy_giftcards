@@ -23,10 +23,11 @@ log = logging.getLogger("joinform")
 
 PAGE = "https://crl.buddygpt.ru/stats/join.html"
 TEXT = ("Привет, {имя}!\nВы один из самых активных у нас, спасибо!\n"
-        "Приглашаем вас стать партнёром Buddy. Вы приводите людей, а мы отдаём вам **половину прибыли с каждой их "
-        "покупки**, это около 14 ₽ со 100 звёзд.\n"
+        "Приглашаем вас стать партнёром Buddy на особых условиях. Вы приводите людей, а мы отдаём вам **50% прибыли "
+        "с каждой их покупки** вместо обычных 40%, это около 14 ₽ со 100 звёзд.\n"
         "Есть канал, чат или много знакомых? Посчитайте, сколько заработаете, и оставьте заявку: там три коротких вопроса.")
 BUTTON = "Хочу стать партнёром"
+HEAD = ("5472212780952066876", "🤑")      # утка под дождём из денег, набор TgDuckX
 SIZES = {"s": "до 1 000", "m": "1–10 тысяч", "l": "10–100 тысяч", "xl": "больше 100 тысяч"}
 
 PLACE_MAX, HOW_MAX, INIT_MAX = 200, 500, 3000
@@ -96,10 +97,12 @@ def answers(body):
 
 
 def message(name):
-    """Письмо для sendRichMessage: утки в заголовке, текст и кнопка, которая открывает анкету."""
+    """Письмо для sendRichMessage: утка с деньгами в заголовке, текст и кнопка, которая открывает анкету."""
     text = campaign.fill(TEXT, {"имя": name} if name else {})
     rich = campaign.rich_message(text, reffriend.GROUP, BUTTON, product="inviter")
     body = [block for block in rich["blocks"] if block["type"] != "buttons"]
+    body[0] = dict(body[0], text=[campaign._emoji(*HEAD) if isinstance(part, dict) and part["type"] == "custom_emoji" else part
+                                  for part in body[0]["text"]])
     button = {"text": BUTTON, "style": campaign.BUTTON_STYLE, "web_app": {"url": PAGE}}
     return {"rich_message": dict(rich, blocks=body + [{"type": "buttons", "buttons": [button]}])}
 

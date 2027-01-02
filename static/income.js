@@ -147,7 +147,7 @@
     };
   }
 
-  /** Запускается сам и не ждёт скрипта Telegram: тот грузится с telegram.org, на первом открытии — секунду-две. */
+  /** Запускается сам, первым на странице: меню видно, пока грузится остальное. */
   function start() {
     const $ = (id) => document.getElementById(id);
     const box = $('income'), range = $('buyers'), bubble = $('bubble');

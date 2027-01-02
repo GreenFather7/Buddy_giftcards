@@ -59,10 +59,10 @@ LOGIN_TRIES = 8          # неверных паролей с одного ад�
 LOGIN_TRIES_ALL = 200    # …и со всех адресов вместе…
 LOGIN_WINDOW = 600       # …за столько секунд
 MAX_BODY = 4096
-# Анкета партнёра открывается внутри Telegram: его скрипт на странице и его веб-версия вокруг неё. Остальные — как были.
+# Анкета партнёра открывается внутри Telegram, в том числе в его веб-версии (рамка). Остальные страницы — как были.
 JOIN_PAGE = "join.html"
 JOIN_HEADERS = {"X-Frame-Options": None,
-                "Content-Security-Policy": "default-src 'self'; script-src 'self' https://telegram.org; img-src 'self' data:; "
+                "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; "
                                            "frame-ancestors https://web.telegram.org; base-uri 'none'"}
 PREFIX_RE = re.compile(r"^/[A-Za-z0-9._~/-]{0,80}$")
 DIGITS_RE = re.compile(r"[0-9]{1,12}")       # срок и номер в куке: только ASCII-цифры (у «²» isdigit() тоже правда)

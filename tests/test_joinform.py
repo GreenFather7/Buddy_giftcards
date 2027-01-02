@@ -81,6 +81,9 @@ class FormTest(unittest.TestCase):
         self.assertEqual((method, letter["chat_id"]), ("sendRichMessage", 7))
         text = json.dumps(letter, ensure_ascii=False)
         self.assertIn("Привет, Аня!", text)
+        self.assertIn("50% прибыли", text)
+        self.assertEqual(text.count("custom_emoji_id"), 1)
+        self.assertIn(J.HEAD[0], text)
         self.assertNotIn("{", J.campaign.fill(J.TEXT, {"имя": "Аня"}))
         button = letter["rich_message"]["blocks"][-1]["buttons"]
         self.assertEqual([b["web_app"]["url"] for b in button], [J.PAGE])
@@ -143,7 +146,7 @@ class PageTest(WebTest):
         self.assertIn(b'id="form"', body)
         self.assertIsNone(resp.getheader("X-Frame-Options"))
         policy = resp.getheader("Content-Security-Policy")
-        self.assertIn("script-src 'self' https://telegram.org;", policy)
+        self.assertIn("default-src 'self';", policy)
         self.assertIn("frame-ancestors https://web.telegram.org;", policy)
         resp = self.call("GET", "/")[1]
         self.assertEqual(resp.getheader("X-Frame-Options"), "DENY")

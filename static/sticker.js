@@ -1,12 +1,11 @@
-/* Утки в анкете партнёра: живой стикер из набора Telegram Ducks (вектор, чёткий на любом экране). До загрузки и у тех,
-   кто отключил движение, стоит его первый кадр — icons/duck-pair.webp. */
+/* Стикер анкеты партнёра: утка раздаёт ссылки, другу падают монеты со звездой (набор Utya Duck 2, вектор). До загрузки и у тех,
+   кто отключил движение, стоит его первый кадр — icons/partner.webp. */
 (function () {
   'use strict';
   const box = document.getElementById('sticker');
   if (!box || !window.lottie || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const ducks = window.lottie.loadAnimation({
-    container: box, renderer: 'svg', loop: true, autoplay: true, path: 'icons/duck-pair.json',
-    rendererSettings: { viewBoxSize: '28 46 456 422' },   // сам рисунок, без пустых полей стикера
+  const sticker = window.lottie.loadAnimation({
+    container: box, renderer: 'svg', loop: true, autoplay: true, path: 'icons/partner.json',
   });
-  ducks.addEventListener('DOMLoaded', () => box.classList.add('live'));
+  sticker.addEventListener('DOMLoaded', () => box.classList.add('live'));
 })();
