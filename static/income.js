@@ -147,7 +147,8 @@
     };
   }
 
-  function start(tg) {
+  /** Запускается сам и не ждёт скрипта Telegram: тот грузится с telegram.org, на первом открытии — секунду-две. */
+  function start() {
     const $ = (id) => document.getElementById(id);
     const box = $('income'), range = $('buyers'), bubble = $('bubble');
     const still = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -181,6 +182,7 @@
         $('verb').textContent = verb(now);
         $('count').textContent = people(now);
         range.setAttribute('aria-valuetext', people(now) + ', вам около ' + income(now) + '\u00a0₽ в месяц');
+        const tg = window.Telegram && window.Telegram.WebApp;
         if (byHand && tg && tg.HapticFeedback && performance.now() - touched >= HAPTIC_GAP) {
           touched = performance.now();
           tg.HapticFeedback.impactOccurred('light');
@@ -238,5 +240,6 @@
     }).observe(box);
   }
 
-  window.BuddyIncome = { start, buyersAt, positionOf, people, verb, income, FIRST, MOST, END };
+  window.BuddyIncome = { buyersAt, positionOf, people, verb, income, FIRST, MOST, END };
+  if (document.getElementById && document.getElementById('income')) start();
 })();

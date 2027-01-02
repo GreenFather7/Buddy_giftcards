@@ -398,7 +398,7 @@ dashboard/web.py      веб-сервер, вход по паролю и по с
 dashboard/widget.py   виджет для айфона: код → ключ телефона, суммы дня без покупателей
 dashboard/newyear.py  новогоднее письмо GPT-бота на 31 декабря: две половины в 11:00 и 16:00, только после «Одобрить»
 dashboard/vpnnewyear.py  новогоднее письмо VPN-бота 31 декабря всем его людям: месяц и ещё 30 дней в подарок, своя очередь
-dashboard/joinform.py анкета «Хочу стать партнёром»: письмо, подпись Telegram, заявка владельцу (страница — static/join.html, ползунок дохода — static/income.js)
+dashboard/joinform.py анкета «Хочу стать партнёром»: письмо, подпись Telegram, заявка владельцу (страница — static/join.html, ползунок дохода — static/income.js, стикер — static/sticker.js)
 dashboard/partners.py партнёры: одноразовые ссылки (в базе только отпечаток), удаление закрывает вход сразу
 dashboard/people.py   ники и имена покупателей из /people ботов, их фото из Telegram (в журнал не пишутся)
 dashboard/green.py    отчёт smartAIbot со входа MCP (ключ только в заголовке, без перенаправлений)

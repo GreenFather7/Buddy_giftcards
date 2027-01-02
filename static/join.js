@@ -95,7 +95,6 @@
       if (tg.isVersionAtLeast && tg.isVersionAtLeast('7.7')) tg.disableVerticalSwipes();   // палец ведёт ползунок — анкета не закрывается
       tg.onEvent('themeChanged', theme);
     }
-    window.BuddyIncome.start(tg);
     form.addEventListener('submit', send);
     form.addEventListener('input', (event) => {
       if (event.target.name === 'place') hint('place', '');
