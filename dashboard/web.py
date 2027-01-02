@@ -65,10 +65,25 @@ JOIN_HEADERS = {"X-Frame-Options": None,
                 "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; "
                                            "frame-ancestors https://web.telegram.org; base-uri 'none'"}
 PREFIX_RE = re.compile(r"^/[A-Za-z0-9._~/-]{0,80}$")
+RANGE_RE = re.compile(r"bytes=([0-9]{0,15})-([0-9]{0,15})")     # какой кусок видео просят
 DIGITS_RE = re.compile(r"[0-9]{1,12}")       # срок и номер в куке: только ASCII-цифры (у «²» isdigit() тоже правда)
 
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("image/webp", ".webp")    # Python 3.10 на сервере этого типа не знает
+
+
+def byte_range(asked, size):
+    """Кусок файла из заголовка Range: (начало, конец включительно); None — отдать целиком, () — такого куска нет."""
+    found = RANGE_RE.fullmatch(asked or "")
+    if not found or not (found[1] or found[2]):
+        return None
+    if not found[1]:                             # «последние N байт»
+        last = min(int(found[2]), size)
+        return (size - last, size - 1) if last else ()
+    start, end = int(found[1]), min(int(found[2] or size - 1), size - 1)
+    if start >= size:
+        return ()
+    return (start, end) if start <= end else None
 
 
 class Visitor(typing.NamedTuple):
@@ -465,7 +480,7 @@ def make_handler(config, store, syncer):
             log.debug("%s %s", self.address_string(), fmt % args)
 
         def _send(self, status, body, ctype, extra=None):
-            if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or "") and not ctype.startswith("image/"):
+            if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or "") and not ctype.startswith(("image/", "video/")):
                 body = gzip.compress(body, 5)
                 extra = dict(extra or {}, **{"Content-Encoding": "gzip"})
             extra = dict(extra or {})
@@ -483,6 +498,18 @@ def make_handler(config, store, syncer):
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
+
+        def _video(self, data):
+            """Видео по кускам: без них айфон его не играет. Имя файла новое у каждой версии — можно хранить сутки."""
+            headers = {"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=86400"}
+            part = byte_range(self.headers.get("Range"), len(data))
+            if part is None:
+                self._send(200, data, "video/mp4", headers)
+            elif not part:
+                self._send(416, b"", "video/mp4", dict(headers, **{"Content-Range": "bytes */%d" % len(data)}))
+            else:
+                where = "bytes %d-%d/%d" % (part[0], part[1], len(data))
+                self._send(206, data[part[0]:part[1] + 1], "video/mp4", dict(headers, **{"Content-Range": where}))
 
         def _json(self, status, obj, extra=None):
             self._send(status, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
@@ -949,7 +976,11 @@ def make_handler(config, store, syncer):
             if ctype.startswith("text/") or ctype in ("application/javascript", "application/manifest+json", "image/svg+xml"):
                 ctype += "; charset=utf-8"
             with open(full, "rb") as fh:
-                self._send(200, fh.read(), ctype, JOIN_HEADERS if rel == JOIN_PAGE else None)
+                data = fh.read()
+            if ctype == "video/mp4":
+                self._video(data)
+            else:
+                self._send(200, data, ctype, JOIN_HEADERS if rel == JOIN_PAGE else None)
 
     return Handler
 

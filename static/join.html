@@ -9,13 +9,15 @@
 <script src="income.js" defer></script>
 <script src="telegram-web-app.js" defer></script>
 <script src="join.js" defer></script>
-<script src="lottie.min.js" defer></script>
-<script src="sticker.js" defer></script>
+<script src="film.js" defer></script>
 </head>
 <body>
 <main>
   <header class="hero">
-    <div id="sticker"><img src="icons/partner.webp" width="200" height="200" alt=""></div>
+    <div class="scene">
+      <img src="icons/partner.webp" width="960" height="960" alt="" fetchpriority="high">
+      <video id="film" src="icons/partner-1.mp4" width="960" height="960" muted loop playsinline preload="none" disablepictureinpicture aria-hidden="true" tabindex="-1"></video>
+    </div>
     <div class="pitch">
       <p class="badge">Спецусловия для вас</p>
       <h1>Вам 50% прибыли</h1>

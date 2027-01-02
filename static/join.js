@@ -92,6 +92,7 @@
     if (tg) {
       tg.ready();
       tg.expand();
+      if (tg.isVersionAtLeast && tg.isVersionAtLeast('6.9')) tg.setHeaderColor('#000000');   // шапка Telegram продолжает чёрную сцену
       if (tg.isVersionAtLeast && tg.isVersionAtLeast('7.7')) tg.disableVerticalSwipes();   // палец ведёт ползунок — анкета не закрывается
       tg.onEvent('themeChanged', theme);
     }

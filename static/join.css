@@ -1,6 +1,5 @@
 /* Анкета «Хочу стать партнёром» внутри Telegram: цвета берёт из темы самого Telegram (--tg-theme-…),
-   запасные — его же светлая и тёмная. Золото — только там, где доход;
-   --suit — зелёный смокинга Buddy. */
+   запасные — его же светлая и тёмная. Золото — только там, где доход. */
 :root {
   color-scheme: light dark;
   --page: var(--tg-theme-secondary-bg-color, #efeff4);
@@ -11,7 +10,6 @@
   --on-button: var(--tg-theme-button-text-color, #fff);
   --bad: var(--tg-theme-destructive-text-color, #d3302f);
   --line: color-mix(in srgb, var(--text) 12%, transparent);
-  --suit: #0f6b4e;
   --r: 14px;
   --ease: cubic-bezier(.2, .8, .2, 1);
 }
@@ -22,13 +20,11 @@
     --text: var(--tg-theme-text-color, #fff);
     --soft: var(--tg-theme-subtitle-text-color, #98989e);
     --bad: var(--tg-theme-destructive-text-color, #ff6961);
-    --suit: #6fdcae;
   }
 }
 /* Тему Telegram человек мог выбрать другую, чем в телефоне: её ставит join.js */
-:root[data-theme="dark"] { --suit: #6fdcae; }
 :root[data-theme="dark"], :root[data-theme="dark"] body { color-scheme: dark; }
-:root[data-theme="light"] { color-scheme: light; --suit: #0f6b4e; }
+:root[data-theme="light"] { color-scheme: light; }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -39,14 +35,18 @@ body {
 }
 main { max-width: 480px; margin: 0 auto; padding: 12px 16px calc(24px + env(safe-area-inset-bottom)); }
 
-.hero { text-align: center; padding: 4px 0 18px; }
-.hero img { display: block; }
-#sticker { position: relative; width: 200px; height: 200px; margin: -4px auto 12px; }
-#sticker svg { position: absolute; inset: 0; }
-#sticker.live img { visibility: hidden; }
+/* Кино с Buddy во всю ширину: сцена чёрная в любой теме, поэтому и условия на ней всегда белые. film.js включает видео,
+   до этого и без движения стоит его первый кадр. */
+.hero { margin: -12px -16px 16px; padding-bottom: 22px; border-radius: 0 0 28px 28px; background: #000; color: #fff; text-align: center; overflow: hidden; }
+.scene { position: relative; aspect-ratio: 1; -webkit-mask-image: linear-gradient(#000 74%, transparent 96%); mask-image: linear-gradient(#000 74%, transparent 96%); }
+.scene img, .scene video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.scene video { opacity: 0; transition: opacity 240ms linear; }
+.scene video.live { opacity: 1; }
+.hero .pitch { position: relative; margin-top: -58px; padding: 0 16px; }
 h1 { margin: 0; font-size: 28px; line-height: 1.12; letter-spacing: -.02em; text-wrap: balance; }
-.hero .badge { display: inline-block; margin: 0 0 8px; padding: 4px 12px; border-radius: 20px; background: rgba(47, 174, 134, .18); color: var(--suit); font-size: 15px; font-weight: 600; }
-.hero p { margin: 6px 0 0; color: var(--soft); text-wrap: balance; }
+.hero h1 { font-size: clamp(27px, 8.7vw, 34px); }
+.hero .badge { display: inline-block; margin: 0 0 10px; padding: 5px 13px; border-radius: 20px; background: rgba(255, 255, 255, .16); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); color: #fff; font-size: 15px; font-weight: 600; }
+.hero p { margin: 6px 0 0; color: rgba(255, 255, 255, .72); text-wrap: balance; }
 
 /* Ползунок дохода (income.js ставит --knob, --fill, --left, --tail, --tilt). Вид и движение — как в нашем GiftFit. */
 .income { margin: 0 0 26px; padding: 0 16px 16px; border-radius: 22px; background: var(--card); text-align: center; overflow: hidden; }

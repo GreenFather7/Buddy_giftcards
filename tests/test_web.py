@@ -68,6 +68,54 @@ class WebTest(unittest.TestCase):
         return status, resp, body, cookie
 
 
+class VideoTest(WebTest):
+    """Айфон играет видео, только если сервер отдаёт его кусками (Range)."""
+
+    def setUp(self):
+        super().setUp()
+        self.static = tempfile.TemporaryDirectory()
+        self.data = bytes(range(256)) * 20
+        with open(os.path.join(self.static.name, "clip.mp4"), "wb") as fh:
+            fh.write(self.data)
+        config = Config(self.password)
+        config.static_dir = self.static.name
+        self.server.shutdown()
+        self.server.server_close()
+        self.server = web.serve(config, self.store, self.syncer)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        super().tearDown()
+        self.static.cleanup()
+
+    def part(self, asked):
+        status, resp, body = self.call("GET", "/clip.mp4", headers={"Range": asked, "Accept-Encoding": "gzip"})
+        return status, resp.getheader("Content-Range"), body
+
+    def test_whole_video(self):
+        status, resp, body = self.call("GET", "/clip.mp4", headers={"Accept-Encoding": "gzip"})
+        self.assertEqual((status, body), (200, self.data))
+        self.assertEqual(resp.getheader("Content-Type"), "video/mp4")
+        self.assertEqual(resp.getheader("Accept-Ranges"), "bytes")
+        self.assertIsNone(resp.getheader("Content-Encoding"))
+        self.assertIn("max-age", resp.getheader("Cache-Control"))
+
+    def test_parts(self):
+        self.assertEqual(self.part("bytes=0-1"), (206, "bytes 0-1/5120", self.data[:2]))
+        self.assertEqual(self.part("bytes=5000-"), (206, "bytes 5000-5119/5120", self.data[5000:]))
+        self.assertEqual(self.part("bytes=-20"), (206, "bytes 5100-5119/5120", self.data[-20:]))
+        self.assertEqual(self.part("bytes=5000-99999"), (206, "bytes 5000-5119/5120", self.data[5000:]))
+
+    def test_impossible_part(self):
+        self.assertEqual(self.part("bytes=9000-"), (416, "bytes */5120", b""))
+        self.assertEqual(self.part("bytes=-0"), (416, "bytes */5120", b""))
+
+    def test_strange_range_gives_whole_video(self):
+        for asked in ("bytes=", "bytes=5-2", "bytes=0-1,4-5", "строки=1-2".encode("utf-8").decode("latin-1"), "bytes=x-"):
+            self.assertEqual(self.part(asked)[::2], (200, self.data), asked)
+
+
 class LoginTest(WebTest):
     def test_shell_is_public_but_data_needs_login(self):
         status, resp, body = self.call("GET", "/")
