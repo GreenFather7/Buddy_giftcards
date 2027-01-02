@@ -19,10 +19,13 @@
     </div>
   </header>
 
-  <dl class="deal pitch" aria-label="Сколько вы получите">
-    <div><dt>Купили 100 звёзд</dt><dd>≈ 14 ₽</dd></div>
-    <div><dt>100 таких покупок</dt><dd>≈ 1 400 ₽</dd></div>
-  </dl>
+  <section class="deal pitch" aria-label="Сколько вы заработаете">
+    <p class="sum"><output id="money" for="buyers">≈ 4 200 ₽</output> в месяц</p>
+    <label for="buyers">если купят <b id="count">100 человек</b></label>
+    <input id="buyers" type="range" min="0" max="12" step="1" value="5" aria-valuetext="100 человек, вам около 4 200 ₽ в месяц">
+    <p class="ends" aria-hidden="true"><span>10</span><span>1 000</span></p>
+    <p class="why">В среднем человек берёт 300 звёзд в месяц, вам с них около 42 ₽</p>
+  </section>
 
   <form id="form" novalidate hidden>
     <div class="field">
