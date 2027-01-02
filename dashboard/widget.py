@@ -51,7 +51,7 @@ class Widgets:
     def new_code(self, now=None):
         """Одноразовый код для текста виджета. Телефонов подключено слишком много — ValueError."""
         now, code = _now(now), CODE_PREFIX + secrets.token_urlsafe(18)
-        with self._lock:
+        with self._lock, self._db:
             if self._db.execute("SELECT COUNT(*) FROM widgets WHERE key IS NOT NULL").fetchone()[0] >= MAX_PHONES:
                 raise ValueError("Подключено уже %d телефонов — отключите лишние" % MAX_PHONES)
             self._db.execute("INSERT INTO widgets(code, code_exp, created) VALUES(?,?,?)",
@@ -66,7 +66,7 @@ class Widgets:
         if not isinstance(code, str) or not code.startswith(CODE_PREFIX) or len(code) > TEXT_MAX:
             return None
         now, key = _now(now), KEY_PREFIX + secrets.token_urlsafe(24)
-        with self._lock:
+        with self._lock, self._db:
             cur = self._db.execute(
                 "UPDATE widgets SET code=NULL, code_exp=NULL, key=?, created=?, seen=? WHERE code=? AND code_exp>=?",
                 (self._fingerprint(key), now, now, self._fingerprint(code), now))
@@ -78,7 +78,7 @@ class Widgets:
         if not isinstance(key, str) or not key.startswith(KEY_PREFIX) or len(key) > TEXT_MAX:
             return False
         now = _now(now)
-        with self._lock:
+        with self._lock, self._db:
             row = self._db.execute("SELECT id, seen FROM widgets WHERE key=?", (self._fingerprint(key),)).fetchone()
             if row and now - (row[1] or 0) >= SEEN_STEP:
                 self._db.execute("UPDATE widgets SET seen=? WHERE id=?", (now, row[0]))
@@ -86,7 +86,7 @@ class Widgets:
         return row is not None
 
     def remove(self, phone_id):
-        with self._lock:
+        with self._lock, self._db:
             cur = self._db.execute("DELETE FROM widgets WHERE id=? AND key IS NOT NULL", (phone_id,))
             self._db.commit()
         return cur.rowcount > 0

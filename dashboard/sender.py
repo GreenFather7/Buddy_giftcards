@@ -236,8 +236,14 @@ class Sender:
                 sent = self.tick()
             except Exception:  # фоновый поток не должен умирать
                 log.exception("сбой рассылки")
+                self._undo()
                 sent = 0
             self.stop_event.wait(PAUSE if sent else IDLE)
+
+    def _undo(self):
+        """Отменяет недописанное после сбоя: открытая запись остановила бы и рассылку, и очистку журнала базы."""
+        with self._lock:
+            self.db.rollback()
 
     def _set(self, bot, **status):
         """Состояние бота и общее (общее — у бота звёзд, а пока он молчит — у того, кто пишет или сбоит)."""

@@ -301,6 +301,9 @@ class PayBot:
         self.db = sqlite3.connect(db_path, timeout=60, check_same_thread=False)
         self.db.executescript(SCHEMA)
         self.db.commit()
+        # Пишут два потока через одно соединение — по очереди (_lock). И каждый раз «with self.db»: сбой отменяет запись.
+        # Иначе она висит открытой до перезапуска, журнал базы не очищается и съедает весь диск (01.01.2027: 12 ГБ за ночь).
+        self._lock = threading.Lock()
         self.client = client
         self.version = 0
         self.status = {"state": "wait", "error": None}
@@ -333,7 +336,8 @@ class PayBot:
         Возвращает, сколько новых."""
         now = now or dt.datetime.now(dt.timezone.utc)
         today = now.astimezone(MOSCOW).date().isoformat()
-        row = self.db.execute("SELECT value FROM live_meta WHERE key=?", (CURSOR,)).fetchone()
+        with self._lock:
+            row = self.db.execute("SELECT value FROM live_meta WHERE key=?", (CURSOR,)).fetchone()
         first = row is None
         after = int(row[0]) if row and str(row[0]).isdigit() else 0
         if after:
@@ -342,7 +346,8 @@ class PayBot:
             page = self.client.get("/data/stars", **{"from": today, "limit": PAGE_LIVE})
         columns = page.get("columns") if isinstance(page.get("columns"), list) else []
         rows = [r for r in live_rows(columns, page.get("rows") or []) if r["id"] > after]
-        known = {pid for (pid,) in self.db.execute("SELECT id FROM pay_live")} if not after else set()
+        with self._lock:
+            known = {pid for (pid,) in self.db.execute("SELECT id FROM pay_live")} if not after else set()
         rows = [r for r in rows if r["id"] not in known]
         i_id = columns.index("id") if "id" in columns else None
         raw_ids = [r[i_id] for r in (page.get("rows") or []) if i_id is not None and isinstance(r, list)
@@ -350,16 +355,16 @@ class PayBot:
         top = max([after] + raw_ids)              # и мимо строк админов — чтобы не спрашивать их снова
         seen = now.astimezone(dt.timezone.utc).strftime(FMT)
         names = {} if first or not rows else people(self.client, sorted({r["payer"] for r in rows if r["payer"]}))
-        self.db.executemany(
-            "INSERT OR IGNORE INTO pay_live(id,seen,day,amount,pro_days,payer,gift,backfill,username,name) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?)",
-            [(r["id"], seen, r["day"], r["amount"], r["pro_days"], r["payer"], 1 if r["gift"] else 0, 1 if first else 0)
-             + names.get(r["payer"], (None, None)) for r in rows])
-        self.db.execute("INSERT INTO live_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                        (CURSOR, str(top)))
-        self.db.execute("DELETE FROM pay_live WHERE day < ?",
-                        ((now.astimezone(MOSCOW).date() - dt.timedelta(days=LIVE_KEEP_DAYS)).isoformat(),))
-        self.db.commit()
+        with self._lock, self.db:
+            self.db.executemany(
+                "INSERT OR IGNORE INTO pay_live(id,seen,day,amount,pro_days,payer,gift,backfill,username,name) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                [(r["id"], seen, r["day"], r["amount"], r["pro_days"], r["payer"], 1 if r["gift"] else 0, 1 if first else 0)
+                 + names.get(r["payer"], (None, None)) for r in rows])
+            self.db.execute("INSERT INTO live_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                            (CURSOR, str(top)))
+            self.db.execute("DELETE FROM pay_live WHERE day < ?",
+                            ((now.astimezone(MOSCOW).date() - dt.timedelta(days=LIVE_KEEP_DAYS)).isoformat(),))
         fresh = 0 if first else len(rows)
         if fresh:
             self.version += 1
@@ -400,12 +405,13 @@ class PayBot:
         except ValueError:
             raise ApiError(0, "Buddy Pay: непонятное время сервера")
         stars_by_day = self._stars(since)
-        save_days(self.db, stars_by_day)
-        save_bot_days(self.db, stats)
-        self.saved = {"stats": stats, "stars_by_day": stars_by_day, "bot_days": bot_history(self.db), "fetched": time.time()}
-        self.db.execute("INSERT INTO live_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                        (SAVED, json.dumps(self.saved, ensure_ascii=False)))
-        self.db.commit()
+        with self._lock, self.db:
+            save_days(self.db, stars_by_day)
+            save_bot_days(self.db, stats)
+            saved = {"stats": stats, "stars_by_day": stars_by_day, "bot_days": bot_history(self.db), "fetched": time.time()}
+            self.db.execute("INSERT INTO live_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                            (SAVED, json.dumps(saved, ensure_ascii=False)))
+        self.saved = saved
         self.version += 1
 
     def state(self):

@@ -75,7 +75,7 @@ class Partners:
         name, now = clean_name(name), _now(now)
         code, digest, exp = self._invite(now)
         nonce = secrets.token_hex(16)
-        with self._lock:
+        with self._lock, self._db:
             if len(self._nonces) >= MAX_PARTNERS:
                 raise ValueError("Партнёров уже %d — удалите кого-нибудь" % MAX_PARTNERS)
             cur = self._db.execute(
@@ -89,7 +89,7 @@ class Partners:
     def new_link(self, pid, now=None):
         """Новая ссылка партнёру (прежняя неоткрытая перестаёт работать). Нет такого партнёра — None."""
         code, digest, exp = self._invite(_now(now))
-        with self._lock:
+        with self._lock, self._db:
             cur = self._db.execute("UPDATE partners SET invite=?, invite_exp=? WHERE id=?", (digest, exp, pid))
             self._db.commit()
             if not cur.rowcount:
@@ -98,7 +98,7 @@ class Partners:
 
     def remove(self, pid):
         """Удаляет партнёра: его входы перестают действовать сразу. Возвращает имя или None."""
-        with self._lock:
+        with self._lock, self._db:
             cur = self._db.execute("DELETE FROM partners WHERE id=?", (pid,))
             self._db.commit()
             self._nonces.pop(pid, None)
@@ -111,7 +111,7 @@ class Partners:
         if not isinstance(code, str) or not code.startswith(CODE_PREFIX) or not 10 < len(code) <= CODE_MAX:
             return None
         now = _now(now)
-        with self._lock:
+        with self._lock, self._db:
             row = self._db.execute("SELECT id, invite_exp FROM partners WHERE invite=?", (_digest(code),)).fetchone()
             if not row or row[1] < now:
                 return None
@@ -133,7 +133,7 @@ class Partners:
     def touch(self, pid, now=None):
         """Отмечает, что партнёр смотрит статистику."""
         now = _now(now)
-        with self._lock:
+        with self._lock, self._db:
             if pid not in self._nonces or now - self._seen.get(pid, 0) < SEEN_STEP:
                 return
             self._seen[pid] = now

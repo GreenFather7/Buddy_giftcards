@@ -163,7 +163,7 @@ class People:
             rows.append((uid, username, name, " ".join((name.lower(), username.lower())).strip(), now))
         if not rows:
             return
-        with self._lock:
+        with self._lock, self._db:
             changed = any(self._known.get(r[0], (None, None))[:2] != (r[1], r[2]) for r in rows)
             self._db.executemany(
                 "INSERT INTO people(user_id, username, name, search, fetched) VALUES(?,?,?,?,?) "
@@ -236,7 +236,7 @@ class People:
                 img = self._fetch(username)
             except (OSError, ValueError):
                 return row[1] if row and row[0] == username else None   # нет связи — отдадим старую, если была
-            with self._lock:
+            with self._lock, self._db:
                 self._db.execute(
                     "INSERT INTO avatars(user_id, username, img, fetched) VALUES(?,?,?,?) "
                     "ON CONFLICT(user_id) DO UPDATE SET username=excluded.username, img=excluded.img, "

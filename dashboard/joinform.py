@@ -145,7 +145,7 @@ class JoinForm:
     def invite(self, uid, name, boss, now=None):
         """Прислать письмо и открыть человеку анкету. Не отправилось — исключение, анкета остаётся закрытой."""
         self._client.call("sendRichMessage", dict(message(name), chat_id=uid))
-        with self._lock:
+        with self._lock, self._db:
             self._db.execute("INSERT INTO join_people(user_id, boss, invited) VALUES(?,?,?) "
                              "ON CONFLICT(user_id) DO UPDATE SET boss=excluded.boss, invited=excluded.invited",
                              (uid, boss, _now(now)))
@@ -164,7 +164,7 @@ class JoinForm:
         if body.get("send") is not True:
             return {"ok": True, "name": who["name"], "sent": row["asked"] is not None}
         place, size, how = answers(body)
-        with self._lock:                             # проверка и запись одним действием: двойное нажатие — одна заявка
+        with self._lock, self._db:                   # проверка и запись одним действием: двойное нажатие — одна заявка
             saved = self._db.execute(
                 "UPDATE join_people SET asked=?, tries=tries+1, name=?, username=?, place=?, size=?, how=? "
                 "WHERE user_id=? AND tries<? AND COALESCE(asked,0)<=?",

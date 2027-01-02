@@ -244,3 +244,37 @@ class ProLiveTest(unittest.TestCase):
         paybot.add_to_pulse(projects, paybot.pulse(self.con, 1.3, self.NOW))
         self.assertEqual([r["product"] for r in projects["feed"]], ["pro", "ai"])        # новые сверху
         self.assertEqual([r["product"] for r in projects["rows"]], ["pro", "ai"])
+
+
+class BusyBaseTest(unittest.TestCase):
+    """База занята дольше, чем ждём: после сбоя запись не остаётся открытой, иначе журнал базы растёт без конца."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.path = os.path.join(self.dir.name, "t.db")
+        self.other = sqlite3.connect(self.path, isolation_level=None)
+        self.addCleanup(self.other.close)
+        self.other.execute("PRAGMA journal_mode=WAL")
+        self.other.execute("CREATE TABLE noise(x)")
+        self.bot = paybot.PayBot(self.path, FakeClient())
+        self.addCleanup(self.bot.db.close)
+        self.bot.db.execute("PRAGMA busy_timeout=20")
+
+    def fail_while_busy(self, act):
+        self.other.execute("BEGIN IMMEDIATE")
+        self.other.execute("INSERT INTO noise VALUES(1)")
+        with self.assertRaises(sqlite3.OperationalError):
+            act()
+        self.other.execute("COMMIT")
+        self.assertFalse(self.bot.db.in_transaction)
+
+    def test_summary_recovers_and_journal_is_cleared(self):
+        self.fail_while_busy(self.bot.refresh)
+        self.bot.refresh()
+        self.assertEqual(0, self.other.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0])
+
+    def test_new_payments_recover(self):
+        self.fail_while_busy(self.bot.poll)
+        self.bot.poll()
+        self.assertFalse(self.bot.db.in_transaction)
